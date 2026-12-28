@@ -43,7 +43,7 @@ author: 深屿
 ## 不可违反的硬规则
 
 1. **身份**：`manifest.id` 匹配 `^[a-z0-9][a-z0-9._-]{1,63}$`；不得是 `watermelonchat.default`；**新 id 不得包含 `orangechat`**；不要用 `com.watermelonchat.demo.*`（官方演示专属）。模板 id 是占位（`com.watermelonchat.template.*`），**交付前必须改**。建议 `com.<命名空间>.theme.<slug>`，发布后不改。
-2. **作者**：`manifest.author` 只能是 **深屿** 或 **馨馨**；不要写 `OrangeChat`、`OrangeChat Demo`、个人昵称。用户未指定时先确认署名。
+2. **作者**：`manifest.author` 必填且需为 1..80 字符的实际作者署名（官方演示使用 **深屿** / **馨馨**，社区作者填写自己的署名）；不要留空，不要写 `OrangeChat`、`OrangeChat Demo` 占位名。用户未指定时先确认署名。
 3. **格式**：`format = "watermelonchat-theme"`，`schemaVersion = 2`（整数）；新包绝不能写 `orangechat-theme`。
 4. **结构/白名单**：ZIP 根目录直接放 `manifest.json`、`theme.json`；根目录可再有 `preview.(png|jpg|jpeg|webp|gif)`；素材仅可放 `fonts/*.ttf|otf`、`backgrounds/*`、`illustrations/*`、`assets/*`（`assets/` 可一层子目录）内的 png/jpg/jpeg/webp/gif。不得把 README、许可文本、源代码、`.DS_Store`、`__MACOSX` 放进 ZIP；纯声明式、无代码、无加密、无符号链接、无路径穿越。
 5. **ZIP 路径**：用 `/`；每段只能 ASCII `[A-Za-z0-9][A-Za-z0-9._-]{0,80}`（无空格/中文/反斜杠/括号）；条目名总长 ≤240。
@@ -64,7 +64,7 @@ author: 深屿
 | --- | --- |
 | 主题名 `name` | 用户给；可中文；1..80 |
 | id | 用户给则校验；否则建议 `com.<shenyu/xinxin>.theme.<slug>` 或让用户定；模板 id 必须换 |
-| 作者 | 深屿 或 馨馨（必须由用户明确指定） |
+| 作者 | 实际作者署名（1..80 字符，必须由用户明确指定，禁用 OrangeChat 占位名） |
 | 版本 | `1.0.0`；同 id 更新递增 |
 | 路线 | 有背景图且主要换背景/轻改 → 路线 A；要全套配色/气泡/字体/插图 → 路线 B |
 | 图片 | 浅色 + 可选深色；只用用户提供的图；建议竖图 9:16（如 1080×1920）、≤8MB、jpg/png/webp/gif |
@@ -89,7 +89,7 @@ python "<SKILL_DIR>/scripts/build_theme_from_image.py" \
 python "<SKILL_DIR>/scripts/build_theme_from_image.py" ... --fonts-dir "D:/path/fonts"
 ```
 
-- 选项：`--light`（必填）、`--dark`（不传则深浅复用浅图 + `#33000000` 遮罩）、`--name`、`--id`、`--author`（必填，只接受 深屿/馨馨）、`--version`、`--tagline`、`--base sunset|mint`、`--fonts-dir`（可选）、`--no-fonts`、`--preview-font`（预览海报中文字体）、`--scale crop|fit|fill|inside|none`、`--alignment center|top|bottom|start|end|top_start|top_end|bottom_start|bottom_end`、`--out`。
+- 选项：`--light`（必填）、`--dark`（不传则深浅复用浅图 + `#33000000` 遮罩）、`--name`、`--id`、`--author`（必填，1..80 字符非空署名，禁用 OrangeChat 占位名）、`--version`、`--tagline`、`--base sunset|mint`、`--fonts-dir`（可选）、`--no-fonts`、`--preview-font`（预览海报中文字体）、`--scale crop|fit|fill|inside|none`、`--alignment center|top|bottom|start|end|top_start|top_end|bottom_start|bottom_end`、`--out`。
 - 脚本会：规范化图片（EXIF 旋转、长边 ≤1920、≤8MB）→ 生成 720×960 `preview.png`（自动找系统中文字体；找不到可 `--preview-font`）→ 写完整 36 色与全 token 的 `theme.json` + `manifest.json`（含 `surfaceTint`）→ 输出 `<out>/<slug>-<version>.zip` 与 `previews/<slug>-preview.png`。
 - 默认不打包字体；若传 `--fonts-dir` 才写入 `fonts/` 与 `typography`，并附带 OFL 许可说明（你/用户仍需把许可原文放发布目录 `licenses/`）。
 - 立即自检：
@@ -109,7 +109,7 @@ python "<SKILL_DIR>/scripts/check_theme.py" "<out>/<slug>-<version>.zip"
    - 轻量：`mint-light/`（薄荷、无插图以外差异按需）。
    - 模板无自定义字体；如需字体，把 OFL `.ttf` 放 `fonts/`（name 用 `ZCOOL...` 或自定义），在 `theme.json.typography` + `manifest.resources` 补声明（role `font.main`/`font.secondary`），并放入发布目录 `licenses/`。
 2. **先读** `references/quick-reference.md`；需要完整规则/边界/验收时读 `references/workbuddy-guide.md`。**不要猜字段名**。
-3. 改 `manifest.json`：`id`（必须替换模板占位 id，如 `com.shenyu.theme.mytheme`）、`name`、`version`、`author`（深屿/馨馨）、`description`、`license`；`theme.json` 的 `id`/`name` 同步。配色/气泡/背景等见速查表；`colors` 浅/深各写全 36 角色（含 `surfaceTint`）；对比度保持可读；深色单独设计，不要只靠默认回退。
+3. 改 `manifest.json`：`id`（必须替换模板占位 id，如 `com.shenyu.theme.mytheme`）、`name`、`version`、`author`（实际作者署名）、`description`、`license`；`theme.json` 的 `id`/`name` 同步。配色/气泡/背景等见速查表；`colors` 浅/深各写全 36 角色（含 `surfaceTint`）；对比度保持可读；深色单独设计，不要只靠默认回退。
 4. 替换/新增素材：
    - 替换同名文件（最省事）：覆盖 `backgrounds/…`、`illustrations/…`、`preview.png` → 之后**必须重算哈希**。
    - 改路径/新增：放白名单目录 → 改 `theme.json` 引用 → 在 `manifest.resources` 加/改条目（`path/type/role`；preview 的 role 必须 `preview`）→ 删旧文件/旧条目。新素材漏声明 → warning + 回退，不合格。

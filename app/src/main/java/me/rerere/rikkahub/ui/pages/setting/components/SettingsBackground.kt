@@ -18,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalScrollCaptureInProgress
 import coil3.compose.AsyncImage
 import java.io.File
 import me.rerere.rikkahub.ui.context.LocalDisplaySettings
@@ -33,7 +34,7 @@ fun SettingsBackground(content: @Composable () -> Unit) {
             ?.takeIf { it.isFile }
     }
 
-    if (backgroundFile == null) {
+    if (backgroundFile == null || LocalScrollCaptureInProgress.current) {
         content()
         return
     }

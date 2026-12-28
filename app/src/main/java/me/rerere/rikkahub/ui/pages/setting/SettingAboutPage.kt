@@ -150,6 +150,8 @@ fun SettingAboutPage() {
                 }
 
                 item {
+                    val versionInteractionSource = remember { MutableInteractionSource() }
+                    val versionIndication = LocalIndication.current
                     CardGroup(
                         modifier = Modifier.padding(horizontal = 8.dp),
                     ) {
@@ -157,8 +159,8 @@ fun SettingAboutPage() {
                             modifier = Modifier.combinedClickable(
                                 onClick = {},
                                 onLongClick = { navController.navigate(Screen.Debug) },
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = LocalIndication.current,
+                                interactionSource = versionInteractionSource,
+                                indication = versionIndication,
                             ),
                             leadingContent = { Icon(HugeIcons.Code, null) },
                             supportingContent = {

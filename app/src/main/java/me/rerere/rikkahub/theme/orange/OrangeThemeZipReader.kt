@@ -397,7 +397,7 @@ class OrangeThemeZipReader(
             cornerLargeDp = shapeBag.float("cornerLargeDp", defaults.shapes.cornerLargeDp, 0f..48f),
         )
 
-        // 字体（路径需在 fonts/ 下或 assets 下允许字体）
+        // 字体（路径需在 fonts/ 下）
         val typoBag = Bag(root["typography"] as? JsonObject, "typography", warnings)
         val mainFontRel = typoBag.string("mainFont", "")?.takeIf { it.isNotBlank() }?.let { rel ->
             if (!isAllowedFontPath(rel)) {
@@ -877,7 +877,7 @@ class OrangeThemeZipReader(
 
         fun isAllowedFontPath(path: String): Boolean {
             val ext = path.substringAfterLast('.', "").lowercase()
-            return ext in FONT_EXT && (path.startsWith("fonts/") || path.startsWith("assets/")) && isAllowedFile(path)
+            return ext in FONT_EXT && path.startsWith("fonts/") && isAllowedFile(path)
         }
 
         fun isAllowedPreview(path: String): Boolean = path.startsWith("preview.") && path.substringAfterLast('.', "").lowercase() in IMAGE_EXT

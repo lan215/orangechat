@@ -13,6 +13,7 @@ import me.rerere.hugeicons.stroke.DragDropHorizontal
 import me.rerere.hugeicons.stroke.PencilEdit01
 import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.Mic01
+import me.rerere.hugeicons.stroke.Settings03
 import me.rerere.hugeicons.stroke.Tools
 import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.VolumeHigh
@@ -35,7 +36,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
+import me.rerere.rikkahub.ui.theme.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import me.rerere.rikkahub.ui.theme.materialModeBorderStroke
 import androidx.compose.material3.HorizontalDivider
@@ -44,7 +45,7 @@ import androidx.compose.material3.IconButton
 import me.rerere.rikkahub.ui.theme.LargeFlexibleTopAppBar
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import me.rerere.rikkahub.ui.theme.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedTextField
@@ -61,7 +62,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,6 +78,7 @@ import me.rerere.rikkahub.data.datastore.DEFAULT_SYSTEM_TTS_ID
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.AutoAIIcon
+import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.Tag
 import me.rerere.rikkahub.ui.components.ui.TagType
 import me.rerere.rikkahub.ui.context.LocalTTSState
@@ -96,19 +97,7 @@ fun SettingSpeechPage(vm: SettingVM = koinViewModel()) {
     var editingTTSProvider by remember { mutableStateOf<TTSProviderSetting?>(null) }
     var editingASRProvider by remember { mutableStateOf<ASRProviderSetting?>(null) }
     var selectedPage by remember { mutableIntStateOf(0) }
-    // 视频设置是**独立可滚页**：它自己底部可能很长，塞进本页的非滚动 Column 顶部
-    // 会把 TTS/ASR 列表挤成 0 高度（真机上表现为"展开后划不动、底部项点不到"）。
-    var videoSettingsOpen by rememberSaveable { mutableStateOf(false) }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-
-    if (videoSettingsOpen) {
-        VideoCallSettingsScreen(
-            setting = settings.videoCallSetting,
-            onUpdate = { updated -> vm.updateSettings(settings.copy(videoCallSetting = updated)) },
-            onBack = { videoSettingsOpen = false },
-        )
-        return
-    }
 
     Scaffold(
         topBar = {
@@ -157,38 +146,49 @@ fun SettingSpeechPage(vm: SettingVM = koinViewModel()) {
                     icon = { Icon(HugeIcons.Mic01, contentDescription = null) },
                     label = { Text(stringResource(R.string.speech_tab_asr)) }
                 )
+                NavigationBarItem(
+                    selected = selectedPage == 2,
+                    onClick = { selectedPage = 2 },
+                    icon = { Icon(HugeIcons.Settings03, contentDescription = null) },
+                    label = { Text("语音设置") }
+                )
             }
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = settingsScaffoldContainerColor(CustomColors.topBarColors.containerColor),
     ) { innerPadding ->
-        Column(modifier = Modifier.padding(innerPadding)) {
-            VoiceCallListeningSetting(
-                enabled = settings.voiceCallKeepListeningDuringReply,
-                onEnabledChange = { enabled ->
-                    vm.updateSettings(settings.copy(voiceCallKeepListeningDuringReply = enabled))
-                },
-            )
-            VideoCallSettingsSection(
-                setting = settings.videoCallSetting,
-                onOpen = { videoSettingsOpen = true },
-            )
-        when (selectedPage) {
-            0 -> TTSProviderList(
-                settings = settings,
-                onUpdateSettings = vm::updateSettings,
-                onEdit = { editingTTSProvider = it },
-                modifier = Modifier.weight(1f)
-            )
+        Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+            when (selectedPage) {
+                0 -> TTSProviderList(
+                    settings = settings,
+                    onUpdateSettings = vm::updateSettings,
+                    onEdit = { editingTTSProvider = it },
+                    modifier = Modifier.fillMaxSize()
+                )
 
-            1 -> ASRProviderList(
-                settings = settings,
-                onUpdateSettings = vm::updateSettings,
-                onEdit = { editingASRProvider = it },
-                modifier = Modifier.weight(1f)
-            )
+                1 -> ASRProviderList(
+                    settings = settings,
+                    onUpdateSettings = vm::updateSettings,
+                    onEdit = { editingASRProvider = it },
+                    modifier = Modifier.fillMaxSize()
+                )
 
-        }
+                2 -> SpeechSettingsTab(
+                    keepListeningDuringReply = settings.voiceCallKeepListeningDuringReply,
+                    onlyReadQuoted = settings.displaySetting.ttsOnlyReadQuoted,
+                    autoPlayAfterGeneration = settings.displaySetting.autoPlayTTSAfterGeneration,
+                    onKeepListeningChange = { enabled ->
+                        vm.updateSettings(settings.copy(voiceCallKeepListeningDuringReply = enabled))
+                    },
+                    onOnlyReadQuotedChange = { enabled ->
+                        vm.updateDisplaySetting(settings.displaySetting.copy(ttsOnlyReadQuoted = enabled))
+                    },
+                    onAutoPlayChange = { enabled ->
+                        vm.updateDisplaySetting(settings.displaySetting.copy(autoPlayTTSAfterGeneration = enabled))
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
     }
 
@@ -197,14 +197,11 @@ fun SettingSpeechPage(vm: SettingVM = koinViewModel()) {
         val bottomSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         var currentProvider by remember(provider) { mutableStateOf(provider) }
 
-        ModalBottomSheet(
+        me.rerere.rikkahub.ui.components.ui.AppModalSheet(
             onDismissRequest = {
                 editingTTSProvider = null
             },
             sheetState = bottomSheetState,
-            dragHandle = {
-                BottomSheetDefaults.DragHandle()
-            }
         ) {
             Column(
                 modifier = Modifier
@@ -260,14 +257,11 @@ fun SettingSpeechPage(vm: SettingVM = koinViewModel()) {
         val bottomSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         var currentProvider by remember(provider) { mutableStateOf(provider) }
 
-        ModalBottomSheet(
+        me.rerere.rikkahub.ui.components.ui.AppModalSheet(
             onDismissRequest = {
                 editingASRProvider = null
             },
             sheetState = bottomSheetState,
-            dragHandle = {
-                BottomSheetDefaults.DragHandle()
-            }
         ) {
             Column(
                 modifier = Modifier
@@ -317,6 +311,96 @@ fun SettingSpeechPage(vm: SettingVM = koinViewModel()) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SpeechSettingsTab(
+    keepListeningDuringReply: Boolean,
+    onlyReadQuoted: Boolean,
+    autoPlayAfterGeneration: Boolean,
+    onKeepListeningChange: (Boolean) -> Unit,
+    onOnlyReadQuotedChange: (Boolean) -> Unit,
+    onAutoPlayChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        item {
+            CardGroup(
+                title = { Text("通话与朗读") },
+            ) {
+                item(
+                    headlineContent = { Text("回复期间继续监听") },
+                    supportingContent = {
+                        Text("语音通话中，开启后可说话打断朗读；关闭后，生成和朗读期间暂停监听，结束后恢复。静音始终优先。")
+                    },
+                    trailingContent = {
+                        Switch(
+                            checked = keepListeningDuringReply,
+                            onCheckedChange = onKeepListeningChange,
+                        )
+                    },
+                )
+                item(
+                    headlineContent = { Text(stringResource(R.string.setting_display_page_tts_only_read_quoted_title)) },
+                    trailingContent = {
+                        Switch(
+                            checked = onlyReadQuoted,
+                            onCheckedChange = onOnlyReadQuotedChange,
+                        )
+                    },
+                )
+                item(
+                    headlineContent = { Text(stringResource(R.string.setting_display_page_auto_play_tts_title)) },
+                    trailingContent = {
+                        Switch(
+                            checked = autoPlayAfterGeneration,
+                            onCheckedChange = onAutoPlayChange,
+                        )
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TtsPlaybackDisplaySettings(
+    onlyReadQuoted: Boolean,
+    autoPlayAfterGeneration: Boolean,
+    onOnlyReadQuotedChange: (Boolean) -> Unit,
+    onAutoPlayChange: (Boolean) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.setting_display_page_tts_only_read_quoted_title),
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.weight(1f),
+            )
+            Switch(checked = onlyReadQuoted, onCheckedChange = onOnlyReadQuotedChange)
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.setting_display_page_auto_play_tts_title),
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.weight(1f),
+            )
+            Switch(checked = autoPlayAfterGeneration, onCheckedChange = onAutoPlayChange)
+        }
+        HorizontalDivider()
     }
 }
 

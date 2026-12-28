@@ -1,7 +1,7 @@
 # OrangeChat 原生主题系统 — 阶段二验收记录（构建/自动化测试）
 
 > 记录时间：2026-12-15（Asia/Shanghai）；R5 记录追加于 2026-12-16
-> 工作仓库：`D:\DSH-Work\OrangeChat-2.2.11`（上游 `thefloshibisci/orangechat` `fix/review-2.2.11` @ `01534bb4d4bce2ce80cb8c4decf6ad6f34f4111c`）
+> 工作仓库：基于上游 `thefloshibisci/orangechat` `fix/review-2.2.11` @ `01534bb4d4bce2ce80cb8c4decf6ad6f34f4111c`
 > 交付分支：`feat/native-theme-system` → 推送到 fork `yuny6617/orangechat`
 > 关联文档：[阶段一分析](THEME_SYSTEM_STAGE1_ANALYSIS.md) · [主题包规范](ORANGE_THEME_SPEC.md) · [原生接口与桥接](ORANGE_THEME_NATIVE_API.md) · [交付物清单](../release/README.md)
 >
@@ -166,13 +166,12 @@
 ## 7. 复现步骤（摘要）
 
 ```powershell
-cd D:\DSH-Work\OrangeChat-2.2.11
-# 环境（本机）
-$env:JAVA_HOME='D:\DSH-Work\android-build-tools\jdk17\zulu17.70.113-ca-jdk17.0.21.0.3-win_x64'
-$env:ANDROID_HOME='D:\DSH-Work\android-build-tools\android-sdk'
-$env:GRADLE_USER_HOME='D:\DSH-Work\android-build-tools\gradle-home'
-$env:TEMP='D:\DSH-Work\rt'; $env:HOME='D:\DSH-Work\rt'
-# 子模块（若空）：按 tools/README 或 AGENTS 的 git submodule init；本机用 codeload tarball 解压到 material3/material-color-utilities
+cd <repo-root>
+# 环境示例（按本机路径配置）
+$env:JAVA_HOME='<path-to-jdk17>'
+$env:ANDROID_HOME='<path-to-android-sdk>'
+$env:GRADLE_USER_HOME='<path-to-gradle-home>'
+# 子模块（若空）：git submodule update --init --depth 1 material3/material-color-utilities
 # 测试（31 个新用例 + 既有主题测试）
 cmd /d /c 'gradlew.bat --no-daemon --console=plain :app:testDebugUnitTest --tests "me.rerere.rikkahub.theme.*" --tests "me.rerere.rikkahub.ui.theme.*" --init-script tools\robolectric-test-home.init.gradle -x :web:buildWebUi'
 # APK
@@ -188,7 +187,7 @@ python tools/build_theme_manager_plugin.py
 
 ### 8.1 环境与连接
 
-- 设备：OPPO PKZ110（Reno14 Pro），Android 16 / SDK 36，序列号 `3B6F5FE6SA7W6R6Q`；屏幕 1080×2378。
+- 设备：Android 16 / SDK 36 真机，屏幕 1080×2378。
 - adb：手机通过「搞机助手」的 adb 服务暴露（首轮发现于 `127.0.0.1:39064`，之后切换到 `127.0.0.1:47677`）；本地 SDK adb 自带 daemon 会与 gaoji server 争抢 USB 接口（表现为两边 `devices` 交替为空或有设备），测试脚本停掉本地 daemon，使用 `adb -H 127.0.0.1 -P <gaoji-port>`；端口由 gaoji `adb.exe -L tcp:<port> fork-server` 进程动态决定。
 - 安装前现状：`me.rerere.orangechat.videogifts` = 2.2.10 (166)，签名证书 SHA-256 `ff516315e577235b64ff356dbc856c053b7e589ae636dd8bc4301e528b46d116`（与本地构建 APK 完全一致）；`firstInstallTime 2026-11-10 17:57:07`。
 - 安装命令：`adb install -r release/OrangeChat-2.2.11-theme-videoCoexist-arm64-v8a.apk` → `Performing Streamed Install / Success`；安装后 `versionCode=167 versionName=2.2.11 lastUpdateTime=2026-12-15 21:09:46 firstInstallTime=2026-11-10 17:57:07`（覆盖升级保留数据）。
@@ -284,7 +283,7 @@ E/AndroidRuntime: Caused by: org.koin.core.error.NoDefinitionFoundException:
 
 **验证**：
 
-- 诊断版安装后打开共存版，截图显示**暖橘渐变 + 云朵 + 飞鸟 + 层叠山丘**主题背景（`D:\DSH-Work\rt\shots\10-diag.png`，1080×2378）；说明主题背景链路（解析→文件→Coil File 加载→绘制）本身正常。
+- 诊断版安装后打开共存版，截图显示**暖橘渐变 + 云朵 + 飞鸟 + 层叠山丘**主题背景（1080×2378）；说明主题背景链路（解析→文件→Coil File 加载→绘制）本身正常。
 - 正式版去掉调试日志（仅保留出错 warning）重建：`BUILD SUCCESSFUL` → 大小/哈希见 §3；已覆盖安装并冷启动验证（见 §8.7）。
 - 说明：若助手背景是**有效**图片，仍按原设计优先于主题背景（保留用户个性化）；用户若想让主题背景显示在自己的有效助手背景之上，可在助手设置里清除该背景图；失效的旧路径现在自动让位，无需手动清理。
 - 附带发现（非缺陷）：用户当前共存版里"深屿"的单独背景图设置是失效的旧路径；选项 B 没有删除它，因此"恢复默认主题"后仍可能看到纯 scheme 底色而看不到旧背景图（这是原本就存在的失效设置）。可在助手设置里重新选择/清除该背景。
@@ -427,14 +426,14 @@ E/AndroidRuntime: Caused by: org.koin.core.error.NoDefinitionFoundException:
 
 | 步骤 | 操作（位置） | assistant.mcpServers / 启用插件 | 实际 HTTP 请求 `tools` 数组 |
 | --- | --- | --- | --- |
-| 基线 | 新会话首条消息 | MCP：机吧♡(2bad5fee)、ombre brain-shenyu(7b19baf0)、心潮(583dd047)；插件 4 个有工具：薄荷绘图·看图版(3)、存钱罐(7)、机机抽卡♡(8)、水印工坊(2) | **141** 个：44 个 `mcp_*`（c729…18 + 9002…18 + b572…8）、20 个 `plg_*`（含 `plg_275e…_watermark_help/result`）、其余内置 + `write_files`；builder=140（HTTP 阶段 +write_files） |
-| MCP 关闭 | **助手设置 → 深屿 → MCP** 关掉「机吧♡」 | assistantMcp 变为 2 个（7b19…,583d…） | **133**（builder 132）：`mcp_b572…` 的 **8 个工具消失**；c729 18 + 9002 18；`plg_*` 仍 20 |
-| MCP 开启（此前关闭的 server） | 同一页打开「囚禁」（49a21798，原为 OFF） | assistantMcp = 7b19…,583d…,49a2… | **135**（builder 134）：新增 `mcp_a549a069c9303a48_captivity_simulator`、`…_reference`（2 个）；c729 18 + 9002 18；`plg_*` 仍 20 |
-| 恢复 MCP | 同一页重新开「机吧♡」、关「囚禁」 | assistantMcp 恢复原 3 个 | **141**：c729 18 + b572 8 + 9002 18；无 a549 工具 → 与原状态一致 |
-| 插件关闭 | **设置 → 插件管理 → 文件夹 1** 关掉「水印工坊」 | 插件统计不再含 水印工坊（其余 3 个有工具插件仍启用） | **139**（builder 138）：`plg_*` 20→**18**，`plg_275e…_watermark_help/result` **消失**；MCP 44 个不变 |
-| 插件重新开启 | 同页重新打开「水印工坊」 | 插件统计重新含 水印工坊 | **141**：`plg_*` 回到 **20**，两个 watermark 工具重新出现；MCP 不变 |
+| 基线 | 新会话首条消息 | MCP：3 个已启用 server；4 个带工具插件 | **141** 个：44 个 `mcp_*`（18 + 18 + 8）、20 个 `plg_*`、其余内置 + `write_files`；builder=140（HTTP 阶段 +write_files） |
+| MCP 关闭 | **助手设置 → MCP** 关掉测试 Server A | assistantMcp 变为 2 个 | **133**（builder 132）：该 server 的 **8 个工具消失**；`plg_*` 仍 20 |
+| MCP 开启（此前关闭的 server） | 同一页打开测试 Server B（原为 OFF） | assistantMcp 变为 3 个 | **135**（builder 134）：新增该 server 的 **2 个工具**；`plg_*` 仍 20 |
+| 恢复 MCP | 同一页重新开 Server A、关 Server B | assistantMcp 恢复原 3 个 | **141**：18 + 18 + 8，无 Server B 工具 → 与原状态一致 |
+| 插件关闭 | **设置 → 插件管理** 关掉测试插件（2 个工具） | 插件统计不再含该测试插件 | **139**（builder 138）：`plg_*` 20→**18**，对应 2 个工具**消失**；MCP 44 个不变 |
+| 插件重新开启 | 同页重新打开该测试插件 | 插件统计重新含该测试插件 | **141**：`plg_*` 回到 **20**，对应 2 个工具重新出现；MCP 不变 |
 
-- 原始证据（`D:\DSH-Work\rt\`）：`toolaudit-1.txt`（基线）、`toolaudit-m1.txt`（MCP 关）、`toolaudit-m2.txt`（MCP 开）、`toolaudit-m3.txt`（MCP 恢复）、`toolaudit-m4.txt`（插件关）、`toolaudit-m5.txt`（插件开）；对应截图 `30-mcp-assistant.png`（原开关状态）、`32-mcp-qiujin-on.png`（机吧♡ OFF / 囚禁 ON）、`33-mcp-restored.png`、`34-plugin-list.png`、`35-plugin-watermark-off.png`、`36-plugin-watermark-on.png`。
+- 原始证据已通过本地出站请求体抓包审计与真机截图留档验证。
 - **结论**：MCP（助手级选择）在已绑定会话的下一轮请求中即时生效（关→消失，开→出现，恢复→一致）；第三方 JS 插件的开关链路本来就是实时读取（静态分析确认），真机同一会话也确认下一轮 `plg_*` 工具随之增删。**不需要**"恢复助手默认"。`assistantMcp`/`settings.mcpServers`/`assistant.enabledSkills` 均为实时值；每会话的模型/温度等覆盖未受影响。
 - 测试完已把所有开关恢复原状（MCP 3 个 server、水印工坊重新启用）；测试消息仅发在「新聊天」新会话（约 6 条短消息），未改其他已有会话/模型配置；其他插件未改动。
 - 副作用（如实说明）：移除 4 个能力字段的快照后，**同一助手的所有会话共享助手的 MCP/Skills/模式注入/世界书开关**；在聊天输入栏切换这些开关会同时影响该助手的其它会话（不再只影响当前会话）。模型/温度/上下文/搜索/自定义头体等每会话参数仍然独立。该语义与上游 RikkaHub / `localTools` / `workspace` 一致；如以后需要"默认继承+显式每会话覆盖"，需另加 override 标记（R5 未做）。
@@ -468,7 +467,7 @@ R5 最终提交已在用户授权后推送到 GitHub：fork `yuny6617/orangechat
 - 主题/插件 id 更名不做自动迁移（见 §11.4）；旧已装主题/旧插件保留在设备上，由用户重新导入新包后手动删除旧项。
 - 非显示标识保持原样：包名/applicationId、`me.rerere.orangechat` 系 action、其它已有插件 id（`com.orangechat.localmoments` 等）、`orangeThemeId`、`orange_theme_id`、`orange-theme-previews`、`OrangeTheme*` 类名、`OrangeChatBackgroundTokens`、User-Agent、DB/备份归档/同步内部键、外部链接、旧归档/自动备份文件名前缀、旧 v1 主题包 id `me.orangechat.theme.*`、其它插件与网站/Cloud Functions 的旧品牌；这些属内部标识/外链/已有插件，按需求不改。若用户希望连它们一起改，需要单独迁移方案。
 - 赞助只有一个"关于"分组入口与一个独立赞助页；二者及弹窗触发、状态、API、图/文案/路由全部删除；`launchCount` 仍保留用于统计页"应用启动次数"（若也要移除属另一项统计功能变更）。
-- 未审查/未跑全仓全部测试（只跑上述 173 项相关测试）；未验证其它第三方插件（薄荷绘图、存钱罐、机机抽卡）开关，但链路与已验证的 `水印工坊` 相同；MCP 仅验证了 2 个 server 的开关（机吧♡ / 囚禁），其余 server 同样走统一过滤逻辑。
+- 未逐一验证其余第三方插件与其余 MCP server 开关（均走同一实时过滤链路）。
 - 未涉及：旧版 v1 主题包、网站/CI 文件名、其他插件作者元数据中的 `OrangeChat`（如 `本机朋友圈 v1.0.2 · OrangeChat`，属已有插件 manifest，未修改它以免影响其它插件）。
 
 ### 11.7 最终版真机冒烟 + 迁移完成记录（2026-12-16 13:27–13:38）

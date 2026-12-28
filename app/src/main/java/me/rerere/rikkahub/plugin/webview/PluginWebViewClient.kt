@@ -28,6 +28,8 @@ import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.plugin.data.PluginDataStore
+import me.rerere.rikkahub.plugin.imagehub.ImageHubGrant
+import me.rerere.rikkahub.plugin.imagehub.ImageHubService
 import me.rerere.rikkahub.plugin.loader.PluginLoader
 import me.rerere.rikkahub.plugin.localtasks.LocalTaskBridgeRequestParser
 import me.rerere.rikkahub.plugin.localtasks.LocalTaskMediaSource
@@ -66,6 +68,10 @@ internal class PluginWebViewClient(
     private val themeManager: OrangeThemeManager,
     /** 打开原生 SAF 选择器挑一个 ZIP（主题导入/预览用）；结果回调 Uri 或 null。 */
     private val onThemePickZip: ((Uri?) -> Unit) -> Unit,
+    /** ImageHub 共享图片工作台服务与原生授权/跨插件传图回调。 */
+    private val imageHubService: ImageHubService,
+    private val onImageHubConsent: (ImageHubGrant, (Boolean) -> Unit) -> Unit,
+    private val onImageHubOpenWithPlugin: (ImageHubHandoffRequest) -> Unit,
     chatService: ChatService,
     filesManager: FilesManager,
     private val scope: CoroutineScope,
@@ -101,9 +107,26 @@ internal class PluginWebViewClient(
     @Volatile private var trustedPage = false
     @Volatile private var pageEpoch = 0L
     private var pageToken = UUID.randomUUID().toString()
+    @Volatile private var mediaPageToken = UUID.randomUUID().toString()
+    @Volatile private var activeWebView: WebView? = null
+
+    private val imageHubBridge = ImageHubWebBridge(
+        pluginInfo = pluginInfo,
+        dataStore = dataStore,
+        imageHubService = imageHubService,
+        scope = scope,
+        mediaPageTokenProvider = { mediaPageToken },
+        pageEpochProvider = { pageEpoch },
+        isPageActive = { !destroyed },
+        onRequestConsent = onImageHubConsent,
+        onOpenWithPlugin = onImageHubOpenWithPlugin,
+        post = { script -> activeWebView?.let { postJavascript(it, script) } },
+    )
 
     fun markDestroyed() {
         destroyed = true
+        mediaPageToken = ""
+        activeWebView = null
         chatSync.clear()
     }
 
@@ -120,11 +143,23 @@ internal class PluginWebViewClient(
         trustedPage = false
         pageEpoch++
         pageToken = UUID.randomUUID().toString()
+        mediaPageToken = UUID.randomUUID().toString()
+        activeWebView = view
         super.onPageStarted(view, url, favicon)
     }
 
     override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
         val url = request?.url ?: return null
+        if (url.host.equals(ImageHubWebBridge.IMAGE_HUB_HOST, ignoreCase = true)) {
+            val referer = request.requestHeaders.entries.firstOrNull { it.key.equals("Referer", true) }?.value
+            val trustedReferer = referer == null || isTrustedLocalPluginPage(referer, pluginInfo.directory)
+            return imageHubBridge.interceptMediaRequest(
+                uri = url,
+                method = request.method,
+                trustedPage = trustedPage,
+                trustedReferer = trustedReferer,
+            )
+        }
         if (url.host.equals(ThemeWebBridge.THEME_ASSET_HOST, ignoreCase = true)) {
             // 主题包素材（字体/背景图/插画/预览图）：只对声明 theme.manage 的插件页开放，
             // 只读、只能读 manager 隔离目录/预览暂存中的白名单资源，不暴露真实文件路径。
@@ -397,6 +432,12 @@ internal class PluginWebViewClient(
         val uri = Uri.parse(url)
         val method = uri.host ?: return
         val params = uri.queryParameterNames.associateWith { uri.getQueryParameter(it) ?: "" }
+
+        if (method.startsWith("imageHub")) {
+            activeWebView = webView
+            imageHubBridge.handle(method, params)
+            return
+        }
 
         if (method.startsWith("theme")) {
             ThemeWebBridge(

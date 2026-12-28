@@ -138,7 +138,7 @@ private fun AssistantPickerSheet(
         }
     }
 
-    ModalBottomSheet(
+    me.rerere.rikkahub.ui.components.ui.AppModalSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
     ) {

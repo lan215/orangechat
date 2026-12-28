@@ -300,7 +300,7 @@ class OrangeThemeManagerTest {
     }
 
     @Test
-    fun `restoreDefault returns to builtin default preset dynamic color and clears overrides`() = runBlocking {
+    fun `restoreDefault returns to builtin default preset without enabling dynamic color and clears overrides`() = runBlocking {
         install(themeZip())
         manager.apply("com.watermelonchat.managed.demo")
         assertNotNull(settings.settingsFlow.value.orangeThemeId)
@@ -310,7 +310,7 @@ class OrangeThemeManagerTest {
         val s = settings.settingsFlow.value
         assertNull(s.orangeThemeId)
         assertEquals(PresetThemes[0].id, s.themeId)
-        assertTrue(s.dynamicColor)
+        assertFalse(s.dynamicColor)
         assertNull(s.displaySetting.userBubbleColor)
         assertNull(s.displaySetting.primaryColor)
         assertEquals(16f, s.displaySetting.bubbleCornerRadius)
@@ -371,7 +371,7 @@ class OrangeThemeManagerTest {
         val s = settings.settingsFlow.value
         assertNull(s.orangeThemeId)
         assertEquals(PresetThemes[0].id, s.themeId)
-        assertTrue(s.dynamicColor)
+        assertFalse(s.dynamicColor)
         val state = awaitState { it.installed.isEmpty() && it.activeSpec == null && it.activeId == null }
         assertNull(state.activeSpec)
 

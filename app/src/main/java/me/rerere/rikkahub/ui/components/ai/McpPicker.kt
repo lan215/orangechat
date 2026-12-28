@@ -119,9 +119,8 @@ fun McpPickerButton(
         }
     }
     if (showMcpPicker) {
-        ModalBottomSheet(
+        me.rerere.rikkahub.ui.components.ui.AppModalSheet(
             onDismissRequest = { showMcpPicker = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ) {
             Column(
                 modifier = Modifier.Companion
@@ -229,10 +228,8 @@ private fun McpPickerSheet(
     onUpdateAssistant: (Assistant) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    ModalBottomSheet(
+    me.rerere.rikkahub.ui.components.ui.AppModalSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = popupContainerColor(BottomSheetDefaults.ContainerColor),
     ) {
         Column(
             modifier = Modifier

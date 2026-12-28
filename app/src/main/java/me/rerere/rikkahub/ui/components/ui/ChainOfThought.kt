@@ -92,10 +92,11 @@ fun <T> ChainOfThought(
     // OrangeChatTheme v2：思考链 token。未启用主题包时为 null → 完全保持原有逻辑。
     val orangeReasoning = me.rerere.rikkahub.ui.theme.LocalOrangeModeTokens.current?.reasoning
     val useThemeReasoning = orangeReasoning != null && settings.displaySetting.thinkingBubbleColor == null
-    val thinkingAlpha = if (useThemeReasoning && settings.displaySetting.thinkingChainTransparency <= 0f) {
+    val linkedOpacity = me.rerere.rikkahub.ui.theme.currentOpacityTokens(settings.displaySetting).thinkingChainAlpha
+    val thinkingAlpha = if (useThemeReasoning && settings.displaySetting.chatBubbleTransparency <= 0f) {
         (orangeReasoning!!.opacity * orangeReasoning.background.alpha).coerceIn(0f, 1f)
     } else {
-        1f - settings.displaySetting.thinkingChainTransparency / 100f
+        linkedOpacity
     }
     val materialMode = LocalMaterialMode.current
     val useTranslucentSurface = materialMode == DisplayMaterialMode.TRANSLUCENT ||

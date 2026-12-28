@@ -43,7 +43,7 @@ FONT_MAIN = ASSETS / 'fonts' / 'ZCOOLXiaoWei-Regular.ttf'
 FONT_SECONDARY = ASSETS / 'fonts' / 'ZCOOLKuaiLe-Regular.ttf'
 FIXED_DATE = (2026, 1, 1, 0, 0, 0)
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
-AUTHORS = {'深屿', '馨馨'}
+FORBIDDEN_AUTHORS = {'orangechat', 'orangechat demo'}
 ID_RE = re.compile(r'^[a-z0-9][a-z0-9._-]{1,63}$')
 SLUG_RE = re.compile(r'^[a-z0-9][a-z0-9._-]{0,63}$')
 VERSION_RE = re.compile(r'^[0-9A-Za-z][0-9A-Za-z._+-]{0,39}$')
@@ -141,7 +141,7 @@ def main() -> int:
     p.add_argument('--dark', type=Path, default=None, help='深色背景图（不传则复用 --light 并加 #33000000 遮罩）')
     p.add_argument('--name', required=True, help='主题显示名（1..80 字符）')
     p.add_argument('--id', required=True, help='主题 id，如 com.shenyu.theme.seasalt（小写）')
-    p.add_argument('--author', required=True, help='作者：深屿 或 馨馨')
+    p.add_argument('--author', required=True, help='作者署名（1..80 字符，禁止留空或使用 OrangeChat 占位名）')
     p.add_argument('--version', default='1.0.0')
     p.add_argument('--tagline', default='', help='预览海报副标题')
     p.add_argument('--base', choices=['sunset', 'mint'], default='sunset', help='配色/气泡/代码基底')
@@ -167,8 +167,10 @@ def main() -> int:
     if not args.name or len(args.name) > 80:
         raise SystemExit('--name 必须是 1..80 字符且不能全为空白')
     args.author = args.author.strip()
-    if args.author not in AUTHORS:
-        raise SystemExit('按 WatermelonChat 美化包标准，--author 只能填「深屿」或「馨馨」')
+    if not 1 <= len(args.author) <= 80:
+        raise SystemExit('--author 必须是 1..80 字符且不能全为空白')
+    if args.author.lower() in FORBIDDEN_AUTHORS:
+        raise SystemExit('--author 不得使用 OrangeChat / OrangeChat Demo 等占位名，请填写实际作者署名')
     if not VERSION_RE.match(args.version):
         raise SystemExit('--version 必须是 1..40 字符的 [0-9A-Za-z._+-]，如 1.0.0')
 

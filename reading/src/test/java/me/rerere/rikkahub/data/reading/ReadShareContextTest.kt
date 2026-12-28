@@ -54,4 +54,35 @@ class ReadShareContextTest {
         assertEquals("前".repeat(799), share.contextBefore)
         assertEquals("后".repeat(799), share.contextAfter)
     }
+
+    @Test fun crossParagraphRangeShareAndContextRespectReadBoundary() {
+        val multiCard = readRangeShareText(
+            book = book,
+            chapter = 0,
+            startParagraph = 0,
+            startOffset = 1,
+            endParagraph = 2,
+            endOffset = 4,
+            note = "跨段摘录",
+        )
+        val parsed = parseReadShare(multiCard)!!
+        assertEquals("因\n甲说甲答", parsed.quote)
+        assertEquals("跨段摘录", parsed.note)
+        assertFalse(parsed.quote.contains("插图"))
+
+        val expanded = contextualReadShare(
+            book = book,
+            card = multiCard,
+            start = 1,
+            progress = progress,
+            pageMode = true,
+            viewport = page,
+            endParagraph = 2,
+            endOffset = 4,
+        )!!
+        val withContext = parseReadShare(expanded)!!
+        assertEquals("起", withContext.contextBefore)
+        assertEquals("。", withContext.contextAfter)
+        assertFalse(expanded.contains("未读"))
+    }
 }

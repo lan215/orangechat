@@ -24,7 +24,7 @@ import me.rerere.rikkahub.plugin.model.PluginFolder
 import me.rerere.rikkahub.plugin.model.PluginInfo
 import me.rerere.rikkahub.plugin.model.PluginManifest
 import me.rerere.rikkahub.theme.packageio.ValidatedThemePackage
-import me.rerere.rikkahub.ui.pages.setting.loadThemePackageFromUri
+import me.rerere.rikkahub.theme.packageio.loadThemePackageFromUri
 import me.rerere.rikkahub.ui.theme.CustomTheme
 import java.io.File
 

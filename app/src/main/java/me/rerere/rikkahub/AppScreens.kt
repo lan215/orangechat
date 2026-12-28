@@ -122,6 +122,9 @@ sealed interface Screen : NavKey {
     data object SettingSpeech : Screen
 
     @Serializable
+    data object SettingVideo : Screen
+
+    @Serializable
     data object SettingMcp : Screen
 
     @Serializable

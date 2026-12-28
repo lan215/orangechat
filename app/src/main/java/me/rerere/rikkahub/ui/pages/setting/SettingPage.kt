@@ -63,6 +63,7 @@ import me.rerere.hugeicons.stroke.McpServer
 import me.rerere.hugeicons.stroke.Megaphone01
 import me.rerere.hugeicons.stroke.Package
 import me.rerere.hugeicons.stroke.Pulse01
+import me.rerere.hugeicons.stroke.Puzzle
 import me.rerere.hugeicons.stroke.ServerStack01
 import me.rerere.hugeicons.stroke.Settings03
 import me.rerere.hugeicons.stroke.Shield02
@@ -70,6 +71,7 @@ import me.rerere.hugeicons.stroke.SmartPhone01
 import me.rerere.hugeicons.stroke.Share04
 import me.rerere.hugeicons.stroke.Sun01
 import me.rerere.hugeicons.stroke.Time02
+import me.rerere.hugeicons.stroke.Video01
 import me.rerere.hugeicons.stroke.WavingHand01
 import me.rerere.hugeicons.stroke.MessageMultiple01
 import me.rerere.hugeicons.stroke.Message01
@@ -164,11 +166,6 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                                 selectedOption = colorMode,
                                 onOptionSelected = {
                                     colorMode = it
-                                    navController.navigate(Screen.Setting) {
-                                        popUpTo(Screen.Setting) {
-                                            inclusive = true
-                                        }
-                                    }
                                 },
                                 optionToString = {
                                     when (it) {
@@ -186,20 +183,8 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                     item(
                         onClick = { navController.navigate(Screen.SettingDisplay) },
                         leadingContent = { Icon(HugeIcons.Settings03, null) },
-                        supportingContent = { Text(stringResource(R.string.setting_page_display_setting_desc)) },
+                        supportingContent = { Text("主题材质、气泡装扮、排版与交互") },
                         headlineContent = { Text(stringResource(R.string.setting_page_display_setting)) },
-                    )
-                    item(
-                        onClick = { navController.navigate(Screen.SettingPlugins) },
-                        leadingContent = { Icon(HugeIcons.Package, null) },
-                        supportingContent = { Text("管理本地插件，导入ZIP插件包") },
-                        headlineContent = { Text("插件管理") },
-                    )
-                    item(
-                        onClick = { navController.navigate(Screen.SettingSecurity) },
-                        leadingContent = { Icon(HugeIcons.Shield02, null) },
-                        supportingContent = { Text("工具调用确认、自动批准、工作流拦截等安全选项") },
-                        headlineContent = { Text("安全设置") },
                     )
                     item(
                         onClick = { navController.navigate(Screen.Assistant) },
@@ -208,18 +193,30 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                         headlineContent = { Text(stringResource(R.string.setting_page_assistant)) },
                     )
                     item(
+                        onClick = { navController.navigate(Screen.SettingPlugins) },
+                        leadingContent = { Icon(HugeIcons.Puzzle, null) },
+                        supportingContent = { Text("本地插件管理与 ZIP 导入") },
+                        headlineContent = { Text("插件管理") },
+                    )
+                    item(
                         onClick = { navController.navigate(Screen.Extensions) },
                         leadingContent = { Icon(HugeIcons.Package, null) },
                         supportingContent = { Text(stringResource(R.string.setting_page_extensions_desc)) },
                         headlineContent = { Text(stringResource(R.string.setting_page_extensions)) },
                     )
+                    item(
+                        onClick = { navController.navigate(Screen.SettingSecurity) },
+                        leadingContent = { Icon(HugeIcons.Shield02, null) },
+                        supportingContent = { Text("工具确认、自动批准与拦截策略") },
+                        headlineContent = { Text("安全设置") },
+                    )
                 }
             }
 
-            item("modelServices") {
+            item("modelChatServices") {
                 CardGroup(
                     modifier = Modifier.padding(horizontal = 8.dp),
-                    title = { Text(stringResource(R.string.setting_page_model_and_services)) },
+                    title = { Text("模型与对话") },
                     colors = settingsCardColors,
                 ) {
                     item(
@@ -247,10 +244,49 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                         headlineContent = { Text(stringResource(R.string.setting_page_tts_service)) },
                     )
                     item(
+                        onClick = { navController.navigate(Screen.SettingVideo) },
+                        leadingContent = { Icon(HugeIcons.Video01, null) },
+                        supportingContent = { Text("视频通话语音输入、抓帧与虚拟礼物") },
+                        headlineContent = { Text("视频设置") },
+                    )
+                    item(
+                        onClick = { navController.navigate(Screen.SettingProactiveMessage) },
+                        leadingContent = { Icon(HugeIcons.WavingHand01, null) },
+                        supportingContent = { Text("设定间隔内主动发起带上下文的消息") },
+                        headlineContent = { Text("主动消息") },
+                    )
+                    item(
+                        onClick = { navController.navigate(Screen.SettingExtraInjection) },
+                        leadingContent = { Icon(HugeIcons.Time02, null) },
+                        supportingContent = { Text("当前时间与回复间隔注入") },
+                        headlineContent = { Text("额外注入") },
+                    )
+                }
+            }
+
+            item("toolsAutomation") {
+                CardGroup(
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                    title = { Text("工具与自动化") },
+                    colors = settingsCardColors,
+                ) {
+                    item(
                         onClick = { navController.navigate(Screen.SettingMcp) },
                         leadingContent = { Icon(HugeIcons.McpServer, null) },
                         supportingContent = { Text(stringResource(R.string.setting_page_mcp_desc)) },
                         headlineContent = { Text(stringResource(R.string.setting_page_mcp)) },
+                    )
+                    item(
+                        onClick = { navController.navigate(Screen.SettingSystemTools) },
+                        leadingContent = { Icon(HugeIcons.SmartPhone01, null) },
+                        supportingContent = { Text("位置、通知、日历、闹钟等系统能力") },
+                        headlineContent = { Text("系统工具") },
+                    )
+                    item(
+                        onClick = { navController.navigate(Screen.Workflows) },
+                        leadingContent = { Icon(HugeIcons.Developer, null) },
+                        supportingContent = { Text("触发器、条件与自动化动作编排") },
+                        headlineContent = { Text("工作流") },
                     )
                     item(
                         onClick = { navController.navigate(Screen.SettingWeb) },
@@ -259,33 +295,9 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                         headlineContent = { Text(stringResource(R.string.setting_page_web_server)) },
                     )
                     item(
-                        onClick = { navController.navigate(Screen.SettingSystemTools) },
-                        leadingContent = { Icon(HugeIcons.SmartPhone01, null) },
-                        supportingContent = { Text("位置、通知、日历、闹钟等系统工具") },
-                        headlineContent = { Text("系统工具") },
-                    )
-                    item(
-                        onClick = { navController.navigate(Screen.SettingProactiveMessage) },
-                        leadingContent = { Icon(HugeIcons.WavingHand01, null) },
-                        supportingContent = { Text("AI 在设定间隔内主动发消息，有记忆有上下文") },
-                        headlineContent = { Text("主动消息") },
-                    )
-                    item(
-                        onClick = { navController.navigate(Screen.SettingExtraInjection) },
-                        leadingContent = { Icon(HugeIcons.Time02, null) },
-                        supportingContent = { Text("分别管理当前时间与回复间隔信息") },
-                        headlineContent = { Text("额外注入") },
-                    )
-                    item(
-                        onClick = { navController.navigate(Screen.Workflows) },
-                        leadingContent = { Icon(HugeIcons.SmartPhone01, null) },
-                        supportingContent = { Text("Tasker 风格自动化：触发器 + 条件 -> 执行动作，由 AI 编写") },
-                        headlineContent = { Text("工作流") },
-                    )
-                    item(
                         onClick = { navController.navigate(Screen.Health) },
                         leadingContent = { Icon(HugeIcons.Pulse01, null) },
-                        supportingContent = { Text("Gadgetbridge 健康数据查看") },
+                        supportingContent = { Text("Gadgetbridge 健康数据") },
                         headlineContent = { Text("健康数据") },
                     )
                 }

@@ -6,9 +6,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -22,25 +23,39 @@ import me.rerere.rikkahub.data.video.VideoGift
 
 // The illustrations share a 100-unit artboard. Parse their outlines once, outside animation frames.
 private fun outline(data: String) = PathParser().parsePathString(data).toPath()
-private val gem = outline("M50 86 L10 45 L15 26 L29 17 L42 19 L50 27 L58 19 L71 17 L85 26 L90 45 Z")
+private val gem = outline("M50 86 L12 45 L17 26 L30 18 L42 20 L50 28 L58 20 L70 18 L83 26 L88 45 Z")
 private val facets = listOf(
-    "M10 45 L29 17 L32 42 Z", "M29 17 L50 27 L32 42 Z", "M32 42 L50 27 L68 42 Z",
-    "M50 27 L71 17 L68 42 Z", "M71 17 L90 45 L68 42 Z", "M32 42 L68 42 L50 86 Z",
-    "M10 45 L32 42 L50 86 Z", "M68 42 L90 45 L50 86 Z",
+    "M12 45 L30 18 L33 42 Z", "M30 18 L50 28 L33 42 Z", "M33 42 L50 28 L67 42 Z",
+    "M50 28 L70 18 L67 42 Z", "M70 18 L88 45 L67 42 Z", "M33 42 L67 42 L50 86 Z",
+    "M12 45 L33 42 L50 86 Z", "M67 42 L88 45 L50 86 Z",
 ).map(::outline)
-private val petal = outline("M0 2 C-15 -2 -10 -17 0 -11 C10 -17 15 -2 0 2 Z")
-private val leaf = outline("M0 0 Q-13 -19 -2 -32 Q10 -14 0 0 Z")
-private val wrap = outline("M14 41 L61 22 L84 45 L58 91 L40 95 Z")
-private val fold = outline("M14 41 Q42 51 58 91 L40 95 Z")
-private val bow = outline("M50 69 C17 47 23 81 50 69 C81 52 79 84 50 69 M50 69 L36 87 L34 78 Z M50 69 L70 84 L67 75 Z")
-private val glint = outline("M0 -1 Q0.09 -0.12 0.78 0 Q0.09 0.12 0 1 Q-0.09 0.12 -0.78 0 Q-0.09 -0.12 0 -1 Z")
+private val petal = outline("M0 2 C-14 -2 -9 -17 0 -11 C9 -17 14 -2 0 2 Z")
+private val leaf = outline("M0 0 Q-12 -18 -2 -31 Q9 -14 0 0 Z")
+private val wrap = outline("M16 42 L60 24 L82 46 L58 90 L41 94 Z")
+private val fold = outline("M16 42 Q43 52 58 90 L41 94 Z")
+private val bow = outline("M50 69 C20 49 25 80 50 69 C78 53 76 83 50 69 M50 69 L37 86 L35 78 Z M50 69 L68 83 L66 75 Z")
+
+// Slender optical diamond glint for crisp crystalline sparkle.
+private val glint = outline("M0 -1 Q0.055 -0.075 0.72 0 Q0.055 0.075 0 1 Q-0.055 0.075 -0.72 0 Q-0.055 -0.075 0 -1 Z")
 
 internal fun DrawScope.spark(at: Offset, radius: Float, color: Color) {
+    if (radius <= 0.1f || color.alpha <= 0.004f) return
     translate(at.x, at.y) { scale(radius, Offset.Zero) { drawPath(glint, color) } }
 }
 
 internal fun DrawScope.halo(at: Offset, radius: Float, tint: Color) {
-    drawCircle(Brush.radialGradient(listOf(tint, tint.copy(alpha = 0f)), at, radius), radius, at)
+    if (radius <= 0.1f || tint.alpha <= 0.004f) return
+    drawCircle(
+        Brush.radialGradient(
+            0f to tint,
+            0.48f to tint.copy(alpha = tint.alpha * 0.36f),
+            1f to tint.copy(alpha = 0f),
+            center = at,
+            radius = radius,
+        ),
+        radius,
+        at,
+    )
 }
 
 @Composable
@@ -51,74 +66,182 @@ internal fun GiftIcon(gift: VideoGift, side: Dp = 40.dp) {
         scale(size.minDimension / 100f, Offset.Zero) {
             when (gift) {
                 VideoGift.HEART -> {
-                    val rose = lerp(Color(0xFFF13470), accent, .26f)
-                    halo(Offset(50f, 55f), 46f, rose.copy(alpha = .44f))
-                    drawPath(gem, Brush.verticalGradient(listOf(Color(0xFFFFDDD4), rose), 17f, 78f))
-                    val ruby = lerp(rose, Color(0xFF690943), .58f)
-                    val tints = listOf(rose, Color.White, rose, ruby, rose, Color.White, ruby, ruby)
+                    val quartz = lerp(Color(0xFFF39CB8), accent, .18f)
+                    val mist = lerp(Color(0xFFC5C9FA), silk, .22f)
+                    halo(Offset(50f, 54f), 46f, quartz.copy(alpha = .34f))
+                    drawPath(
+                        gem,
+                        Brush.linearGradient(
+                            listOf(Color(0xEBFFF8FB), quartz.copy(alpha = .68f), mist.copy(alpha = .62f)),
+                            Offset(18f, 18f),
+                            Offset(84f, 84f),
+                        ),
+                    )
+                    val facetColors = listOf(
+                        Color.White.copy(alpha = .56f),
+                        Color(0xFFFFE7F0).copy(alpha = .52f),
+                        Color.White.copy(alpha = .40f),
+                        mist.copy(alpha = .36f),
+                        quartz.copy(alpha = .32f),
+                        Color(0xFFFFF2F7).copy(alpha = .48f),
+                        quartz.copy(alpha = .44f),
+                        lerp(quartz, Color(0xFF9C7EC6), .42f).copy(alpha = .42f),
+                    )
                     facets.forEachIndexed { i, path ->
-                        drawPath(path, tints[i].copy(alpha = if (i == 7) .76f else .38f))
-                        drawPath(path, Color.White.copy(alpha = .28f), style = Stroke(.8f))
+                        drawPath(path, facetColors[i])
+                        drawPath(path, Color.White.copy(alpha = .48f), style = Stroke(.75f))
                     }
-                    drawPath(gem, Color(0xFFFFE4AB), style = Stroke(2f))
-                    spark(Offset(30f, 29f), 11f, Color.White)
-                    spark(Offset(85f, 17f), 10f, Color(0xFFFFB948))
-                    spark(Offset(13f, 67f), 6f, silk)
+                    drawPath(
+                        gem,
+                        Brush.linearGradient(
+                            listOf(Color.White.copy(alpha = .92f), Color(0xFFF6DFB8).copy(alpha = .85f)),
+                            Offset(18f, 18f),
+                            Offset(82f, 86f),
+                        ),
+                        style = Stroke(1.5f),
+                    )
+                    spark(Offset(31f, 30f), 11f, Color.White)
+                    spark(Offset(84f, 19f), 8.5f, Color(0xFFFFF1D0))
+                    spark(Offset(15f, 68f), 5.5f, Color(0xFFCDEEFF))
                 }
                 VideoGift.BOUQUET -> {
-                    drawPath(wrap, Brush.horizontalGradient(listOf(Color(0xFFFFEBCC), Color(0xFFE5A878)), 24f, 82f))
-                    for (angle in listOf(-59f, -28f, 8f, 39f, 63f)) {
-                        translate(49f, 57f) {
+                    halo(Offset(50f, 52f), 45f, Color(0x2EF5D7E4))
+                    drawPath(
+                        wrap,
+                        Brush.linearGradient(
+                            listOf(Color(0xEAFFFDF9), Color(0xD8EFE4DF), Color(0xCCE2D6E6)),
+                            Offset(16f, 24f),
+                            Offset(82f, 94f),
+                        ),
+                    )
+                    drawPath(wrap, Color.White.copy(alpha = .75f), style = Stroke(1f))
+                    for (angle in listOf(-56f, -26f, 8f, 38f, 60f)) {
+                        translate(49f, 56f) {
                             rotate(angle, Offset.Zero) {
-                                scale(1.15f, 1.44f, Offset.Zero) {
-                                    drawPath(leaf, if (angle < 0) Color(0xFF328579) else Color(0xFF6BAA75))
-                                    drawLine(Color(0xFFB5E4A1), Offset.Zero, Offset(-1f, -23f), .9f)
+                                scale(1.1f, 1.38f, Offset.Zero) {
+                                    drawPath(
+                                        leaf,
+                                        if (angle < 0) Color(0xB87BB2AC) else Color(0xB89CCAC2),
+                                    )
+                                    drawLine(Color(0xD9E5F7F2), Offset.Zero, Offset(-1f, -22f), .8f)
                                 }
                             }
                         }
                     }
                     fun bloom(x: Float, y: Float, tint: Color) {
                         translate(x, y) {
+                            halo(Offset.Zero, 15f, tint.copy(alpha = .24f))
                             repeat(5) { i ->
                                 rotate(72f * i, Offset.Zero) {
-                                    drawPath(petal, Brush.verticalGradient(listOf(lerp(tint, Color.White, .35f), tint), -12f, 1f))
+                                    drawPath(
+                                        petal,
+                                        Brush.verticalGradient(
+                                            listOf(Color.White.copy(alpha = .88f), tint.copy(alpha = .74f)),
+                                            -12f,
+                                            2f,
+                                        ),
+                                    )
+                                    drawPath(petal, Color.White.copy(alpha = .45f), style = Stroke(.55f))
                                 }
                             }
-                            drawCircle(Color(0xFFFFD979), 4f, Offset.Zero)
-                            drawCircle(Color.White, 1.6f, Offset(-1f, -1f))
+                            drawCircle(Color(0xFFFFF0C9), 3.6f, Offset.Zero)
+                            drawCircle(Color.White, 1.5f, Offset(-.9f, -.9f))
                         }
                     }
-                    bloom(45f, 19f, Color(0xFFFFA432))
-                    bloom(68f, 33f, lerp(Color(0xFFBB83EE), accent, .36f))
-                    bloom(27f, 36f, Color(0xFFEF4879))
-                    bloom(49f, 42f, Color(0xFFFF8593))
-                    drawPath(fold, Color(0xFFFFEFDE))
-                    drawPath(bow, lerp(Color(0xFFC22756), silk, .48f))
-                    drawCircle(Color(0xFFFFD591), 4f, Offset(50f, 69f))
-                    spark(Offset(83f, 16f), 8f, Color(0xFFFFBF45))
+                    bloom(46f, 20f, Color(0xFFF6D5B8))
+                    bloom(67f, 34f, lerp(Color(0xFFD5C4FA), accent, .20f))
+                    bloom(28f, 36f, Color(0xFFF4B1C8))
+                    bloom(49f, 43f, Color(0xFFFFCEDE))
+                    drawPath(
+                        fold,
+                        Brush.verticalGradient(listOf(Color(0xD8FFFFFF), Color(0xC4F1E9F4)), 42f, 94f),
+                    )
+                    drawPath(fold, Color.White.copy(alpha = .72f), style = Stroke(.9f))
+                    drawPath(bow, lerp(Color(0xFFD698B8), silk, .32f).copy(alpha = .86f))
+                    drawCircle(Color(0xFFFFF0D1), 3.6f, Offset(50f, 69f))
+                    spark(Offset(82f, 17f), 8f, Color(0xFFFFF2D4))
                 }
                 else -> {
-                    drawCircle(Brush.verticalGradient(listOf(Color(0xFF201A48), accent), 0f, 100f), 47f, Offset(50f, 50f))
-                    drawCircle(Color(0xFFFFD897), 44f, Offset(50f, 50f), style = Stroke(1.6f))
+                    // Frosted twilight-crystal medallion with luminous specular rim.
+                    drawCircle(
+                        Brush.radialGradient(
+                            0f to Color(0xFF334770),
+                            0.62f to Color(0xFF1D2948),
+                            1f to Color(0xFF121A32),
+                            center = Offset(38f, 32f),
+                            radius = 62f,
+                        ),
+                        47f,
+                        Offset(50f, 50f),
+                    )
+                    // Translucent top-left glass reflection crescent.
+                    drawArc(
+                        Brush.linearGradient(
+                            listOf(Color.White.copy(alpha = .48f), Color.Transparent),
+                            Offset(14f, 12f),
+                            Offset(68f, 56f),
+                        ),
+                        startAngle = 195f,
+                        sweepAngle = 120f,
+                        useCenter = false,
+                        topLeft = Offset(7f, 7f),
+                        size = Size(86f, 86f),
+                        style = Stroke(2.2f, cap = StrokeCap.Round),
+                    )
+                    drawCircle(
+                        Brush.linearGradient(
+                            listOf(Color(0xD9FFFFFF), Color(0xB8CFEBFF), Color(0xCCF3DFBE)),
+                            Offset(12f, 12f),
+                            Offset(88f, 88f),
+                        ),
+                        45.5f,
+                        Offset(50f, 50f),
+                        style = Stroke(1.35f),
+                    )
                     when (gift) {
                         VideoGift.FIREWORKS -> {
-                            burstIcon(Offset(41f, 42f), 26f, Color(0xFFFFA997))
-                            burstIcon(Offset(66f, 61f), 18f, Color(0xFFFFDA83))
+                            crystalBurstIcon(Offset(41f, 42f), 25f, Color(0xFFFFDCE8), Color(0xFFFFF3DC))
+                            crystalBurstIcon(Offset(66f, 61f), 17f, Color(0xFFC8EEFF), Color(0xFFD9CFFF))
                         }
                         VideoGift.METEOR_SHOWER -> {
+                            val tints = listOf(Color(0xFFC8EEFF), Color(0xFFFFF3DC), Color(0xFFD9CFFF))
                             repeat(3) { i ->
-                                val at = Offset(27f + 16 * i, if (i == 1) 67f else 54f)
-                                val end = at + Offset(24f, -30f)
-                                drawLine(Brush.linearGradient(listOf(Color.White, Color.Transparent), at, end),
-                                    at, end, if (i == 1) 5f else 2f)
-                                spark(at, if (i == 1) 14f else 7f, Color(0xFFFFEEAA))
+                                val at = Offset(26f + 16f * i, if (i == 1) 66f else 53f)
+                                val end = at + Offset(26f, -31f)
+                                drawLine(
+                                    Brush.linearGradient(listOf(tints[i].copy(alpha = .42f), Color.Transparent), at, end),
+                                    at,
+                                    end,
+                                    if (i == 1) 5.5f else 3.2f,
+                                    cap = StrokeCap.Round,
+                                )
+                                drawLine(
+                                    Brush.linearGradient(listOf(Color.White, Color.Transparent), at, end),
+                                    at,
+                                    end,
+                                    if (i == 1) 2.2f else 1.25f,
+                                    cap = StrokeCap.Round,
+                                )
+                                halo(at, if (i == 1) 11f else 7f, tints[i].copy(alpha = .55f))
+                                spark(at, if (i == 1) 12f else 6.5f, Color.White)
                             }
                         }
                         else -> {
-                            spark(Offset(45f, 22f), 9f, Color(0xFFFFD48A))
-                            rotate(-14f, Offset(50f, 50f)) {
-                                drawLine(Color(0xFFFFD48A), Offset(20f, 69f), Offset(80f, 69f), 2f)
-                                translate(19f, 68f) { scale(.54f, Offset.Zero) { locomotive(0f) } }
+                            spark(Offset(38f, 22f), 8f, Color(0xFFFFF3DC))
+                            spark(Offset(66f, 26f), 5f, Color(0xFFC8EEFF))
+                            rotate(-12f, Offset(50f, 50f)) {
+                                drawLine(
+                                    Brush.horizontalGradient(
+                                        listOf(Color.Transparent, Color(0xFFC8EEFF), Color(0xFFFFF3DC), Color.Transparent),
+                                        12f,
+                                        88f,
+                                    ),
+                                    Offset(14f, 69f),
+                                    Offset(86f, 69f),
+                                    2.2f,
+                                    cap = StrokeCap.Round,
+                                )
+                                translate(20f, 68f) { scale(.52f, Offset.Zero) { locomotive(0f) } }
                             }
                         }
                     }
@@ -128,12 +251,26 @@ internal fun GiftIcon(gift: VideoGift, side: Dp = 40.dp) {
     }
 }
 
-private fun DrawScope.burstIcon(at: Offset, radius: Float, tint: Color) {
+private fun DrawScope.crystalBurstIcon(at: Offset, radius: Float, tint: Color, coreTint: Color) {
+    halo(at, radius * 1.15f, tint.copy(alpha = .34f))
+    drawCircle(Color.White.copy(alpha = .24f), radius * .72f, at, style = Stroke(.9f))
     repeat(16) { i ->
         rotate(i * 22.5f, at) {
-            val length = radius * if (i % 2 == 0) 1f else .7f
-            drawLine(tint, at + Offset(0f, 5f), at + Offset(0f, length * .8f), 2f)
-            drawCircle(Color.White, 1.7f, at + Offset(0f, length))
+            val length = radius * if (i % 2 == 0) 1f else .68f
+            val rayColor = if (i % 2 == 0) coreTint else tint
+            drawLine(
+                Brush.verticalGradient(
+                    listOf(Color.Transparent, rayColor.copy(alpha = .9f)),
+                    at.y + 4f,
+                    at.y + length,
+                ),
+                at + Offset(0f, 4f),
+                at + Offset(0f, length * .92f),
+                if (i % 2 == 0) 1.5f else 1f,
+                cap = StrokeCap.Round,
+            )
+            drawCircle(Color.White, if (i % 2 == 0) 1.4f else 1f, at + Offset(0f, length))
         }
     }
+    spark(at, radius * .36f, Color.White)
 }

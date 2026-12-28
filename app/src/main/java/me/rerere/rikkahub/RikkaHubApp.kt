@@ -227,6 +227,11 @@ class RikkaHubApp : Application() {
         get<AppScope>().launch(Dispatchers.IO) {
             runCatching {
                 get<FilesManager>().syncFolder()
+                runCatching {
+                    get<me.rerere.rikkahub.plugin.imagehub.ImageHubService>().cleanupOrphansAndTempFiles()
+                }.onFailure {
+                    Log.w(TAG, "ImageHub orphan cleanup skipped", it)
+                }
                 val prefs = getSharedPreferences("attachment_maintenance", MODE_PRIVATE)
                 if (!prefs.getBoolean("repaired_v1", false)) {
                     get<ChatService>().cleanInvalidAttachments()

@@ -40,7 +40,12 @@ data class ReadBookEntry(
 )
 
 @Serializable
-data class ReadReply(val text: String, val assistantId: String, val createdAt: Long = System.currentTimeMillis())
+data class ReadReply(
+    val text: String,
+    val assistantId: String,
+    val createdAt: Long = System.currentTimeMillis(),
+    val author: String = "assistant",
+)
 
 @Serializable
 data class ReadAnnotation(
@@ -78,6 +83,7 @@ data class ReadSession(
     val assistantId: String = "",
     val authorized: Boolean = false,
     val active: Boolean = false,
+    val allowReadAhead: Boolean = false,
 )
 
 /** An explicit grant follows an identified chat/assistant pair, never a bare book ID. */

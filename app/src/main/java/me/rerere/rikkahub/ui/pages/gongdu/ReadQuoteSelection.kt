@@ -13,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
@@ -47,9 +48,10 @@ internal fun ReadQuoteSelection(text: String, range: TextRange, onChange: (TextR
     val inset = 18.dp
     LaunchedEffect(layout?.size, text) {
         val measured = layout ?: return@LaunchedEffect
-        scroll.scrollTo(measured.getCursorRect(current.start).top.roundToInt())
+        val targetTop = measured.getCursorRect(current.start).top.roundToInt()
+        scroll.scrollTo((targetTop - 24).coerceAtLeast(0))
     }
-    Box(Modifier.fillMaxWidth().heightIn(max = 180.dp)
+    Box(Modifier.fillMaxWidth().heightIn(max = 220.dp)
         .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
         .pointerInput(text) {
             awaitEachGesture {
@@ -62,7 +64,7 @@ internal fun ReadQuoteSelection(text: String, range: TextRange, onChange: (TextR
                 val b = last.bottomCenter + Offset(0f, 7.dp.toPx())
                 val da = (down.position - origin - a).getDistance()
                 val db = (down.position - origin - b).getDistance()
-                if (minOf(da, db) > 24.dp.toPx()) return@awaitEachGesture
+                if (minOf(da, db) > 30.dp.toPx()) return@awaitEachGesture
                 down.consume()
                 val start = da <= db
                 val grip = down.position - origin - (if (start) first else last).center
@@ -73,7 +75,7 @@ internal fun ReadQuoteSelection(text: String, range: TextRange, onChange: (TextR
                     pointer.consume()
                     if (!pointer.pressed) break
                     val y = pointer.position.y
-                    val edge = 8.dp.toPx()
+                    val edge = 12.dp.toPx()
                     if (y < edge) scroll.dispatchRawDelta((y - edge).coerceAtLeast(-edge))
                     else if (y > size.height - edge) scroll.dispatchRawDelta((y - size.height + edge).coerceAtMost(edge))
                     val pos = pointer.position - origin - grip + Offset(0f, (scroll.value - initialScroll).toFloat())
@@ -99,8 +101,12 @@ internal fun ReadQuoteSelection(text: String, range: TextRange, onChange: (TextR
                     val first = measured.getCursorRect(range.start)
                     val last = measured.getCursorRect(range.end)
                     for (rect in listOf(first, last)) drawLine(accent, rect.topCenter, rect.bottomCenter, 2.dp.toPx())
-                    drawCircle(accent, 7.dp.toPx(), first.topCenter - Offset(0f, 7.dp.toPx()))
-                    drawCircle(accent, 7.dp.toPx(), last.bottomCenter + Offset(0f, 7.dp.toPx()))
+                    val topHandle = first.topCenter - Offset(0f, 7.dp.toPx())
+                    val bottomHandle = last.bottomCenter + Offset(0f, 7.dp.toPx())
+                    drawCircle(accent, 7.5.dp.toPx(), topHandle)
+                    drawCircle(Color.White.copy(alpha = .75f), 2.5.dp.toPx(), topHandle)
+                    drawCircle(accent, 7.5.dp.toPx(), bottomHandle)
+                    drawCircle(Color.White.copy(alpha = .75f), 2.5.dp.toPx(), bottomHandle)
                 })
     }
 }

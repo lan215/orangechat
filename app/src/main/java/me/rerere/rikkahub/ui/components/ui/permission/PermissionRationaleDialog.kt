@@ -59,7 +59,7 @@ internal fun PermissionRationaleDialog(
                 .padding(16.dp),
             shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surface
+                containerColor = me.rerere.rikkahub.ui.theme.popupContainerColor(MaterialTheme.colorScheme.surface)
             )
         ) {
             Column(

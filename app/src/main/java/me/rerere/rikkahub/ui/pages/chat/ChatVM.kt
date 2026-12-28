@@ -16,6 +16,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -91,7 +92,7 @@ class ChatVM(
                 val assistant = settings.value.getAssistantById(conversation.value.assistantId) ?: return@launch
                 if (!assistant.enableMessageReactions) return@launch
                 val customReactionPresets = settings.value.customReactionPresets
-                chatInteractionRepository.react(
+                val added = chatInteractionRepository.react(
                     conversationId = _conversationId,
                     assistant = assistant,
                     target = message.id.toString(),
@@ -100,6 +101,15 @@ class ChatVM(
                     customReactionPresets = customReactionPresets,
                     quote = quote,
                 )
+                if (added) {
+                    settingsStore.update { current ->
+                        val nextCounts = current.reactionUsageCounts.toMutableMap()
+                        nextCounts[emoji] = (nextCounts[emoji] ?: 0) + 1
+                        current.copy(
+                            reactionUsageCounts = me.rerere.rikkahub.data.interaction.normalizeReactionUsageCounts(nextCounts),
+                        )
+                    }
+                }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -189,7 +199,9 @@ class ChatVM(
         }
 
         // 记住对话ID, 方便下次启动恢复
-        context.writeStringPreference("lastConversationId", _conversationId.toString())
+        viewModelScope.launch(Dispatchers.IO) {
+            context.writeStringPreference("lastConversationId", _conversationId.toString())
+        }
     }
 
     override fun onCleared() {
@@ -200,21 +212,24 @@ class ChatVM(
         chatService.removeConversationReference(_conversationId)
     }
 
+    private val initialSettings: Settings =
+        settingsStore.settingsFlow.value.withConversationConfig(conversation.value)
+
     // 用户设置
     val settings: StateFlow<Settings> =
         combine(settingsStore.settingsFlow, conversation) { global, chat ->
             global.withConversationConfig(chat)
-        }.stateIn(viewModelScope, SharingStarted.Eagerly, Settings.dummy())
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, initialSettings)
 
     // 网络搜索
     val enableWebSearch = settings.map {
         it.enableWebSearch
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, initialSettings.enableWebSearch)
 
     // 当前模型
     val currentChatModel = combine(settings, conversation) { settings, conversation ->
         settings.getChatModelOf(conversation)
-    }.stateIn(viewModelScope, SharingStarted.Lazily, null)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, initialSettings.getChatModelOf(conversation.value))
 
     // 错误状态
     val errors: StateFlow<List<ChatError>> = chatService.errors
@@ -302,7 +317,7 @@ class ChatVM(
 
     // Update checker
     val updateState =
-        updateChecker.checkUpdate().stateIn(viewModelScope, SharingStarted.Eagerly, UiState.Loading)
+        updateChecker.checkUpdate().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiState.Loading)
 
     /**
      * 处理消息发送
@@ -356,6 +371,10 @@ class ChatVM(
         viewModelScope.launch {
             chatService.deleteMessage(_conversationId, message)
         }
+    }
+
+    suspend fun deleteToolCallsFromNodes(nodeIds: Set<Uuid>): me.rerere.rikkahub.service.ToolCallDeleteResult {
+        return chatService.deleteToolCallsFromNodes(_conversationId, nodeIds)
     }
 
     fun showDeleteBlockedWhileGeneratingError() {

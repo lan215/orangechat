@@ -11,9 +11,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import me.rerere.rikkahub.ui.theme.AlertDialog
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -98,8 +100,17 @@ private fun ReadStatisticsPage(
     val daily = if (companion) receipts.groupBy { Instant.ofEpochMilli(it.createdAt).atZone(zone).toLocalDate() }
         .mapValues { (_, rows) -> rows.sumOf { it.characters.toLong() } } else stats.dailySeconds
     val colors = readSettingColors()
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).testTag("read-statistics"),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val scrollState = rememberScrollState()
+    val scrollGuard = remember(scrollState) {
+        ReadSheetInnerScrollGuard { scrollState.maxValue > 0 }
+    }
+    Column(
+        Modifier.fillMaxWidth()
+            .nestedScroll(scrollGuard)
+            .verticalScroll(scrollState)
+            .testTag("read-statistics"),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
             val target = if (companion) "看我的" else "看${assistantName}的"
             val scope = if (allBooks) "全部书籍" else "这本书"
@@ -172,6 +183,8 @@ private fun ReadStatisticsPage(
         }
         if (stats.totalSeconds == 0L && !companion) Text("暂无阅读时长记录",
             fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
+        Spacer(Modifier.height(16.dp))
     }
 }
 

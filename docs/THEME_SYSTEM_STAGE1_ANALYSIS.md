@@ -6,7 +6,7 @@
 
 > 状态：**仅调研分析，未修改任何应用源码、未构建**。确认后再进入第二阶段。
 >
-> 基线：`https://github.com/thefloshibisci/orangechat` 分支 `fix/review-2.2.11`，HEAD `01534bb`（2026-12-01），`versionName=2.2.11`，`versionCode=167`。本机克隆：`D:\DSH-Work\OrangeChat-2.2.11`（旧工作区 `D:\DSH-Work\OrangeChat` 未动）。
+> 基线：`https://github.com/thefloshibisci/orangechat` 分支 `fix/review-2.2.11`，HEAD `01534bb`（2026-12-01），`versionName=2.2.11`，`versionCode=167`。
 
 ---
 
@@ -30,7 +30,7 @@
 | CI 参考 | `.github/workflows/build-apk.yml`：`assembleRelease / Performance / VideoCoexist` 三连、`-Pkotlin.compiler.execution.strategy=in-process`、`-Xmx6g` |
 | 前置 1 | `material3/material-color-utilities` 子模块**需要初始化**（当前为空）：`git submodule update --init --depth 1 material3/material-color-utilities` |
 | 前置 2 | `:web:buildWebUi` 需要 pnpm；本机无 pnpm 时可用 `-x :web:buildWebUi`（官方 AGENTS 推荐） |
-| 前置 3 | 本机 `C:\Users\Administrator` 不可写 → Gradle 需 `GRADLE_USER_HOME`、`TEMP`、`JAVA_TOOL_OPTIONS` 指到 `D:\DSH-Work\...`；Robolectric 需 `user.home`、`maven.repo.local` 指向可写缓存（旧仓库已有同样 init-script 可复用） |
+| 前置 3 | 若系统默认 `user.home` 不可写，可将 `GRADLE_USER_HOME`、`TEMP` 与 Robolectric 的 `user.home`/`maven.repo.local` 指到可写缓存目录（参见 `tools/robolectric-test-home.init.gradle`） |
 | 注意 | `app/google-services.json` 不存在，但 build 脚本未应用 google-services 插件，不影响构建 |
 
 ### 1.3 仓库权限（影响交付路径）

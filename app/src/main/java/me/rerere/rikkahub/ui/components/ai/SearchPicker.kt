@@ -115,9 +115,8 @@ fun SearchPickerButton(
     }
 
     if (showSearchPicker) {
-        ModalBottomSheet(
+        me.rerere.rikkahub.ui.components.ui.AppModalSheet(
             onDismissRequest = { showSearchPicker = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ) {
             Column(
                 modifier = Modifier
@@ -187,9 +186,12 @@ private fun SearchPicker(
 }
 
 private fun Model.supportsBuiltInSearchSetting(providers: List<ProviderSetting>): Boolean {
-    val provider = findProvider(providers)
-    return BuiltInTools.Search in tools || provider is ProviderSetting.Google || provider is ProviderSetting.OpenAI ||
-        ModelRegistry.GEMINI_SERIES.match(modelId.lowercase()) || modelId.contains("gpt-", ignoreCase = true)
+    if (BuiltInTools.Search in tools) return true
+    return when (findProvider(providers)) {
+        is ProviderSetting.Google, is ProviderSetting.OpenAI -> true
+        is ProviderSetting.Codex, is ProviderSetting.Claude -> false
+        null -> ModelRegistry.GEMINI_SERIES.match(modelId.lowercase()) || modelId.contains("gpt-", ignoreCase = true)
+    }
 }
 
 @Composable

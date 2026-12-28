@@ -30,7 +30,7 @@ FONT_EXT = {'ttf', 'otf'}
 ALLOWED_DIRS = {'fonts', 'backgrounds', 'illustrations', 'assets'}
 ID_RE = re.compile(r'^[a-z0-9][a-z0-9._-]{1,63}$')
 SEG_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$')
-AUTHORS = {'深屿', '馨馨'}
+FORBIDDEN_AUTHORS = {'orangechat', 'orangechat demo'}
 APP_VERSION = (2, 2, 11)
 
 errors: list[str] = []
@@ -246,8 +246,10 @@ def main() -> int:
     elif not re.match(r'^[vV]?\d+(\.\d+){0,2}([-+].*)?$', version):
         warn(f'manifest.version 建议使用 semver（如 1.0.0），当前为 {version!r}')
     author = manifest.get('author')
-    if author not in AUTHORS:
-        err(f'manifest.author 必须为「深屿」或「馨馨」（当前 {author!r}；不要写 OrangeChat / OrangeChat Demo）')
+    if not isinstance(author, str) or not (1 <= len(author.strip()) <= 80):
+        err(f'manifest.author 必须是 1..80 字符的非空字符串（当前 {author!r}）')
+    elif author.strip().lower() in FORBIDDEN_AUTHORS:
+        err(f'manifest.author 不得使用 OrangeChat / OrangeChat Demo 等占位名（当前 {author!r}）')
     desc = manifest.get('description')
     if not isinstance(desc, str) or not desc.strip():
         err('manifest.description 必填（建议写清主题特色，≤500 字符）')

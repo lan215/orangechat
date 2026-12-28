@@ -11,7 +11,12 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.ai.core.MessageRole
+import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.provider.ClaudePromptCacheTtl
+import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.ModelAbility
+import me.rerere.ai.provider.ProviderSetting
+import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import okhttp3.OkHttpClient
@@ -392,6 +397,35 @@ class ClaudeProviderMessageTest {
         assertEquals("[Tool generate_image, tool_call_id=image_2, image 1/1]",
             outputs[5].jsonObject["text"]!!.jsonPrimitive.content)
         assertEquals("d29ybGQ=", outputs[6].jsonObject["source"]!!.jsonObject["data"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `claude output_config effort maps XHIGH per model generation`() {
+        val method = ClaudeProvider::class.java.getDeclaredMethod(
+            "buildMessageRequest",
+            ProviderSetting.Claude::class.java,
+            List::class.java,
+            TextGenerationParams::class.java,
+            Boolean::class.javaPrimitiveType!!,
+        ).apply { isAccessible = true }
+        fun effortFor(modelId: String, level: ReasoningLevel): String {
+            val req = method.invoke(
+                provider,
+                ProviderSetting.Claude(),
+                listOf(UIMessage.user("hi")),
+                TextGenerationParams(
+                    model = Model(modelId = modelId, abilities = listOf(ModelAbility.REASONING)),
+                    reasoningLevel = level,
+                ),
+                false,
+            ) as kotlinx.serialization.json.JsonObject
+            return req["output_config"]!!.jsonObject["effort"]!!.jsonPrimitive.content
+        }
+
+        assertEquals("xhigh", effortFor("claude-opus-4-7", ReasoningLevel.XHIGH))
+        assertEquals("max", effortFor("claude-opus-4-6", ReasoningLevel.XHIGH))
+        assertEquals("high", effortFor("claude-sonnet-4-6", ReasoningLevel.XHIGH))
+        assertEquals("medium", effortFor("claude-sonnet-4-6", ReasoningLevel.MEDIUM))
     }
 
     private fun createExecutedTool(

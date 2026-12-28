@@ -7,7 +7,7 @@
 - 包 = ZIP；根目录必须有 `manifest.json` + `theme.json`；根目录只可再有 `preview.<png|jpg|jpeg|webp|gif>`。
 - `manifest.format = "watermelonchat-theme"`；`schemaVersion = 2`；新包禁止 `orangechat-theme`。
 - `id`：`^[a-z0-9][a-z0-9._-]{1,63}$`；不能是 `watermelonchat.default`；新 id 不含 `orangechat`；不用 `com.watermelonchat.demo.*`；建议 `com.<author>.theme.<slug>`；发布后不改。
-- `author`：只能 **深屿** 或 **馨馨**；禁用 `OrangeChat`、`OrangeChat Demo`。
+- `author`：必填，1..80 字符非空实际作者署名；禁用 `OrangeChat`、`OrangeChat Demo`。
 - `name` 1..80；`version` 1..40（semver 建议）；`description` 必填 ≤500；`license` 必填 ≤300。
 - 交付包必须有根目录 `preview.png`（推荐 720×960、≤8MB），`manifest.preview` 指向它，且 `manifest.resources` 里 `role: "preview"`。
 - 白名单：`fonts/*.ttf|otf`、`backgrounds/*`、`illustrations/*`、`assets/*`（`assets/` 可一层子目录）内图片 png/jpg/jpeg/webp/gif；根目录预览图。其余一律不放（README/licenses/源码/`.DS_Store`/`__MACOSX` 都放 ZIP 外）。
@@ -29,7 +29,7 @@
 | `id` | ✅ | 见上；与 `theme.json.id`（如写）一致 |
 | `name` | ✅ | 1..80 |
 | `version` | ✅ | 1..40，建议 semver |
-| `author` | ✅（标准） | 深屿/馨馨 |
+| `author` | ✅（标准） | 1..80 字符非空署名 |
 | `description` | ✅（标准） | ≤500 |
 | `license` | ✅（标准） | ≤300 |
 | `preview` | ✅（交付标准） | `preview.png`（根目录） |
@@ -101,7 +101,7 @@ python "<SKILL_DIR>/scripts/check_theme.py" "/path/to/seasalt-1.0.0.zip"
 
 - `check_theme.py` 通过（0 FAIL、0 WARN）。
 - 真机（WatermelonChat 2.2.11+）导入成功、**0 warning / 0 error**。
-- name / author（深屿或馨馨）/ version / id 正确；id 独立命名空间、无 orangechat、非保留名。
+- name / author（明确署名、非空且非 OrangeChat 占位名）/ version / id 正确；id 独立命名空间、无 orangechat、非保留名。
 - 浅/深预览正常、应用成功；聊天页背景/气泡/文字/输入框/思考链/代码/引用/字体生效。
 - 切换浅→深→浅正常可读；杀进程重启仍生效；旧预设能退出 v2、重新应用可恢复并清单点覆盖；恢复默认可用。
 - 聊天/模型配置/其他插件不受影响；素材有权使用、许可随附。

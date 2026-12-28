@@ -333,12 +333,14 @@ class ConversationRepository(
             }
         }
 
-    suspend fun getConversationById(uuid: Uuid): Conversation? = database.withTransaction {
-        val entity = conversationDAO.getConversationById(uuid.toString())
-        if (entity != null) {
-            val nodes = loadMessageNodes(entity.id)
-            conversationEntityToConversation(entity, nodes)
-        } else null
+    suspend fun getConversationById(uuid: Uuid): Conversation? = withContext(Dispatchers.IO) {
+        database.withTransaction {
+            val entity = conversationDAO.getConversationById(uuid.toString())
+            if (entity != null) {
+                val nodes = loadMessageNodes(entity.id)
+                conversationEntityToConversation(entity, nodes)
+            } else null
+        }
     }
 
     internal suspend fun doorbellChatOwner(id: Uuid) = conversationDAO.assistantIdOf(id.toString())?.let(Uuid::parse)
@@ -1084,16 +1086,17 @@ class ConversationRepository(
         )
     }
 
-    private suspend fun loadMessageNodes(conversationId: String): List<MessageNode> {
+    private suspend fun loadMessageNodes(conversationId: String): List<MessageNode> = withContext(Dispatchers.IO) {
         val favoriteNodeIds = favoriteDAO
             .getFavoriteNodeIdsOfConversation(conversationId)
             .mapNotNull { runCatching { Uuid.parse(it) }.getOrNull() }
             .toSet()
+        val validator = me.rerere.rikkahub.data.files.AttachmentValidator(forSending = false)
 
-        return database.withTransaction {
+        database.withTransaction {
             messageNodeDAO.mapCompleteNodes(conversationId) { entity ->
                 val original = JsonInstant.decodeFromString<List<UIMessage>>(entity.messages)
-                val messages = filesManager.validAttachments(original)
+                val messages = filesManager.validAttachmentsWith(original, validator, forSending = false)
                 if (messages !== original) {
                     messageNodeDAO.repairAttachments(entity.id, entity.messages, JsonInstant.encodeToString(messages))
                 }

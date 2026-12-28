@@ -56,6 +56,7 @@ internal class AppForegroundTriggerFamily(
             spec is TriggerSpec.AppForegroundDuration
 
     override suspend fun sync(matching: List<WorkflowDefinition>, callback: TriggerFireCallback) {
+        if (matching.isEmpty()) lastForegroundPackage = null
         this.matching = matching
         this.fireCallback = callback
         AppForegroundDispatcher.bind(this)
@@ -172,11 +173,17 @@ object AppForegroundDispatcher {
      * volatile cache on every TYPE_WINDOW_STATE_CHANGED event (which fires multiple times per
      * app switch + every dialog/menu pop), paying 24/7 for a feature most users won't enable.
      */
-    internal fun setForegroundConsumerCount(n: Int) { foregroundConsumerCount = n }
+    internal fun setForegroundConsumerCount(n: Int) {
+        foregroundConsumerCount = n
+        if (!hasConsumers) AppForegroundLastKnown.value = null
+    }
 
-    /** Called from accessibility service's TYPE_WINDOW_STATE_CHANGED handler. */
+    internal val hasConsumers: Boolean
+        get() = foregroundConsumerCount > 0 || extraListeners.isNotEmpty()
+
+    // Receives the application package from the same snapshot as the lock guard.
     fun onForegroundChange(packageName: String?) {
-        if (family == null && foregroundConsumerCount == 0 && extraListeners.isEmpty()) return
+        if (!hasConsumers) return
         val prev = AppForegroundLastKnown.value
         if (prev == packageName) return
         AppForegroundLastKnown.value = packageName

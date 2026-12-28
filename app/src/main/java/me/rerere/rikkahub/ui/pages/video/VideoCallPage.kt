@@ -808,7 +808,7 @@ internal fun VideoCallLayout(
         }
 
         // Fit the transparent effect to the visible camera area when the keyboard opens.
-        VideoGiftEffectOverlay(giftEffect, Modifier.fillMaxSize().imePadding(), giftSoundGain)
+        VideoGiftEffectOverlay(giftEffect, Modifier.fillMaxSize().imePadding(), giftSoundGain, inCall = true)
 
         // 2) scrim：顶部压暗白字区，底部压暗字幕/输入区。
         Box(
@@ -901,6 +901,14 @@ internal fun VideoCallLayout(
 
             // ---- 右侧动作列（打字模式下整个隐藏，避免误触） ----
             Box(Modifier.fillMaxWidth().weight(1f)) {
+                if (giftEffect != null) {
+                    VideoGiftSkip(
+                        key = giftEffect.key,
+                        onSkip = onGiftSkip,
+                        inCall = true,
+                        modifier = Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 8.dp),
+                    )
+                }
                 if (!typing) {
                     Column(
                         Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 12.dp),
@@ -989,8 +997,6 @@ internal fun VideoCallLayout(
                 Spacer(Modifier.height(6.dp))
             }
         }
-
-        if (giftEffect != null) VideoGiftSkip(giftEffect.key, onGiftSkip, inCall = true)
     }
 }
 

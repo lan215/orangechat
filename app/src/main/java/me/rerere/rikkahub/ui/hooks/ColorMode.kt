@@ -8,26 +8,18 @@ package me.rerere.rikkahub.ui.hooks
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import me.rerere.rikkahub.ui.theme.ColorMode
 
 @Composable
 fun rememberColorMode(): MutableState<ColorMode> {
-    var colorModeValue by rememberSharedPreferenceString("colorMode", "SYSTEM")
-    val colorMode by remember(colorModeValue) {
-        derivedStateOf {
-            ColorMode.entries.firstOrNull { it.name == colorModeValue } ?: ColorMode.SYSTEM
-        }
-    }
-    return remember {
+    val prefState = rememberSharedPreferenceString("colorMode", "SYSTEM")
+    return remember(prefState) {
         object : MutableState<ColorMode> {
             override var value: ColorMode
-                get() = colorMode
+                get() = ColorMode.entries.firstOrNull { it.name == prefState.value } ?: ColorMode.SYSTEM
                 set(value) {
-                    colorModeValue = value.name
+                    prefState.value = value.name
                 }
 
             override fun component1(): ColorMode = value

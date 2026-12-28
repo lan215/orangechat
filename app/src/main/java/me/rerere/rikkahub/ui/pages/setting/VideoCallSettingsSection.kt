@@ -60,6 +60,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowRight01
@@ -88,6 +89,8 @@ import me.rerere.rikkahub.data.video.isFullScreen
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupScope
+import me.rerere.rikkahub.ui.context.LocalNavController
+import org.koin.androidx.compose.koinViewModel
 import me.rerere.rikkahub.ui.pages.video.VIDEO_GIFT_BUBBLE_PREVIEW_MS
 import me.rerere.rikkahub.ui.pages.video.VideoGiftBubblePreview
 import me.rerere.rikkahub.ui.pages.video.VideoGiftBubblePreviewState
@@ -98,7 +101,7 @@ import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.ui.theme.LargeFlexibleTopAppBar
 
 private enum class VideoPage(val title: String, val icon: ImageVector) {
-    HOME("视频通话", HugeIcons.Video01),
+    HOME("视频设置", HugeIcons.Video01),
     VOICE("语音输入", HugeIcons.Mic01),
     TEXT("文字显示", HugeIcons.Message01),
     CAPTURE("自动抓帧", HugeIcons.Camera01),
@@ -117,6 +120,17 @@ private fun CardGroupScope.destination(page: VideoPage, summary: String, open: (
         headlineContent = { Text(page.title) },
         supportingContent = { Text(summary) },
         trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+    )
+}
+
+@Composable
+fun SettingVideoPage(vm: SettingVM = koinViewModel()) {
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val navController = LocalNavController.current
+    VideoCallSettingsScreen(
+        setting = settings.videoCallSetting,
+        onUpdate = { updated -> vm.updateSettings(settings.copy(videoCallSetting = updated)) },
+        onBack = { navController.popBackStack() },
     )
 }
 
@@ -180,7 +194,7 @@ internal fun VideoCallSettingsScreen(
     var draftMessage by rememberSaveable(setting.giftMessage) {
         mutableStateOf(VideoGiftCustomization.sanitizedMessage(setting))
     }
-    var draftPrompt by remember(setting.giftPrompt) {
+    var draftPrompt by rememberSaveable(setting.giftPrompt) {
         mutableStateOf(VideoCallPrompts.effectiveGiftPrompt(setting))
     }
     var savedNotice by remember { mutableStateOf<String?>(null) }
@@ -216,8 +230,31 @@ internal fun VideoCallSettingsScreen(
     }
 
     // The gallery leaves composition while previewing so no hidden row can receive a tap.
+    // Only the local preview stage paints a twilight-glass studio backdrop so translucent
+    // light effects stay legible without affecting the transparent live-camera overlay.
     previewEffect?.let { current ->
-        VideoGiftEffectOverlay(current, Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHigh), setting.giftSoundGain) { key ->
+        VideoGiftEffectOverlay(
+            current,
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color(0xFF121A30), Color(0xFF1F2F50), Color(0xFF18223C)),
+                    ),
+                )
+                .drawBehind {
+                    drawRect(
+                        Brush.radialGradient(
+                            0f to Color(0x22CBEBFF),
+                            0.55f to Color(0x10B9B5F5),
+                            1f to Color.Transparent,
+                            center = center,
+                            radius = size.maxDimension * 0.62f,
+                        ),
+                    )
+                },
+            setting.giftSoundGain,
+        ) { key ->
             if (previewEffect?.key == key) previewEffect = null
         }
         return
@@ -320,6 +357,7 @@ internal fun VideoCallSettingsScreen(
                         }
                         VideoPage.PREVIEW -> GiftPreviewGroup(
                             nameOf = { gift -> VideoGiftCustomization.nameOf(draftNames, gift) },
+                            hasUnsavedNameDraft = draftNames != VideoGiftCustomization.sanitizedNames(setting),
                             onPreview = { gift ->
                                 previewEffect = if (!gift.isFullScreen) null else VideoGiftEffectRequest(
                                     key = "preview-${gift.id}-${System.nanoTime()}",
@@ -505,7 +543,11 @@ private fun GiftMessageField(value: String, onValueChange: (String) -> Unit) {
 }
 
 @Composable
-private fun GiftPreviewGroup(nameOf: (VideoGift) -> String, onPreview: (VideoGift) -> Unit) {
+private fun GiftPreviewGroup(
+    nameOf: (VideoGift) -> String,
+    hasUnsavedNameDraft: Boolean = false,
+    onPreview: (VideoGift) -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(20.dp)
     Text("气泡", style = MaterialTheme.typography.titleSmall, color = colors.primary)
@@ -514,7 +556,8 @@ private fun GiftPreviewGroup(nameOf: (VideoGift) -> String, onPreview: (VideoGif
             val tint = if (gift == VideoGift.HEART) colors.tertiaryContainer else colors.secondaryContainer
             Column(
                 Modifier.weight(1f).clip(shape)
-                    .background(Brush.linearGradient(listOf(colors.surfaceBright, tint)))
+                    .background(Brush.linearGradient(listOf(colors.surfaceBright, tint.copy(alpha = 0.72f))))
+                    .border(1.dp, colors.outlineVariant.copy(alpha = 0.36f), shape)
                     .clickable(role = Role.Button, onClickLabel = "预览") { onPreview(gift) }
                     .padding(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -527,30 +570,32 @@ private fun GiftPreviewGroup(nameOf: (VideoGift) -> String, onPreview: (VideoGif
     Text("透明特效", style = MaterialTheme.typography.titleSmall, color = colors.primary)
     VideoGiftCatalog.all.filter { it.isFullScreen }.forEach { gift ->
         val frame = when (gift.effect) {
-            VideoGiftEffect.Fireworks -> .535f
-            VideoGiftEffect.GalaxyTrain -> .675f
-            else -> .42f
+            VideoGiftEffect.Fireworks -> .52f
+            VideoGiftEffect.GalaxyTrain -> .64f
+            else -> .44f
         }
         Row(
             Modifier.fillMaxWidth().heightIn(min = 110.dp).clip(shape)
                 .drawBehind {
                     giftPoster(gift.effect, frame)
                     drawRect(Brush.horizontalGradient(
-                        0f to Color(0xF00A102D), .43f to Color(0xB00A102D), .72f to Color.Transparent,
+                        0f to Color(0xCC11182E), .44f to Color(0x7817223E), .78f to Color.Transparent,
                     ))
                 }
+                .border(1.dp, Color.White.copy(alpha = 0.22f), shape)
                 .clickable(role = Role.Button, onClickLabel = "预览") { onPreview(gift) }
                 .padding(horizontal = 12.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(9.dp),
         ) {
             GiftIcon(gift, 38.dp)
-            Text(nameOf(gift), color = Color.White, style = MaterialTheme.typography.titleMedium,
+            Text(nameOf(gift), color = Color(0xFFF9FBFF), style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.fillMaxWidth(.53f))
         }
     }
     Text(
-        "点按礼物预览，不会发送到聊天。",
+        if (hasUnsavedNameDraft) "当前正按未保存的礼物名称草稿预览；点按礼物预览，不会发送到聊天。"
+        else "点按礼物预览，不会发送到聊天。",
         style = MaterialTheme.typography.bodySmall,
         color = colors.onSurfaceVariant,
     )

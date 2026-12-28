@@ -304,6 +304,8 @@ class GongduReadUiTest {
             rejectShare = true
 
             compose.onNodeWithTag("read-paragraph-0").performSemanticsAction(SemanticsActions.OnLongClick) { it() }
+            compose.onNodeWithTag("read-inline-selection-overlay").assertIsDisplayed()
+            compose.onNodeWithTag("read-inline-action-annotate").performClick()
             compose.onNodeWithText("我的想法（可留空）").performTextInput("保留这句想法")
             compose.onNodeWithText("和助手聊这句").performScrollTo().performClick()
             compose.onNodeWithText("附带上下文").performClick()
@@ -601,9 +603,12 @@ class GongduReadUiTest {
                 compose.onNodeWithTag("read-turn-outgoing", useUnmergedTree = true).assertDoesNotExist()
             }
             compose.onNodeWithTag("read-paragraph-0").performTouchInput { longClick(percentOffset(.75f, .35f)) }
+            compose.onNodeWithTag("read-inline-selection-overlay").assertIsDisplayed()
+            assertPageUnchanged()
+            compose.onNodeWithTag("read-inline-action-annotate").performClick()
             compose.onNodeWithTag("read-annotation-editor").assertIsDisplayed()
             assertPageUnchanged()
-            compose.onNodeWithTag("read-quote-selection").performTouchInput { swipeLeft() }
+            compose.onNodeWithTag("read-locked-quote-card").assertIsDisplayed()
             assertPageUnchanged()
             compose.onNodeWithText("我的想法（可留空）").performScrollTo().performTextInput("第二页的批注")
             assertPageUnchanged()

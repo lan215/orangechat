@@ -249,15 +249,18 @@ class ResponseAPI(
 
             // reasoning
             if (params.model.abilities.contains(ModelAbility.REASONING)) {
-                val level = params.reasoningLevel
-                put("reasoning", buildJsonObject {
-                    if (capabilities.supportsReasoningSummary) {
-                        put("summary", "auto")
-                    }
-                    if (level != ReasoningLevel.AUTO) {
-                        put("effort", level.effort)
-                    }
-                })
+                val effort = resolveResponseReasoningEffort(params)
+                val includeSummary = capabilities.supportsReasoningSummary && effort != "none"
+                if (includeSummary || effort != null) {
+                    put("reasoning", buildJsonObject {
+                        if (includeSummary) {
+                            put("summary", "auto")
+                        }
+                        if (effort != null) {
+                            put("effort", effort)
+                        }
+                    })
+                }
                 if (capabilities.supportEncryptedContent) {
                     put("include", buildJsonArray {
                         add("reasoning.encrypted_content")

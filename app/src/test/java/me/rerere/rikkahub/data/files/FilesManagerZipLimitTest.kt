@@ -76,7 +76,7 @@ class FilesManagerZipLimitTest {
     }
 
     @Test
-    fun oversizedUnknownEntryStopsScanningFollowingEntries() {
+    fun oversizedUnknownEntryIsSkippedWithoutAbortingFollowingEntries() {
         val context = RuntimeEnvironment.getApplication()
         val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
             .allowMainThreadQueries()
@@ -95,17 +95,32 @@ class FilesManagerZipLimitTest {
             val result = manager.extractZipToChatFiles(zipFile.toUri(), zipFile.name)
             val addedFiles = uploadDirectory.listFiles().orEmpty().filter { it.name !in originalUploadFiles }
 
-            assertEquals(2, result.documents.size)
+            assertEquals(3, result.documents.size)
+            assertTrue(result.hasSkippedEntries)
             assertTrue(result.documents.any { it.fileName == "before.txt" })
+            assertTrue(result.documents.any { it.fileName == "after.txt" })
             assertTrue(result.documents.any { it.fileName == "${zipFile.name}_skipped_files.txt" })
             assertTrue(addedFiles.any {
-                it.name.endsWith(".txt") && it.readText().contains("unknown.bin") &&
-                    it.readText().contains("remaining ZIP entries were skipped")
+                it.name.endsWith(".txt") && it.readText().contains("- unknown.bin")
             })
-            assertFalse(result.documents.any { it.fileName == "after.txt" })
         } finally {
             zipFile.delete()
         }
+    }
+
+    @Test
+    fun discardZipEntryBoundedAllowsZeroByteEntryAtExactBudgetBoundary() {
+        val context = RuntimeEnvironment.getApplication()
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        database = db
+        val appScope = AppScope()
+        scope = appScope
+        val manager = FilesManager(context, FilesRepository(db.managedFileDao()), appScope)
+
+        val drained = manager.discardZipEntryBounded(java.io.ByteArrayInputStream(ByteArray(0)), 0L)
+        assertEquals(0L, drained)
     }
 
     @Test

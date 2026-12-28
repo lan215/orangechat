@@ -106,14 +106,18 @@ class LocalDataDatabase(
 
     fun writable(): SQLiteDatabase = helper.writableDatabase
 
-    fun <T> transaction(block: (SQLiteDatabase) -> T): T {
+    fun <T> read(block: (SQLiteDatabase) -> T): T = LocalDataNamespaceLock.withLock(pluginId) {
+        block(readable())
+    }
+
+    fun <T> transaction(block: (SQLiteDatabase) -> T): T = LocalDataNamespaceLock.withLock(pluginId) {
         val db = writable()
-        if (db.inTransaction()) return block(db)
+        if (db.inTransaction()) return@withLock block(db)
         db.beginTransaction()
         try {
             val result = block(db)
             db.setTransactionSuccessful()
-            return result
+            return@withLock result
         } finally {
             db.endTransaction()
         }

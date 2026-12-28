@@ -37,6 +37,61 @@ fun readShareText(book: ReadBook, chapter: Int, paragraph: Int, quote: String, n
         .also { require(it.length <= READ_SHARE_LIMIT) { "分享内容过长，请少选一些文字" } }
 }
 
+/** Share a verified continuous source excerpt spanning one or more paragraphs within the same chapter. */
+fun readRangeShareText(
+    book: ReadBook,
+    chapter: Int,
+    startParagraph: Int,
+    startOffset: Int,
+    endParagraph: Int,
+    endOffset: Int,
+    note: String = "",
+): String {
+    require(readBookIdPattern.matches(book.id)) { "书籍编号无效" }
+    val sourceChapter = book.chapters.getOrNull(chapter) ?: error("章节已不存在")
+    require(startParagraph in sourceChapter.paragraphs.indices &&
+        endParagraph in startParagraph..sourceChapter.paragraphs.lastIndex) { "段落范围无效" }
+    require(note.length <= 4000) { "分享想法最多 4000 字" }
+    val quote = buildVerifiedRangeQuote(sourceChapter, startParagraph, startOffset, endParagraph, endOffset)
+        ?: error("请选择有效的正文片段")
+    require(quote.isNotBlank() && quote.length <= READ_QUOTE_LIMIT) { "书摘最多 6000 字" }
+    return encodeReadShare(book, chapter, startParagraph, quote, note)
+        .also { require(it.length <= READ_SHARE_LIMIT) { "分享内容过长，请少选一些文字" } }
+}
+
+private fun buildVerifiedRangeQuote(
+    chapter: ReadChapter,
+    startParagraph: Int,
+    startOffset: Int,
+    endParagraph: Int,
+    endOffset: Int,
+): String? {
+    if (startParagraph !in chapter.paragraphs.indices || endParagraph !in startParagraph..chapter.paragraphs.lastIndex) {
+        return null
+    }
+    if (startParagraph == endParagraph) {
+        if (startParagraph in chapter.images) return null
+        val source = chapter.paragraphs[startParagraph]
+        if (startOffset !in 0..source.length || endOffset !in startOffset..source.length ||
+            source.readSplitsPair(startOffset) || source.readSplitsPair(endOffset)
+        ) return null
+        return source.substring(startOffset, endOffset)
+    }
+    val parts = mutableListOf<String>()
+    for (paragraph in startParagraph..endParagraph) {
+        if (paragraph in chapter.images) continue
+        val source = chapter.paragraphs[paragraph]
+        val from = if (paragraph == startParagraph) startOffset else 0
+        val to = if (paragraph == endParagraph) endOffset else source.length
+        if (from !in 0..source.length || to !in from..source.length ||
+            source.readSplitsPair(from) || source.readSplitsPair(to)
+        ) return null
+        val slice = source.substring(from, to).trimEnd('\r', '\n')
+        if (slice.isNotEmpty()) parts += slice
+    }
+    return parts.joinToString("\n").takeIf { it.isNotBlank() }
+}
+
 /** Share only source slices from the measured page, not the rest of its chapter. */
 fun readPageShareText(book: ReadBook, anchor: ReadProgress, viewport: ReadViewport): String {
     viewport.validate(book, anchor)
@@ -116,21 +171,32 @@ private const val CONTEXT_LIMIT = 800
 fun contextualReadShare(
     book: ReadBook, card: String, start: Int, progress: ReadProgress, pageMode: Boolean,
     viewport: ReadViewport?, wholePage: Boolean = false,
+    endParagraph: Int? = null, endOffset: Int? = null,
 ): String? {
     val share = parseReadShare(card) ?: return null
     if (book.id != share.bookId) return null
     val chapter = book.chapters.getOrNull(share.chapter) ?: return null
     val source = chapter.paragraphs.getOrNull(share.paragraph) ?: return null
     if (start !in source.indices || source.readSplitsPair(start) || share.paragraph in chapter.images) return null
-    if (!wholePage && !source.startsWith(share.quote, start)) return null
+    val multiParagraph = !wholePage && endParagraph != null && endOffset != null && endParagraph > share.paragraph
+    if (multiParagraph) {
+        val verified = buildVerifiedRangeQuote(chapter, share.paragraph, start, endParagraph, endOffset)
+        if (verified != share.quote) return null
+    } else if (!wholePage && !source.startsWith(share.quote, start)) {
+        return null
+    }
     val page = if (pageMode) viewport ?: return null else null
     if (page != null && runCatching { page.validate(book, progress) }.isFailure) return null
     if (wholePage && (page == null || card != readPageShareText(book, progress, page))) return null
     val snapshot = ReadSnapshot(book, progress, emptyList(), viewport = page)
     val limit = snapshot.readLimit()
-    val end = start + share.quote.length
-    if (!wholePage && source.readSplitsPair(end)) return null
-    if (!snapshot.containsPosition(share.chapter, share.paragraph, if (wholePage) start else end)) return null
+    val resolvedEndParagraph = if (multiParagraph) endParagraph else share.paragraph
+    val resolvedEndOffset = if (multiParagraph) endOffset else start + share.quote.length
+    if (!wholePage) {
+        val endSource = chapter.paragraphs.getOrNull(resolvedEndParagraph) ?: return null
+        if (resolvedEndOffset !in 0..endSource.length || endSource.readSplitsPair(resolvedEndOffset)) return null
+    }
+    if (!snapshot.containsPosition(share.chapter, resolvedEndParagraph, if (wholePage) start else resolvedEndOffset)) return null
 
     val before = (maxOf(0, share.paragraph - 3)..share.paragraph)
         .filterNot { it in chapter.images }
@@ -142,13 +208,13 @@ fun contextualReadShare(
 
     // A whole page already ends at the furthest visible fragment.
     val lastIndex = if (share.chapter == limit.chapter) limit.paragraph else chapter.paragraphs.lastIndex
-    val after = if (wholePage) "" else (share.paragraph..minOf(lastIndex, share.paragraph + 3))
+    val after = if (wholePage) "" else (resolvedEndParagraph..minOf(lastIndex, resolvedEndParagraph + 3))
         .filterNot { it in chapter.images }
         .joinToString("\n") { index ->
             val text = chapter.paragraphs[index]
             val stop = if (pageMode && share.chapter == limit.chapter && index == lastIndex) limit.offset else text.length
-            val from = if (index == share.paragraph) end else 0
-            text.substring(from, stop)
+            val from = if (index == resolvedEndParagraph) resolvedEndOffset else 0
+            if (from > stop) "" else text.substring(from, stop)
         }.readTake(CONTEXT_LIMIT).trim()
     if (before.isBlank() && after.isBlank()) return null
     return encodeReadShare(book, share.chapter, share.paragraph, share.quote, share.note, before, after)

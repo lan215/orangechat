@@ -40,7 +40,7 @@
 | M1 | 美化包 = 单个 ZIP；根目录直接放 `manifest.json` + `theme.json`；根目录只可再有 `preview.<png\|jpg\|jpeg\|webp\|gif>` |
 | M2 | `manifest.format = "watermelonchat-theme"`；`schemaVersion = 2`（整数）；新包不能写 `orangechat-theme` |
 | M3 | `id` 匹配 `^[a-z0-9][a-z0-9._-]{1,63}$`；不能是 `watermelonchat.default`；**新 id 不含 `orangechat`**；不要用 `com.watermelonchat.demo.*`；建议 `com.<命名空间>.theme.<slug>`；模板占位 id 必须替换 |
-| M4 | `author` 只能是 **深屿** 或 **馨馨**；不能写 OrangeChat / OrangeChat Demo / 个人昵称 |
+| M4 | `author` 必填，1..80 字符非空实际作者署名；不能写 OrangeChat / OrangeChat Demo 占位名 |
 | M5 | `name` 1..80 非空；`version` 1..40（建议三段 semver）；`description` 必填 ≤500；`license` 必填 ≤300 |
 | M6 | 必须有根目录 `preview.png`（推荐 720×960，≤8 MB）；`manifest.preview` 指向它；`manifest.resources` 中 `role` 为 `preview` |
 | M7 | 每个被引用的素材必须在 `manifest.resources` 中声明 `path/type/role/bytes/sha256`（64 位小写十六进制），实际存在且 `bytes`/`sha256` 一致；不留未声明多余文件 |
@@ -116,7 +116,7 @@ python "<SKILL_DIR>/scripts/build_theme_from_image.py" ... \
   --fonts-dir "D:/fonts"   # 需要 ZCOOLXiaoWei-Regular.ttf + ZCOOLKuaiLe-Regular.ttf
 ```
 
-- 参数：`--light`（必填）、`--dark`（不传则复用浅图 + `#33000000` 遮罩）、`--name`、`--id`、`--author`（必填，只接受 深屿/馨馨）、`--version`、`--tagline`、`--base sunset|mint`、`--fonts-dir`、`--no-fonts`、`--preview-font`、`--scale crop|fit|fill|inside|none`、`--alignment center|top|bottom|start|end|top_start|top_end|bottom_start|bottom_end`、`--out`。
+- 参数：`--light`（必填）、`--dark`（不传则复用浅图 + `#33000000` 遮罩）、`--name`、`--id`、`--author`（必填，1..80 字符非空署名，禁用 OrangeChat 占位名）、`--version`、`--tagline`、`--base sunset|mint`、`--fonts-dir`、`--no-fonts`、`--preview-font`、`--scale crop|fit|fill|inside|none`、`--alignment center|top|bottom|start|end|top_start|top_end|bottom_start|bottom_end`、`--out`。
 - 生成物：`<out>/<slug>-<version>.zip` + `<out>/previews/<slug>-preview.png`；主题内含 36 色（含 `surfaceTint`）、全部 token、预览、背景、可选字体；**不含演示插图/加载 GIF**（正常）。
 - 预览海报若中文显示方块：用 `--preview-font "C:/Windows/Fonts/msyh.ttc"` 指定一个中文字体，或 Linux 装 Noto/文泉驿中文字体。不影响主题包本体（主题里无字体，App 用系统字体）。
 - 字体许可：若 `--fonts-dir` 打包了字体，发布时把对应 OFL 原文放 ZIP 外的 `licenses/`，并在发布 README 写明。

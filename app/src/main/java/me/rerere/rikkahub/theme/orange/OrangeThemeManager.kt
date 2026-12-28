@@ -451,7 +451,7 @@ class OrangeThemeManager(
         }
 
     /**
-     * 恢复原生默认主题：清空 v2 生效主题、回到内置默认预设（Sakura + 默认动态取色），
+     * 恢复原生默认主题：清空 v2 生效主题、回到内置默认预设（关闭动态取色，让用户可直接选择原有配色），
      * 并把主题外观级单点覆盖还原为默认值（其他设置、每助手个性化不变）。
      */
     suspend fun restoreDefault(): OrangeThemeOpResult = withContext(Dispatchers.IO) {
@@ -465,7 +465,7 @@ class OrangeThemeManager(
                 settings.copy(
                     orangeThemeId = null,
                     themeId = PresetThemes[0].id,
-                    dynamicColor = true,
+                    dynamicColor = false,
                     displaySetting = settings.displaySetting.resetOrangeThemeAppearanceOverrides(),
                 )
             }

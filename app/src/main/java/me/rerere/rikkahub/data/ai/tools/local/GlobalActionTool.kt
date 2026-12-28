@@ -56,7 +56,6 @@ fun globalActionTool(
     },
     execute = { input ->
         AgentTurnTracker.recordAutomationAction()
-        me.rerere.rikkahub.service.RikkaAccessibilityService.instance?.let { wakeScreenIfNeeded(it) }
         val action = input.jsonObject["action"]?.jsonPrimitive?.contentOrNull
         val code = action?.let { ACTION_MAP[it] }
         if (action == null || code == null) {
@@ -69,6 +68,7 @@ fun globalActionTool(
             )
         }
         val payload = AccessibilityServiceHandle.withService { svc ->
+            wakeScreenIfNeeded(svc)?.let { return@withService it }
             val ok = svc.performGlobalAction(code)
             svc.appendLog(
                 ActionLogEntry(

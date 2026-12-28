@@ -224,6 +224,8 @@ def main() -> None:
     args.author = args.author.strip()
     if not 1 <= len(args.author) <= 80:
         p.error('--author must contain 1 to 80 characters')
+    if args.author.lower() in {'orangechat', 'orangechat demo'}:
+        p.error('--author must not use legacy OrangeChat placeholder names')
 
     import re
     if not re.match(r'^[a-z0-9][a-z0-9._-]{1,63}$', args.id):

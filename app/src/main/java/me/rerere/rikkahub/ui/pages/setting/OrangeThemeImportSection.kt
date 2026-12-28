@@ -12,14 +12,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
+import me.rerere.rikkahub.ui.theme.AlertDialog
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -28,7 +23,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -38,20 +32,20 @@ import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.plugin.manager.PluginManager
 import me.rerere.rikkahub.theme.orange.OrangeThemeManager
 import me.rerere.rikkahub.theme.orange.OrangeThemeOpResult
+import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.context.LocalNavController
 import org.koin.compose.koinInject
 
 private const val THEME_MANAGER_PLUGIN_ID = "com.watermelonchat.theme.manager"
 private const val THEME_MANAGER_ENTRY = "ui/index.html"
-
 private const val LEGACY_THEME_MANAGER_ID = "com.orangechat.theme.manager"
 
 internal enum class ThemeManagerAction(val hint: String?) {
     OPEN(null),
-    ENABLE("请在插件管理中启用新版主题管理插件。"),
-    MIGRATE("已安装旧版主题管理。请在插件管理中导入并启用 theme-manager-1.1.0.zip，确认可用后再移除旧版。"),
-    INSTALL("请在插件管理中导入并启用 theme-manager-1.1.0.zip。"),
-    REINSTALL("新版主题管理插件加载失败，请在插件管理中重新导入 theme-manager-1.1.0.zip。"),
+    ENABLE("请在插件管理中启用主题管理插件。"),
+    MIGRATE("检测到旧版主题管理，请升级为新版主题管理插件。"),
+    INSTALL("如需完整预览与切换，可在插件管理中导入主题管理插件。"),
+    REINSTALL("主题管理插件加载失败，请在插件管理中重新导入。"),
 }
 
 internal fun themeManagerAction(
@@ -66,14 +60,10 @@ internal fun themeManagerAction(
 }
 
 /**
- * 原生「主题设置」页的 OrangeChatTheme v2 入口：
- *  - 导入 `WatermelonChatTheme.zip`（安全校验、隔离存储；旧版 JSON 主题包入口保持不变）；
- *  - 导入后可直接应用或先取消；
- *  - 一键打开配套「主题管理」插件做完整预览/切换/删除；
- *  - 恢复原生默认主题。
+ * Compact ZIP theme package section integrated seamlessly into [SettingDisplayThemePage].
  */
 @Composable
-internal fun OrangeThemeImportSection() {
+internal fun OrangeThemeImportSection(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val manager: OrangeThemeManager = koinInject()
     val navController = LocalNavController.current
@@ -93,8 +83,7 @@ internal fun OrangeThemeImportSection() {
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     val zipPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        if (busy) return@rememberLauncherForActivityResult
+        if (uri == null || busy) return@rememberLauncherForActivityResult
         busy = true
         scope.launch {
             val result = runCatching { manager.importZip(uri) }
@@ -111,74 +100,70 @@ internal fun OrangeThemeImportSection() {
         }
     }
 
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+    CardGroup(
+        modifier = modifier,
+        title = { Text("主题包") },
     ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                "WatermelonChat 主题包（新版 ZIP）",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                "导入 WatermelonChatTheme.zip：整套配色、聊天气泡、思考链、代码块、聊天背景、字体与插图。旧版 JSON 主题包入口仍可继续使用；选择旧预设/旧主题包会自动退出当前 v2 主题包。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (state.activeSpec != null) {
+        item(
+            headlineContent = {
                 Text(
-                    "当前生效：${state.activeSpec!!.name}（v${state.activeSpec!!.version}）",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
+                    state.activeSpec?.let { "当前主题包：${it.name}" } ?: "导入 ZIP 主题包"
                 )
-            } else if (!state.activeWarning.isNullOrBlank()) {
-                Text(
-                    state.activeWarning!!,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = {
-                        runCatching { zipPicker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) }
-                            .onFailure { errorMessage = "无法打开文件选择器：${it.message ?: ""}" }
-                    },
-                    enabled = !busy,
-                ) { Text(if (busy) "正在校验并安装…" else "导入 ZIP 主题包") }
-                OutlinedButton(
-                    onClick = {
-                        if (action == ThemeManagerAction.OPEN) {
-                            navController.navigate(Screen.PluginWebView(THEME_MANAGER_PLUGIN_ID, THEME_MANAGER_ENTRY))
-                        } else {
-                            navController.navigate(Screen.SettingPlugins)
-                        }
-                    },
-                ) { Text(if (action == ThemeManagerAction.OPEN) "打开主题管理" else "前往插件管理") }
-            }
-            action.hint?.let { hint ->
-                Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            if (state.activeSpec != null || !state.activeWarning.isNullOrBlank()) {
-                TextButton(
-                    onClick = {
-                        scope.launch {
-                            val result = runCatching { manager.restoreDefault() }
-                                .getOrElse { error ->
-                                    OrangeThemeOpResult(ok = false, code = "unexpected", message = error.message ?: "恢复默认失败")
-                                }
-                            Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                ) { Text("恢复原生默认主题") }
-            }
-            Spacer(Modifier.height(2.dp))
-            Text(
-                "安装位置：应用私有目录 themes/<主题id>/；删除/更新只影响该主题，不动聊天记录、模型配置和其他插件。",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            },
+            supportingContent = {
+                when {
+                    !state.activeWarning.isNullOrBlank() -> Text(
+                        state.activeWarning!!,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    state.activeSpec != null -> Text("切换预设或自定义配色时会自动退出主题包")
+                    action.hint != null -> Text(action.hint)
+                }
+            },
+            trailingContent = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        enabled = !busy,
+                        onClick = {
+                            runCatching {
+                                zipPicker.launch(
+                                    arrayOf(
+                                        "application/zip",
+                                        "application/x-zip-compressed",
+                                        "application/octet-stream",
+                                    )
+                                )
+                            }.onFailure { errorMessage = "无法打开文件选择器：${it.message ?: ""}" }
+                        },
+                    ) {
+                        Text(if (busy) "校验中…" else "导入")
+                    }
+                    TextButton(
+                        onClick = {
+                            if (action == ThemeManagerAction.OPEN) {
+                                navController.navigate(Screen.PluginWebView(THEME_MANAGER_PLUGIN_ID, THEME_MANAGER_ENTRY))
+                            } else {
+                                navController.navigate(Screen.SettingPlugins)
+                            }
+                        },
+                    ) {
+                        Text(if (action == ThemeManagerAction.OPEN) "管理" else "插件")
+                    }
+                }
+            },
+        )
+        if (state.activeSpec != null || !state.activeWarning.isNullOrBlank()) {
+            item(
+                headlineContent = { Text("恢复默认主题") },
+                onClick = {
+                    scope.launch {
+                        val result = runCatching { manager.restoreDefault() }
+                            .getOrElse { error ->
+                                OrangeThemeOpResult(ok = false, code = "unexpected", message = error.message ?: "恢复失败")
+                            }
+                        Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
+                    }
+                },
             )
         }
     }
@@ -201,16 +186,15 @@ internal fun OrangeThemeImportSection() {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(result.message.ifBlank { "已安装" })
                     Text(
-                        "应用时会同时采用主题的整套聊天外观：清理旧的主题级单点覆盖（气泡色/背景色/文字色/输入框色/圆角/透明度/字体选择等）；助手自定义背景图、头像框等个性化设置不受影响。",
+                        "应用后会启用主题包整套聊天视觉，助手背景与头像挂件不受影响。",
                         style = MaterialTheme.typography.bodySmall,
                     )
                     if (result.warnings.isNotEmpty()) {
-                        Text("提示（${result.warnings.size} 条）：", style = MaterialTheme.typography.labelMedium)
-                        result.warnings.take(6).forEach { warning ->
+                        result.warnings.take(4).forEach { warning ->
                             Text("· $warning", style = MaterialTheme.typography.bodySmall)
                         }
-                        if (result.warnings.size > 6) {
-                            Text("… 其余 ${result.warnings.size - 6} 条见主题管理插件", style = MaterialTheme.typography.bodySmall)
+                        if (result.warnings.size > 4) {
+                            Text("… 其余 ${result.warnings.size - 4} 条见主题管理", style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
@@ -222,7 +206,7 @@ internal fun OrangeThemeImportSection() {
                         scope.launch {
                             val applied = runCatching { manager.apply(id) }
                                 .getOrElse { error ->
-                                    OrangeThemeOpResult(ok = false, code = "unexpected", message = error.message ?: "应用主题失败")
+                                    OrangeThemeOpResult(ok = false, code = "unexpected", message = error.message ?: "应用失败")
                                 }
                             Toast.makeText(context, applied.message, Toast.LENGTH_SHORT).show()
                         }
@@ -230,7 +214,7 @@ internal fun OrangeThemeImportSection() {
                 }) { Text("立即应用") }
             },
             dismissButton = {
-                TextButton(onClick = { pendingResult = null }) { Text("稍后在主题管理中应用") }
+                TextButton(onClick = { pendingResult = null }) { Text("稍后") }
             },
         )
     }

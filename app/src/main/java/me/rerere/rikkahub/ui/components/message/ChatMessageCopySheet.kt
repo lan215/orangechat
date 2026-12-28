@@ -47,11 +47,10 @@ fun ChatMessageCopySheet(
     onDismissRequest: () -> Unit
 ) {
     val context = LocalContext.current
-    ModalBottomSheet(
+    me.rerere.rikkahub.ui.components.ui.AppModalSheet(
         onDismissRequest = onDismissRequest,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         sheetGesturesEnabled = false,
-        dragHandle = null,
+        showDragHandle = false,
     ) {
         Column(
             modifier = Modifier

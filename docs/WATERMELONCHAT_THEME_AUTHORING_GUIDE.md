@@ -77,7 +77,7 @@ python tools/build_theme_from_image.py --light "D:/Pictures/day.jpg" --dark "D:/
 | M2 | 格式标识 | `manifest.format = "watermelonchat-theme"`；**新包不得写旧格式 `orangechat-theme`**（旧格式只用于兼容读取历史包） |
 | M3 | schema | `manifest.schemaVersion = 2`（整数） |
 | M4 | 主题 id | 匹配 `^[a-z0-9][a-z0-9._-]{1,63}$`；**不能是保留名 `watermelonchat.default`**；**新 id 不得包含 `orangechat`**；不要冒用官方演示命名空间 `com.watermelonchat.demo.*` |
-| M5 | 作者 | `manifest.author` 只能是 **「深屿」** 或 **「馨馨」**；不要写 `OrangeChat`、`OrangeChat Demo` 或个人昵称 |
+| M5 | 作者 | `manifest.author` 必填，1..80 字符非空实际作者署名（官方演示包为「深屿」/「馨馨」）；不要写 `OrangeChat`、`OrangeChat Demo` 占位名 |
 | M6 | 名称/版本 | `name` 1..80 字符且非空；`version` 1..40 字符（建议 semver，如 `1.0.0`） |
 | M7 | 说明/许可 | `description` 必填、≤500 字符；`license` 必填、≤300 字符，须写明配置/素材/字体许可 |
 | M8 | 预览 | 交付包**必须**有根目录 `preview.png`（推荐 720×960；png/jpg/jpeg/webp/gif，≤8 MB）；`manifest.preview` 指向它，且在 `manifest.resources` 中声明为 `role: "preview"` |
@@ -482,7 +482,7 @@ python tools/build_theme_from_image.py --light "D:/Pictures/one.jpg" \
 | `--dark` | — | 同 `--light` | 深色背景图；不传时深色复用浅图并加 `#33000000` 遮罩 |
 | `--name` | ✅ | — | 主题显示名，1..80 字符，可中文 |
 | `--id` | ✅ | — | 小写 id；校验正则、保留名、`orangechat` 禁用、最后一段 slug 合法 |
-| `--author` | 必填 | 无 | **按团队标准只能填 `深屿` 或 `馨馨`** |
+| `--author` | 必填 | 无 | 1..80 字符非空作者署名（禁用 `OrangeChat` / `OrangeChat Demo`） |
 | `--version` | — | `1.0.0` | 1..40 字符 `[0-9A-Za-z._+-]` |
 | `--tagline` | — | 自动 | 预览海报副标题 |
 | `--base` | — | `sunset` | 配色/气泡/语法基础：`sunset`（暖橘）或 `mint`（薄荷） |
@@ -885,7 +885,7 @@ FONT_EXT = {'ttf', 'otf'}
 ALLOWED_DIRS = {'fonts', 'backgrounds', 'illustrations', 'assets'}
 ID_RE = re.compile(r'^[a-z0-9][a-z0-9._-]{1,63}$')
 SEG_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$')
-AUTHORS = {'深屿', '馨馨'}
+FORBIDDEN_AUTHORS = {'orangechat', 'orangechat demo'}
 APP_VERSION = (2, 2, 11)
 
 errors: list[str] = []
@@ -1101,8 +1101,10 @@ def main() -> int:
     elif not re.match(r'^[vV]?\d+(\.\d+){0,2}([-+].*)?$', version):
         warn(f'manifest.version 建议使用 semver（如 1.0.0），当前为 {version!r}')
     author = manifest.get('author')
-    if author not in AUTHORS:
-        err(f'manifest.author 必须为「深屿」或「馨馨」（当前 {author!r}；不要写 OrangeChat / OrangeChat Demo）')
+    if not isinstance(author, str) or not (1 <= len(author.strip()) <= 80):
+        err(f'manifest.author 必须是 1..80 字符的非空字符串（当前 {author!r}）')
+    elif author.strip().lower() in FORBIDDEN_AUTHORS:
+        err(f'manifest.author 不得使用 OrangeChat / OrangeChat Demo 等占位名（当前 {author!r}）')
     desc = manifest.get('description')
     if not isinstance(desc, str) or not desc.strip():
         err('manifest.description 必填（建议写清主题特色，≤500 字符）')

@@ -52,6 +52,7 @@ class PluginManager(
      */
     private val stopActiveTasks: (String) -> Int = { 0 },
     private val releaseActiveTasks: (String) -> Unit = { _ -> },
+    private val onPluginUninstalled: suspend (String) -> Unit = {},
 ) {
     private val _plugins = MutableStateFlow<List<PluginInfo>>(emptyList())
     val plugins: StateFlow<List<PluginInfo>> = _plugins.asStateFlow()
@@ -236,6 +237,7 @@ class PluginManager(
                 val revocation = withContext(Dispatchers.IO) { hostGrantStore.revokeAll(pluginId) }
                 loader.unloadPlugin(pluginId)
                 withContext(Dispatchers.IO) { scanner.deletePlugin(pluginId).getOrThrow() }
+                runCatching { onPluginUninstalled(pluginId) }
                 repository.removePlugin(pluginId)
                 repository.setPluginFolder(pluginId, null)
                 // Legacy per-plugin KV/files keep their original uninstall semantics.

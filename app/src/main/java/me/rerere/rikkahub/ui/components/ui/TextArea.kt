@@ -217,7 +217,8 @@ private fun FullScreenTextEditor(
                 modifier = Modifier
                     .widthIn(max = 800.dp)
                     .fillMaxHeight(0.9f),
-                shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+                shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
+                color = me.rerere.rikkahub.ui.theme.popupContainerColor(MaterialTheme.colorScheme.surface),
             ) {
                 Column(
                     modifier = Modifier

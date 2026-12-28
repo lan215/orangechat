@@ -41,6 +41,7 @@ import kotlinx.coroutines.withContext
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.ui.ImageAspectRatio
+import me.rerere.ai.ui.ImageGenerationQuality
 import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.data.ai.prompts.DEFAULT_COMPRESS_PROMPT
 import me.rerere.rikkahub.data.ai.prompts.DEFAULT_OCR_PROMPT
@@ -52,6 +53,7 @@ import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV1Migration
 import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV2Migration
 import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV3Migration
 import me.rerere.rikkahub.data.interaction.normalizeCustomChatReactionPresets
+import me.rerere.rikkahub.data.interaction.normalizeReactionUsageCounts
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.sync.RestorePreferencesSession
 import me.rerere.rikkahub.data.sync.s3.S3Config
@@ -95,6 +97,7 @@ class SettingsStore(
         val GONGDU_SETTING = stringPreferencesKey("gongdu_setting")
         val DEVELOPER_MODE = booleanPreferencesKey("developer_mode")
         val CUSTOM_REACTION_PRESETS = stringPreferencesKey("custom_reaction_presets")
+        val REACTION_USAGE_COUNTS = stringPreferencesKey("reaction_usage_counts")
 
         // 免责声明与用户协议
         val DISCLAIMER_ACCEPTED = booleanPreferencesKey("disclaimer_accepted")
@@ -109,6 +112,8 @@ class SettingsStore(
         val SUGGESTION_MODEL = stringPreferencesKey("suggestion_model")
         val IMAGE_GENERATION_MODEL = stringPreferencesKey("image_generation_model")
         val IMAGE_GENERATION_ASPECT_RATIO = stringPreferencesKey("image_generation_aspect_ratio")
+        val IMAGE_GENERATION_QUALITY = stringPreferencesKey("image_generation_quality")
+        val IMAGE_GENERATION_PERSONA_REFS = stringPreferencesKey("image_generation_persona_refs")
         val TITLE_PROMPT = stringPreferencesKey("title_prompt")
         val TRANSLATION_PROMPT = stringPreferencesKey("translation_prompt")
         val TRANSLATE_THINKING_BUDGET = intPreferencesKey("translate_thinking_budget")
@@ -286,6 +291,13 @@ class SettingsStore(
                 imageGenerationAspectRatio = preferences[IMAGE_GENERATION_ASPECT_RATIO]
                     ?.let { saved -> ImageAspectRatio.entries.firstOrNull { it.name == saved } }
                     ?: ImageAspectRatio.SQUARE,
+                imageGenerationQuality = preferences[IMAGE_GENERATION_QUALITY]
+                    ?.let { saved -> ImageGenerationQuality.entries.firstOrNull { it.name == saved } }
+                    ?: ImageGenerationQuality.AUTO,
+                imageGenerationPersonaRefs = preferences.readCachedJson(
+                    IMAGE_GENERATION_PERSONA_REFS,
+                    emptyList(),
+                ) { JsonInstant.decodeFromString(it) },
                 titlePrompt = preferences[TITLE_PROMPT] ?: DEFAULT_TITLE_PROMPT,
                 translatePrompt = preferences[TRANSLATION_PROMPT] ?: DEFAULT_TRANSLATION_PROMPT,
                 translateThinkingBudget = preferences[TRANSLATE_THINKING_BUDGET] ?: 0,
@@ -311,6 +323,9 @@ class SettingsStore(
                 developerMode = preferences[DEVELOPER_MODE] == true,
                 customReactionPresets = preferences.readCachedJson(CUSTOM_REACTION_PRESETS, emptyList()) {
                     normalizeCustomChatReactionPresets(JsonInstant.decodeFromString(it))
+                },
+                reactionUsageCounts = preferences.readCachedJson(REACTION_USAGE_COUNTS, emptyMap()) {
+                    normalizeReactionUsageCounts(JsonInstant.decodeFromString(it))
                 },
                 displaySetting = preferences.readCachedJson(DISPLAY_SETTING, DisplaySetting()) {
                     JsonInstant.decodeFromString(it)
@@ -620,6 +635,11 @@ class SettingsStore(
             preferences.putJsonIfChanged(CUSTOM_REACTION_PRESETS, nextPresets != prevPresets) {
                 JsonInstant.encodeToString(nextPresets)
             }
+            val nextUsageCounts = normalizeReactionUsageCounts(settings.reactionUsageCounts)
+            val prevUsageCounts = normalizeReactionUsageCounts(previous.reactionUsageCounts)
+            preferences.putJsonIfChanged(REACTION_USAGE_COUNTS, nextUsageCounts != prevUsageCounts) {
+                JsonInstant.encodeToString(nextUsageCounts)
+            }
             preferences.putJsonIfChanged(DISPLAY_SETTING, settings.displaySetting != previous.displaySetting) {
                 JsonInstant.encodeToString(settings.displaySetting)
             }
@@ -660,6 +680,17 @@ class SettingsStore(
                 settings.imageGenerationAspectRatio.name,
                 previous.imageGenerationAspectRatio.name,
             )
+            preferences.putIfChanged(
+                IMAGE_GENERATION_QUALITY,
+                settings.imageGenerationQuality.name,
+                previous.imageGenerationQuality.name,
+            )
+            preferences.putJsonIfChanged(
+                IMAGE_GENERATION_PERSONA_REFS,
+                settings.imageGenerationPersonaRefs != previous.imageGenerationPersonaRefs,
+            ) {
+                JsonInstant.encodeToString(settings.imageGenerationPersonaRefs)
+            }
             preferences.putIfChanged(TITLE_PROMPT, settings.titlePrompt, previous.titlePrompt)
             preferences.putIfChanged(TRANSLATION_PROMPT, settings.translatePrompt, previous.translatePrompt)
             preferences.putIfChanged(

@@ -81,7 +81,7 @@ import org.jsoup.nodes.Element
 import org.jsoup.nodes.Node
 import org.jsoup.nodes.TextNode
 
-private val htmlParseCache = MarkdownParseCache<Document>(maxEntries = 32, maxSourceChars = 128 * 1024)
+private val htmlParseCache = MarkdownParseCache<Document>(maxEntries = 128, maxSourceChars = 384 * 1024)
 
 // HTML generation and DOM parsing both run in the background. Renderers only read the cached DOM.
 private fun parseMarkdownDocument(content: String): Document = Jsoup.parse(generateMarkdownHtml(content))
@@ -722,6 +722,13 @@ private fun HtmlInlineGroup(nodes: List<Node>, onClickCitation: (String) -> Unit
  * Renders an individual Jsoup node as a standalone Composable.
  * Used inside FlowRow for paragraphs that mix images, math, and text.
  */
+internal fun isSafeMarkdownLinkUrl(url: String): Boolean {
+    val trimmed = url.trim()
+    if (trimmed.isEmpty() || trimmed.any { it.isISOControl() }) return false
+    val lower = trimmed.lowercase()
+    return lower.startsWith("https://") || lower.startsWith("http://") || lower.startsWith("mailto:")
+}
+
 @Composable
 private fun HtmlInlineAsComposable(
     node: Node,
@@ -729,10 +736,32 @@ private fun HtmlInlineAsComposable(
     linkUrl: String? = null,
 ) {
     val uriHandler = LocalUriHandler.current
+    val safeLink = linkUrl?.trim()?.takeIf(::isSafeMarkdownLinkUrl)
     when (node) {
         is TextNode -> {
             val text = node.text()
-            if (text.isNotEmpty()) Text(text = text)
+            if (text.isNotEmpty()) {
+                if (safeLink != null) {
+                    val linkColor = MaterialTheme.colorScheme.primary
+                    val linkedText = remember(text, safeLink, linkColor) {
+                        buildAnnotatedString {
+                            withLink(LinkAnnotation.Url(safeLink)) {
+                                withStyle(
+                                    SpanStyle(
+                                        color = linkColor,
+                                        textDecoration = TextDecoration.Underline,
+                                    )
+                                ) {
+                                    append(text)
+                                }
+                            }
+                        }
+                    }
+                    Text(text = linkedText)
+                } else {
+                    Text(text = text)
+                }
+            }
         }
 
         is Element -> {
@@ -745,7 +774,7 @@ private fun HtmlInlineAsComposable(
                         ZoomableAsyncImage(
                             model = src,
                             contentDescription = alt.takeIf { it.isNotEmpty() },
-                            onClick = linkUrl?.takeIf { it.isNotBlank() }?.let { destination ->
+                            onClick = safeLink?.let { destination ->
                                 { runCatching { uriHandler.openUri(destination) } }
                             },
                             modifier = Modifier
@@ -781,6 +810,7 @@ private fun HtmlInlineAsComposable(
                     val enableLatexRendering = LocalSettings.current.displaySetting.enableLatexRendering
                     val (annotated, inlineContents) = remember(
                         node.outerHtml(),
+                        safeLink,
                         enableLatexRendering,
                         colorScheme,
                         density,
@@ -789,15 +819,28 @@ private fun HtmlInlineAsComposable(
                     ) {
                         val contents = mutableMapOf<String, InlineTextContent>()
                         val text = buildAnnotatedString {
-                            appendHtmlInlineElement(
-                                element = node,
-                                colorScheme = colorScheme,
-                                inlineContents = contents,
-                                density = density,
-                                style = textStyle,
-                                enableLatexRendering = enableLatexRendering,
-                                onClickCitation = onClickCitation,
-                            )
+                            val render: AnnotatedString.Builder.() -> Unit = {
+                                appendHtmlInlineElement(
+                                    element = node,
+                                    colorScheme = colorScheme,
+                                    inlineContents = contents,
+                                    density = density,
+                                    style = textStyle,
+                                    enableLatexRendering = enableLatexRendering,
+                                    onClickCitation = onClickCitation,
+                                )
+                            }
+                            if (safeLink != null && tag != "a") {
+                                val linkStyle = SpanStyle(
+                                    color = colorScheme.primary,
+                                    textDecoration = TextDecoration.Underline,
+                                )
+                                withLink(LinkAnnotation.Url(safeLink)) {
+                                    withStyle(linkStyle, render)
+                                }
+                            } else {
+                                render()
+                            }
                         }
                         text to contents
                     }

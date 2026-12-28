@@ -25,7 +25,7 @@ class ThemeAuthorTest(unittest.TestCase):
 
     def test_unset_and_blank_author_never_create_a_package(self):
         for builder in BUILDERS:
-            for args in [(), ("--author", "   ")]:
+            for args in [(), ("--author", "   "), ("--author", "OrangeChat Demo")]:
                 with self.subTest(builder=builder, args=args), tempfile.TemporaryDirectory() as out:
                     result = self.run_builder(builder, out, *args)
                     self.assertNotEqual(result.returncode, 0)
@@ -34,12 +34,20 @@ class ThemeAuthorTest(unittest.TestCase):
 
     def test_author_is_preserved_in_manifest(self):
         for builder in BUILDERS:
-            author = "Example Author" if builder == BUILDERS[0] else "馨馨"
+            author = "Example Author"
             with self.subTest(builder=builder), tempfile.TemporaryDirectory() as out:
                 result = self.run_builder(builder, out, "--author", f"  {author}  ")
                 self.assertEqual(result.returncode, 0, result.stderr)
-                with zipfile.ZipFile(next(Path(out).glob("*.zip"))) as archive:
+                package = next(Path(out).glob("*.zip"))
+                with zipfile.ZipFile(package) as archive:
                     self.assertEqual(json.loads(archive.read("manifest.json"))["author"], author)
+                checker = builder.parent / "check_theme.py"
+                if checker.is_file():
+                    checked = subprocess.run(
+                        [sys.executable, str(checker), str(package)],
+                        capture_output=True, text=True,
+                    )
+                    self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
 
 
 if __name__ == "__main__":

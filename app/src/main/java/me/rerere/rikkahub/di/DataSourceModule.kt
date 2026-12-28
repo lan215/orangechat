@@ -141,6 +141,8 @@ val dataSourceModule = module {
         get<AppDatabase>().managedFileDao()
     }
 
+    single { get<AppDatabase>().imageHubDao() }
+
     single {
         get<AppDatabase>().favoriteDao()
     }

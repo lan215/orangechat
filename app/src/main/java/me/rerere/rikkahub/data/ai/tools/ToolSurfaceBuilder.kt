@@ -23,6 +23,7 @@ import me.rerere.rikkahub.data.files.SkillManager
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.plugin.provider.PluginToolProvider
+import me.rerere.rikkahub.plugin.provider.TurnImageScope
 
 /**
  * Builds the full tool surface for an assistant: search + local + system + workspace + skill
@@ -54,6 +55,8 @@ class ToolSurfaceBuilder(
         invocationContext: ToolInvocationContext,
         recentMessages: List<UIMessage> = emptyList(),
         workspaceCwd: String? = null,
+        turnImageScope: TurnImageScope? = null,
+        suppressAppWebSearch: Boolean = false,
     ): List<Tool> = buildList {
         addAll(me.rerere.rikkahub.data.gongdu.gongduTools(settings, assistant.id))
         addAll(me.rerere.rikkahub.data.listen.listenTools(invocationContext))
@@ -78,7 +81,7 @@ class ToolSurfaceBuilder(
                 onDelete = { id -> memoryRepository.deleteMemory(id) },
             ))
         }
-        if (settings.enableWebSearch) {
+        if (settings.enableWebSearch && !suppressAppWebSearch) {
             addAll(createSearchTools(settings))
         }
         addAll(localTools.getTools(assistant.localTools.filterNot { it is LocalToolOption.RequestVoiceCall }, invocationContext))
@@ -106,7 +109,13 @@ class ToolSurfaceBuilder(
                 )
             )
         }
-        addAll(pluginToolProvider.getTools(recentMessages, invocationContext.callerConversationId))
+        addAll(
+            pluginToolProvider.getTools(
+                recentMessages = turnImageScope?.baseMessages ?: recentMessages,
+                conversationId = if (invocationContext.isHeadless) null else invocationContext.callerConversationId,
+                turnImageScope = if (invocationContext.isHeadless) null else turnImageScope,
+            )
+        )
         invocationContext.callerConversationId?.let { conversationId ->
             addAll(me.rerere.rikkahub.data.interaction.buildRichChatTools(assistant.allowIncomingVoiceCalls,
                 pretendRich = assistant.pretendRich,

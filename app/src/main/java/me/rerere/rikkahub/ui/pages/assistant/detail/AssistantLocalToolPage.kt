@@ -34,6 +34,8 @@ import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.pages.setting.settingsScaffoldContainerColor
+import me.rerere.rikkahub.ui.pages.setting.accessibilityRow
+import me.rerere.rikkahub.ui.pages.setting.rememberAccessibilityStatus
 import me.rerere.rikkahub.ui.theme.CustomColors
 import org.koin.androidx.compose.koinViewModel
 import org.koin.core.parameter.parametersOf
@@ -78,6 +80,7 @@ private fun AssistantLocalToolContent(
     assistant: Assistant,
     onUpdate: (Assistant) -> Unit
 ) {
+    val accessibility = rememberAccessibilityStatus()
     fun toggleLocalTool(option: LocalToolOption, enabled: Boolean) {
         val newLocalTools = if (enabled) {
             assistant.localTools + option
@@ -247,6 +250,7 @@ private fun AssistantLocalToolContent(
                     )
                 }
             )
+            accessibilityRow(accessibility)
             item(
                 headlineContent = { Text("SSH 远程连接") },
                 supportingContent = { Text("远程执行命令、SFTP 上传下载、保存主机凭据") },

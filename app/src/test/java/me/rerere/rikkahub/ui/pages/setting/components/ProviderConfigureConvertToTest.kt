@@ -114,4 +114,13 @@ class ProviderConfigureConvertToTest {
         val converted = original.convertTo(ProviderSetting.OpenAI::class) as ProviderSetting.OpenAI
         assertEquals("not-a-url", converted.baseUrl)
     }
+
+    @Test
+    fun googleSwitchUpdatesDefaultNameAndNormalizesVersion() {
+        val google = ProviderSetting.OpenAI(baseUrl = "https://proxy.example/api/v1/")
+            .convertTo(ProviderSetting.Google::class) as ProviderSetting.Google
+        assertEquals("Google", google.name)
+        assertEquals("https://proxy.example/api/v1beta", google.baseUrl)
+        assertEquals("OpenAI", google.convertTo(ProviderSetting.OpenAI::class).name)
+    }
 }

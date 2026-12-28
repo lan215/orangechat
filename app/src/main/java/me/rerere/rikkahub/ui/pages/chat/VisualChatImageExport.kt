@@ -341,6 +341,16 @@ private fun VisualExportMessage(
 
                     is MessagePartBlock.ChartBlock -> ChartCard(block.spec)
 
+                    is MessagePartBlock.ToolImageBlock -> AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(block.image.url)
+                            .allowHardware(false)
+                            .crossfade(false)
+                            .build(),
+                        contentDescription = "Image",
+                        modifier = Modifier.sizeIn(maxHeight = 360.dp).clip(RoundedCornerShape(12.dp)),
+                    )
+
                     is MessagePartBlock.ContentBlock -> when (val part = block.part) {
                         is UIMessagePart.Text -> if (part.text.isNotBlank()) {
                             ProvideTextStyle(MaterialTheme.typography.bodyMedium) {

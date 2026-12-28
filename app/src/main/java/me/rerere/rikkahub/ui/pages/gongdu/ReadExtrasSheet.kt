@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
+import me.rerere.rikkahub.ui.theme.AlertDialog
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -17,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.data.reading.*
@@ -47,6 +49,12 @@ internal fun ReadExtrasSheet(
     var busy by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf<String?>(null) }
     var failed by remember { mutableStateOf(false) }
+    LaunchedEffect(feedback, failed) {
+        if (feedback != null && !failed) {
+            delay(2500)
+            feedback = null
+        }
+    }
     var preview by remember { mutableStateOf<ReadBackup?>(null) }
     var request by remember { mutableStateOf<ReadSaveRequest?>(null) }
 
@@ -107,11 +115,14 @@ internal fun ReadExtrasSheet(
             "备份已检查，请确认要恢复的书籍"
         }
     }
-    ModalBottomSheet(onDismissRequest = { if (!busy) onDismiss() },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.surface) {
+    val maxSheetHeight = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp * .85f
+    me.rerere.rikkahub.ui.components.ui.AppModalSheet(
+        onDismissRequest = { if (!busy) onDismiss() },
+        contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
         ReadExtrasContent(book?.title, ownRecords, draft, busy, assistantId != null && book != null,
-            feedback, failed, Modifier.fillMaxWidth().imePadding(),
+            feedback, failed, Modifier.fillMaxWidth().heightIn(max = maxSheetHeight).imePadding(),
             onDraft = { if (it.length <= 4000) draft = it },
             onSave = {
                 val selected = book
@@ -167,7 +178,9 @@ internal fun ReadExtrasContent(
     val formatter = remember { SimpleDateFormat("M月d日 HH:mm", Locale.SIMPLIFIED_CHINESE) }
     val sectionGap = 12.dp
     val itemGap = 6.dp
-    LazyColumn(modifier.testTag("read-extras"), contentPadding = PaddingValues(horizontal = 22.dp, vertical = sectionGap),
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    LazyColumn(modifier.testTag("read-extras"),
+        contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = sectionGap, bottom = sectionGap + navBottom + 16.dp),
         verticalArrangement = Arrangement.spacedBy(sectionGap)) {
         item {
             ReadSheetHeading(if (bookTitle == null) "备份与恢复" else "我们的阅读札记", onDismiss)
@@ -191,7 +204,7 @@ internal fun ReadExtrasContent(
                         Text("只记录前台且近期有操作的时间；助手只记录实际读取过的片段。",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         records.lastOrNull { it.kind == "assistant_reading" }?.let {
-                            Text("助手最近读到 第 ${it.chapter + 1} 章 · 第 ${it.paragraph + 1} 段 · 字符 ${it.start}–${it.end}",
+                            Text("助手最近翻到 第 ${it.chapter + 1} 章 · 第 ${it.paragraph + 1} 段",
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
