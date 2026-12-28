@@ -295,7 +295,11 @@ internal class ChatToolBuilder(
         )
         addAll(pluginTools)
         if (allowImageGeneration && pluginTools.none { it.name == "image_hub" }) {
-            localTools.imageHubBrowserTool()?.let { add(it) }
+            localTools.imageHubBrowserTool(
+                conversationId = conversation.id.toString(),
+                recentMessages = turnImageScope?.baseMessages ?: conversation.currentMessages,
+                turnImageScope = turnImageScope,
+            )?.let { add(it) }
         }
         addAll(
             buildAssistantSelfCustomizationTools(assistant) { patch ->

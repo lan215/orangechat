@@ -37,6 +37,9 @@ interface ImageHubDAO {
         AND (:sourceType IS NULL OR source_type = :sourceType)
         AND (:storageMode IS NULL OR storage_mode = :storageMode)
         AND (:producerId IS NULL OR producer_id = :producerId)
+        AND (:query IS NULL OR display_name LIKE '%' || :query || '%' ESCAPE '\'
+            OR description LIKE '%' || :query || '%' ESCAPE '\'
+            OR CAST(code AS TEXT) = :query)
         ORDER BY created_at DESC, id DESC LIMIT :limit""")
     suspend fun listPage(
         ownerScope: String,
@@ -46,7 +49,18 @@ interface ImageHubDAO {
         sourceType: String? = null,
         storageMode: String? = null,
         producerId: String? = null,
+        query: String? = null,
     ): List<ImageHubItemEntity>
+
+    @Query("SELECT COALESCE(MAX(code), 0) FROM image_hub_items")
+    suspend fun maxCode(): Int
+
+    @Query("""SELECT * FROM image_hub_items WHERE owner_scope = 'shared' AND state != 'removed'
+        AND code = :code ORDER BY created_at DESC LIMIT 1""")
+    suspend fun getSharedItemByCode(code: Int): ImageHubItemEntity?
+
+    @Query("DELETE FROM image_hub_provenance WHERE file_name = :fileName")
+    suspend fun deleteProvenance(fileName: String): Int
 
     @Query("SELECT * FROM image_hub_items WHERE producer_id = :producerId")
     suspend fun listByProducer(producerId: String): List<ImageHubItemEntity>

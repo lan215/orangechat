@@ -42,6 +42,7 @@ import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
@@ -66,6 +67,7 @@ import me.rerere.rikkahub.data.ai.prompts.DEFAULT_TITLE_PROMPT
 import me.rerere.rikkahub.data.ai.prompts.DEFAULT_TRANSLATION_PROMPT
 import me.rerere.rikkahub.ui.components.ai.ReasoningButton
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.datastore.resolveImageHubVisionModel
 import me.rerere.rikkahub.ui.components.ai.ModelSelector
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.FormItem
@@ -117,6 +119,10 @@ fun SettingModelPage(vm: SettingVM = koinViewModel()) {
 
             item {
                 DefaultOcrModelSetting(settings = settings, vm = vm)
+            }
+
+            item {
+                DefaultImageHubVisionModelSetting(settings = settings, vm = vm)
             }
 
             item {
@@ -555,6 +561,62 @@ private fun DefaultOcrModelSetting(
             }
         }
     }
+}
+
+@Composable
+private fun DefaultImageHubVisionModelSetting(
+    settings: Settings,
+    vm: SettingVM,
+) {
+    val resolved = remember(settings.imageHubVisionModelId, settings.ocrModelId, settings.providers) {
+        settings.resolveImageHubVisionModel()
+    }
+    val statusHint = when {
+        !settings.imageHubAutoNamingEnabled -> "已关闭自动识图，新入库图片不调用视觉模型，仍可手动重新识图"
+        resolved == null -> "未选择模型且 OCR 模型未配置，请从现有模型中选择一个视觉模型"
+        resolved.second -> "当前默认复用 OCR 模型：${resolved.first.displayName.ifBlank { resolved.first.modelId }}"
+        else -> "当前使用独立模型：${resolved.first.displayName.ifBlank { resolved.first.modelId }}（清除可恢复复用 OCR 模型）"
+    }
+    ModelFeatureCard(
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("共享图池识图模型", maxLines = 1)
+                Switch(
+                    checked = settings.imageHubAutoNamingEnabled,
+                    onCheckedChange = { enabled ->
+                        vm.updateSettings(settings.copy(imageHubAutoNamingEnabled = enabled))
+                    },
+                )
+            }
+        },
+        description = {
+            Text(statusHint)
+        },
+        icon = {
+            Icon(HugeIcons.View, null)
+        },
+        actions = {
+            Box(modifier = Modifier.weight(1f)) {
+                ModelSelector(
+                    modelId = settings.imageHubVisionModelId,
+                    type = ModelType.CHAT,
+                    allowClear = true,
+                    onClear = {
+                        vm.updateSettings(settings.copy(imageHubVisionModelId = null))
+                    },
+                    onSelect = {
+                        vm.updateSettings(settings.copy(imageHubVisionModelId = it.id))
+                    },
+                    providers = settings.providers,
+                    modifier = Modifier.wrapContentWidth(),
+                )
+            }
+        },
+    )
 }
 
 @Composable

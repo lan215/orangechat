@@ -651,10 +651,13 @@ internal class ImageHubWebBridge(
     private fun itemToJson(item: ImageHubItem, mediaToken: String, ticketId: String?): JSONObject =
         JSONObject()
             .put("hubImageId", item.id)
+            .put("code", item.formattedCode)
             .put("sourceType", item.sourceType)
             .put("producerId", item.producerId)
             .put("storageMode", item.storageMode)
             .put("displayName", item.displayName)
+            .put("description", item.description)
+            .put("namingStatus", item.namingStatus)
             .put("mimeType", item.mimeType)
             .put("width", item.width)
             .put("height", item.height)

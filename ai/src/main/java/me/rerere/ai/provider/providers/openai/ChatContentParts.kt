@@ -17,6 +17,7 @@ internal fun encodeChatContentParts(
     parts: List<UIMessagePart>,
     supportsImage: Boolean,
     allowAudio: Boolean,
+    allowDirectGif: Boolean = false,
 ): JsonArray = buildJsonArray {
     parts.forEach { part ->
         when (part) {
@@ -26,7 +27,7 @@ internal fun encodeChatContentParts(
             is UIMessagePart.Image -> if (supportsImage && part.url.isNotBlank()) {
                 // Missing historical attachments must never turn into an invalid {type:text,text:""} block.
                 // Retain the position of the attachment without pretending the model received its pixels.
-                val encoded = part.encodeBase64().getOrNull()
+                val encoded = part.encodeBase64(allowDirectGif = allowDirectGif).getOrNull()
                 add(if (encoded != null) buildJsonObject {
                     put("type", "image_url")
                     put("image_url", buildJsonObject { put("url", encoded.base64) })

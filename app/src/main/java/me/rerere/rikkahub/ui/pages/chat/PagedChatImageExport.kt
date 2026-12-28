@@ -43,7 +43,10 @@ internal fun flattenExportMessages(messages: List<UIMessage>, includeReasoning: 
         yield(ExportTextBlock("", "${message.role.name} ${index + 1}"))
         for (part in message.parts) {
             when (part) {
-                is UIMessagePart.Text -> yield(ExportTextBlock("", part.text))
+                is UIMessagePart.Text -> {
+                    val visible = me.rerere.rikkahub.ui.components.ai.stripHiddenStickerTextForDisplay(part.text)
+                    if (visible.isNotBlank()) yield(ExportTextBlock("", visible))
+                }
                 is UIMessagePart.Image -> yield(ExportTextBlock("图片（按页尺寸采样）", "", part.url))
                 is UIMessagePart.Reasoning -> {
                     if (includeReasoning) yield(ExportTextBlock("思考", part.reasoning))

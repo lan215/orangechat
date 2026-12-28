@@ -95,7 +95,9 @@ fun ChatMessageCopySheet(
 
             // Content
             val textParts =
-                message.parts.filterIsInstance<UIMessagePart.Text>().filter { it.text.isNotBlank() }
+                message.parts.filterIsInstance<UIMessagePart.Text>()
+                    .map { it.copy(text = me.rerere.rikkahub.ui.components.ai.stripHiddenStickerTextForDisplay(it.text)) }
+                    .filter { it.text.isNotBlank() }
 
             if (textParts.isEmpty()) {
                 // No text content available

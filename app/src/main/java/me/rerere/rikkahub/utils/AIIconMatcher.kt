@@ -6,14 +6,23 @@
 
 package me.rerere.rikkahub.utils
 
+import me.rerere.ai.registry.ModelIdNormalizer
+
 private val iconCache = mutableMapOf<String, String>()
 
 // https://lobehub.com/zh/icons
 fun computeAIIconByName(name: String): String? {
     iconCache[name]?.let { return it }
 
-    val lowerName = name.lowercase()
-    val result = when {
+    val stripped = ModelIdNormalizer.stripRelayWrappers(name)
+    val result = matchAIIcon(stripped.lowercase())
+        ?: if (stripped != name) matchAIIcon(name.lowercase()) else null
+
+    result?.let { iconCache[name] = it }
+    return result
+}
+
+private fun matchAIIcon(lowerName: String): String? = when {
         PATTERN_OPENAI.containsMatchIn(lowerName) -> "openai.svg"
         PATTERN_GEMINI.containsMatchIn(lowerName) -> "gemini-color.svg"
         PATTERN_GOOGLE.containsMatchIn(lowerName) -> "google-color.svg"
@@ -68,10 +77,6 @@ fun computeAIIconByName(name: String): String? {
         PATTERN_SEARCH_SEARXNG.containsMatchIn(lowerName) -> "searxng.svg"
         else -> null
     }
-
-    result?.let { iconCache[name] = it }
-    return result
-}
 
 private val PATTERN_RIKKAHUB = Regex("rikka|auto")
 private val PATTERN_OPENAI = Regex("(gpt|openai|o\\d)")

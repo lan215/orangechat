@@ -6,57 +6,46 @@
 
 package me.rerere.rikkahub.ui.pages.setting
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import me.rerere.rikkahub.Screen
-import me.rerere.rikkahub.plugin.imagehub.ImageHubService
-import me.rerere.rikkahub.plugin.manager.PluginManager
-import me.rerere.rikkahub.plugin.model.PluginInfo
-import me.rerere.rikkahub.ui.context.LocalNavController
-import me.rerere.hugeicons.HugeIcons
-import me.rerere.hugeicons.stroke.Image02
-import me.rerere.hugeicons.stroke.Delete01
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.material3.ExperimentalMaterial3Api
-import me.rerere.rikkahub.ui.theme.ModalBottomSheet
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.rememberScrollState
-import me.rerere.rikkahub.ui.theme.AlertDialog
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
-import androidx.compose.material3.Checkbox
-import androidx.compose.runtime.LaunchedEffect
-import kotlinx.coroutines.CancellationException
-import me.rerere.rikkahub.service.ChatService
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import me.rerere.rikkahub.ui.theme.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,25 +55,45 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import me.rerere.rikkahub.data.db.entity.ManagedFileEntity
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.CheckmarkCircle01
+import me.rerere.hugeicons.stroke.Delete01
+import me.rerere.hugeicons.stroke.Image02
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.db.entity.ManagedFileEntity
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.diagnostics.LoadingDiagnostics
 import me.rerere.rikkahub.diagnostics.TaskWatchdog
+import me.rerere.rikkahub.plugin.imagehub.ImageHubAutoNamer
+import me.rerere.rikkahub.plugin.imagehub.ImageHubService
+import me.rerere.rikkahub.plugin.imagehub.ImageHubStorageMode
+import me.rerere.rikkahub.plugin.manager.PluginManager
+import me.rerere.rikkahub.plugin.model.PluginInfo
+import me.rerere.rikkahub.service.ChatService
 import me.rerere.rikkahub.ui.components.nav.BackButton
+import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalToaster
+import me.rerere.rikkahub.ui.theme.AlertDialog
 import me.rerere.rikkahub.ui.theme.CustomColors
+import me.rerere.rikkahub.ui.theme.LargeFlexibleTopAppBar
+import me.rerere.rikkahub.ui.theme.ModalBottomSheet
 import org.koin.compose.koinInject
 import java.io.File
 
@@ -95,10 +104,20 @@ fun SettingFilesPage(
     chatService: ChatService = koinInject(),
     imageHubService: ImageHubService = koinInject(),
     pluginManager: PluginManager = koinInject(),
+    settingsStore: SettingsStore = koinInject(),
+    autoNamer: ImageHubAutoNamer = koinInject(),
     onOpenPluginWebView: ((pluginId: String, entryPath: String) -> Unit)? = null,
 ) {
     val plugins by pluginManager.plugins.collectAsState()
-    SettingFilesContent(filesManager, { chatService }, imageHubService, plugins, onOpenPluginWebView)
+    SettingFilesContent(
+        filesManager = filesManager,
+        chatService = { chatService },
+        imageHubService = imageHubService,
+        plugins = plugins,
+        settingsStore = settingsStore,
+        autoNamer = autoNamer,
+        onOpenPluginWebView = onOpenPluginWebView,
+    )
 }
 
 private enum class FilesTab(val label: String) {
@@ -112,7 +131,9 @@ internal fun SettingFilesContent(
     chatService: () -> ChatService,
     imageHubService: ImageHubService,
     plugins: List<PluginInfo>,
-    onOpenPluginWebView: ((String, String) -> Unit)?,
+    settingsStore: SettingsStore? = null,
+    autoNamer: ImageHubAutoNamer? = null,
+    onOpenPluginWebView: ((String, String) -> Unit)? = null,
 ) {
     val openPlugin = onOpenPluginWebView ?: LocalNavController.current.let { nav ->
         { id: String, entry: String -> nav.navigate(Screen.PluginWebView(id, entry)) }
@@ -125,7 +146,11 @@ internal fun SettingFilesContent(
     var upload by remember { mutableStateOf<ManagedFileEntity?>(null) }
     upload?.let { file ->
         WorkbenchDetails(
-            WorkbenchImage.Upload(file, filesManager.getFile(file)), imageHubService, plugins, openPlugin,
+            image = WorkbenchImage.Upload(file, filesManager.getFile(file)),
+            service = imageHubService,
+            plugins = plugins,
+            openPlugin = openPlugin,
+            autoNamer = autoNamer,
             onDismiss = { upload = null },
         )
     }
@@ -320,8 +345,6 @@ internal fun SettingFilesContent(
                 TextButton(
                     enabled = !busy && (refs ?: -1) >= 0,
                     onClick = {
-                        // Dismiss before performing the potentially expensive attachment
-                        // and message-reference cleanup. Keep busy until it finishes.
                         pendingDelete = null
                         val onlyUnreferenced = pendingUnreferenced
                         busy = true
@@ -360,17 +383,71 @@ internal fun SettingFilesContent(
                 title = { Text(stringResource(R.string.setting_files_page_title)) },
                 navigationIcon = { if (onOpenPluginWebView == null) BackButton() },
                 actions = {
-                    if (tab == FilesTab.UPLOAD) IconButton(
-                        enabled = !busy,
+                    // 独立样式的多选操作胶囊按钮，与底部“上传文件/生成图片/已共享”页签清晰区分
+                    Surface(
                         onClick = {
-                            cleanupMode = CleanupMode.INVALID_ATTACHMENTS
-                            showCleanupSheet = true
+                            selecting = !selecting
+                            selectedIds = emptySet()
                         },
+                        enabled = !busy,
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (selecting) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (selecting) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                            },
+                        ),
+                        modifier = Modifier
+                            .padding(end = if (tab == FilesTab.UPLOAD) 4.dp else 12.dp)
+                            .testTag("files-multi-select-toggle"),
                     ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_cleanup_broom),
-                            contentDescription = "清理文件",
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = HugeIcons.CheckmarkCircle01,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp),
+                                tint = if (selecting) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                            Text(
+                                text = if (selecting) "完成" else "多选",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (selecting) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                            )
+                        }
+                    }
+
+                    if (tab == FilesTab.UPLOAD) {
+                        IconButton(
+                            enabled = !busy,
+                            onClick = {
+                                cleanupMode = CleanupMode.INVALID_ATTACHMENTS
+                                showCleanupSheet = true
+                            },
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_cleanup_broom),
+                                contentDescription = "清理文件",
+                            )
+                        }
                     }
                 },
                 scrollBehavior = scrollBehavior,
@@ -401,35 +478,69 @@ internal fun SettingFilesContent(
                         label = { Text(destination.label) },
                     )
                 }
-                if (tab == FilesTab.UPLOAD) {
-                    FilterChip(
-                        selected = selecting,
-                        enabled = !busy,
-                        onClick = {
-                            selecting = !selecting
-                            selectedIds = emptySet()
-                        },
-                        label = { Text("多选") },
-                    )
-                }
             }
 
             if (tab == FilesTab.GENERATED) {
-                GeneratedImages(imageHubService, plugins, openPlugin)
+                GeneratedImages(
+                    service = imageHubService,
+                    plugins = plugins,
+                    openPlugin = openPlugin,
+                    selecting = selecting,
+                    autoNamer = autoNamer,
+                    onExitSelecting = { selecting = false },
+                )
                 return@Column
             }
             if (tab == FilesTab.SHARED) {
-                SharedImages(imageHubService, plugins, openPlugin)
+                SharedImages(
+                    service = imageHubService,
+                    plugins = plugins,
+                    openPlugin = openPlugin,
+                    selecting = selecting,
+                    settingsStore = settingsStore,
+                    autoNamer = autoNamer,
+                    onExitSelecting = { selecting = false },
+                )
                 return@Column
             }
             if (selecting) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     TextButton(enabled = !busy, onClick = {
                         selectedIds = if (selectedIds.size == files.size) emptySet() else files.map { it.id }.toSet()
                     }) { Text(if (selectedIds.size == files.size) "取消全选" else "全选") }
+                    val selectedImageIds = remember(selectedIds, files) {
+                        files.filter { it.id in selectedIds && it.mimeType.startsWith("image/") }.map { it.id }
+                    }
+                    TextButton(
+                        enabled = !busy && selectedImageIds.isNotEmpty(),
+                        onClick = {
+                            busy = true
+                            scope.launch {
+                                try {
+                                    var sharedCount = 0
+                                    for (id in selectedImageIds) {
+                                        runCatching {
+                                            imageHubService.publishFromManagedFile(id, ImageHubStorageMode.REF)
+                                            sharedCount++
+                                        }
+                                    }
+                                    toaster.show("已共享 $sharedCount 张图片到工作台")
+                                    selectedIds = emptySet()
+                                    selecting = false
+                                } finally {
+                                    busy = false
+                                }
+                            }
+                        },
+                    ) {
+                        Text("共享到工作台（${selectedImageIds.size}）")
+                    }
                     TextButton(
                         enabled = !busy && selectedIds.isNotEmpty(),
                         onClick = {
@@ -437,14 +548,14 @@ internal fun SettingFilesContent(
                             pendingDelete = selectedIds.toSet()
                         },
                     ) {
-                        Text("删除（${selectedIds.size}）")
+                        Text("删除（${selectedIds.size}）", color = if (selectedIds.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
 
             if (busy) {
                 androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                Text("正在移除附件引用，聊天文字会保留…", modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                Text("正在处理选中文件，聊天文字会保留…", modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                     style = MaterialTheme.typography.bodySmall)
             }
             if (files.isEmpty()) {
@@ -574,12 +685,26 @@ internal fun FileItem(
         onDispose { lifecycle.removeObserver(observer); trace?.close() }
     }
     Card(
-        modifier = Modifier.fillMaxWidth().then(
-            if (!selecting && file.mimeType.startsWith("image/") && onPreview != null) {
-                Modifier.clickable(enabled = enabled, onClick = onPreview)
-            } else Modifier
-        ),
-        colors = CardDefaults.cardColors(containerColor = CustomColors.listItemColors.containerColor)
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                when {
+                    selecting -> Modifier.clickable(enabled = enabled) { onSelectedChange(!selected) }
+                    file.mimeType.startsWith("image/") && onPreview != null ->
+                        Modifier.clickable(enabled = enabled, onClick = onPreview)
+                    else -> Modifier
+                }
+            ),
+        border = if (selecting && selected) {
+            BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+        } else null,
+        colors = CardDefaults.cardColors(
+            containerColor = if (selecting && selected) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+            } else {
+                CustomColors.listItemColors.containerColor
+            }
+        )
     ) {
         Column {
             Box(
@@ -615,9 +740,11 @@ internal fun FileItem(
                 if (selecting) {
                     Checkbox(
                         checked = selected,
-                        onCheckedChange = onSelectedChange,
+                        onCheckedChange = null,
                         enabled = enabled,
-                        modifier = Modifier.align(Alignment.TopEnd),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp),
                     )
                 } else IconButton(
                     onClick = onDelete,

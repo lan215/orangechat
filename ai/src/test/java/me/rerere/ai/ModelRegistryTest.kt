@@ -140,4 +140,43 @@ class ModelRegistryTest {
             ModelRegistry.MODEL_ABILITIES.getData("deepseek-v4-pro")
         )
     }
+
+    @Test
+    fun testRelayWrappedModelNames() {
+        val kiroClaude = "[kiro自营-个人号-量c]claude-opus-4-6-thinking"
+        assertEquals(
+            listOf(Modality.TEXT, Modality.IMAGE),
+            ModelRegistry.MODEL_INPUT_MODALITIES.getData(kiroClaude)
+        )
+        assertEquals(
+            listOf(ModelAbility.TOOL, ModelAbility.REASONING),
+            ModelRegistry.MODEL_ABILITIES.getData(kiroClaude)
+        )
+
+        // CJK prefix glued directly to ASCII model name must still tokenize cleanly.
+        val glued = "自营claude-opus-4-6"
+        assertEquals(
+            listOf(Modality.TEXT, Modality.IMAGE),
+            ModelRegistry.MODEL_INPUT_MODALITIES.getData(glued)
+        )
+        assertEquals(
+            listOf(ModelAbility.TOOL, ModelAbility.REASONING),
+            ModelRegistry.MODEL_ABILITIES.getData(glued)
+        )
+
+        // Relay tag containing o1 must not misclassify a text-only DeepSeek chat model as OpenAI o1.
+        val bracketNoise = "[o1线路-4号]deepseek-chat"
+        assertEquals(
+            listOf(Modality.TEXT),
+            ModelRegistry.MODEL_INPUT_MODALITIES.getData(bracketNoise)
+        )
+        assertEquals(
+            listOf(ModelAbility.TOOL),
+            ModelRegistry.MODEL_ABILITIES.getData(bracketNoise)
+        )
+
+        // Explicit -thinking / -nothinking suffixes adjust reasoning ability.
+        assertTrue(ModelAbility.REASONING in ModelRegistry.MODEL_ABILITIES.getData("[中转]deepseek-chat-thinking"))
+        assertFalse(ModelAbility.REASONING in ModelRegistry.MODEL_ABILITIES.getData("[中转]claude-opus-4-6-nothinking"))
+    }
 }

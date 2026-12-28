@@ -97,7 +97,7 @@ internal fun UIMessagePart.Tool.displayedChart(): ChartSpec? {
     return runCatching { ChartSpec.fromJson(Json.parseToJsonElement(input)) }.getOrNull()
 }
 
-private val SINGLE_TOOL_IMAGE_EXCLUDED_TOOLS = setOf("chat_images", "image_hub")
+private val SINGLE_TOOL_IMAGE_EXCLUDED_TOOLS = setOf("chat_images", "image_hub", "view_sticker")
 private val EMPTY_BASE64_IMAGE_REGEX = Regex("^data:image/[^;]*;base64,\\s*$")
 
 /**
@@ -106,10 +106,12 @@ private val EMPTY_BASE64_IMAGE_REGEX = Regex("^data:image/[^;]*;base64,\\s*$")
  * Multi-image tool outputs keep the compact thumbnail strip inside the tool card.
  */
 internal fun UIMessagePart.Tool.singleDisplayedToolImage(): UIMessagePart.Image? {
+    val displayToolName = me.rerere.rikkahub.data.ai.tools.ToolNaming.toDisplayName(toolName)
     if (!isExecuted ||
         approvalState is ToolApprovalState.Pending ||
         approvalState is ToolApprovalState.Denied ||
-        toolName in SINGLE_TOOL_IMAGE_EXCLUDED_TOOLS
+        toolName in SINGLE_TOOL_IMAGE_EXCLUDED_TOOLS ||
+        displayToolName in SINGLE_TOOL_IMAGE_EXCLUDED_TOOLS
     ) return null
     val validImages = output.filterIsInstance<UIMessagePart.Image>()
         .filter { image ->

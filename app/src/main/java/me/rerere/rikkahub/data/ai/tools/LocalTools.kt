@@ -34,7 +34,9 @@ import me.rerere.ai.provider.ImageGenerationParams
 import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.ui.ImageAspectRatio
 import me.rerere.ai.ui.ImageGenerationQuality
+import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.plugin.provider.BranchHubChatImageResolver
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.event.AppEvent
 import me.rerere.rikkahub.data.event.AppEventBus
@@ -297,7 +299,19 @@ class LocalTools(
     private val pluginManager: me.rerere.rikkahub.plugin.manager.PluginManager,
     private val imageHubService: ImageHubService? = null,
 ) {
-    fun imageHubBrowserTool(): Tool? = imageHubService?.let { PluginHubImages(it).hostBrowserTool() }
+    fun imageHubBrowserTool(
+        conversationId: String? = null,
+        recentMessages: List<UIMessage> = emptyList(),
+        turnImageScope: TurnImageScope? = null,
+    ): Tool? = imageHubService?.let { service ->
+        val resolver = BranchHubChatImageResolver(
+            chatImages = PluginChatImages(context),
+            conversationId = conversationId,
+            messages = recentMessages,
+            turnImageScope = turnImageScope,
+        )
+        PluginHubImages(service).hostBrowserTool(chatImageResolver = resolver)
+    }
     /**
      * Host-side plugin manager for native tool factories assembled by ChatService itself
      * (for example `moments_chat_draft`). Reusing this instance keeps one plugin registry and
@@ -543,7 +557,8 @@ class LocalTools(
         val unresolved = mutableListOf<String>()
         for (id in requestedIds) {
             val item = runCatching {
-                service.resolveOriginal(hubImageId = id, callerPluginId = null)
+                val resolvedId = service.resolveSharedByIdOrCode(id)?.id ?: id
+                service.resolveOriginal(hubImageId = resolvedId, callerPluginId = null)
             }.onFailure { err ->
                 if (err is CancellationException) throw err
             }.getOrNull()

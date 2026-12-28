@@ -57,7 +57,10 @@ internal fun mapExifOrientationToTransform(orientation: Int): ExifTransformType 
     else -> ExifTransformType.NONE
 }
 
-fun UIMessagePart.Image.encodeBase64(withPrefix: Boolean = true): Result<EncodedImage> = runCatching {
+fun UIMessagePart.Image.encodeBase64(
+    withPrefix: Boolean = true,
+    allowDirectGif: Boolean = false,
+): Result<EncodedImage> = runCatching {
     when {
         this.url.startsWith("file:") -> {
             val file = File(URI(url))
@@ -65,7 +68,7 @@ fun UIMessagePart.Image.encodeBase64(withPrefix: Boolean = true): Result<Encoded
                 throw IllegalArgumentException("File does not exist: ${this.url}")
             }
             val mimeType = file.guessMimeType().getOrThrow()
-            file.compressAndEncode(mimeType, withPrefix)
+            file.compressAndEncode(mimeType, withPrefix, allowDirectGif)
         }
 
         this.url.startsWith("data:") -> {
@@ -82,7 +85,7 @@ fun UIMessagePart.Image.encodeBase64(withPrefix: Boolean = true): Result<Encoded
         }
         isXiaohongshuImageUrl(this.url) -> {
             RequestImageEncoding.withXiaohongshuImage(url) { file ->
-                file.compressAndEncode(file.guessMimeType().getOrThrow(), withPrefix)
+                file.compressAndEncode(file.guessMimeType().getOrThrow(), withPrefix, allowDirectGif)
             }
         }
         this.url.startsWith("http") -> {
@@ -135,8 +138,17 @@ fun UIMessagePart.Audio.encodeBase64(withPrefix: Boolean = true): Result<String>
 internal const val IMAGE_MAX_DIMENSION = 10_000
 internal const val IMAGE_MAX_PIXELS = 6_000_000L
 
-private fun File.compressAndEncode(mimeType: String, withPrefix: Boolean): EncodedImage =
-    RequestImageEncoding.withCache { cache ->
+private fun File.compressAndEncode(
+    mimeType: String,
+    withPrefix: Boolean,
+    allowDirectGif: Boolean = false,
+): EncodedImage {
+    if (mimeType == "image/gif" && allowDirectGif) {
+        validateGifDirectPayload()
+        val prefix = if (withPrefix) "data:image/gif;base64," else ""
+        return EncodedImage(encodeToBase64Streaming(prefix), "image/gif")
+    }
+    return RequestImageEncoding.withCache { cache ->
         val outputType = if (mimeType == "image/gif") "image/png" else "image/jpeg"
         val prefix = if (withPrefix) "data:$outputType;base64," else ""
         val policy = "image-v1:$mimeType:$IMAGE_MAX_DIMENSION:$IMAGE_MAX_PIXELS:jpeg85:exif:gif-sheet-v1"
@@ -155,6 +167,21 @@ private fun File.compressAndEncode(mimeType: String, withPrefix: Boolean): Encod
             EncodedImage(encoded.toString(Charsets.ISO_8859_1.name()), outputType)
         }
     }
+}
+
+private fun File.validateGifDirectPayload() {
+    require(length() in 13L..GifContactSheet.MAX_INPUT_BYTES.toLong()) { "Invalid or oversized GIF" }
+    val header = ByteArray(10)
+    val read = inputStream().use { it.read(header) }
+    require(read == 10) { "Invalid GIF header" }
+    val magic = header.copyOfRange(0, 6).toString(Charsets.US_ASCII)
+    require(magic == "GIF87a" || magic == "GIF89a") { "Invalid GIF header" }
+    val width = (header[6].toInt() and 255) or ((header[7].toInt() and 255) shl 8)
+    val height = (header[8].toInt() and 255) or ((header[9].toInt() and 255) shl 8)
+    require(width in 1..8192 && height in 1..8192 && width.toLong() * height <= IMAGE_MAX_PIXELS) {
+        "GIF dimensions exceed the decode budget"
+    }
+}
 
 private fun File.compressForRequest(mimeType: String, output: OutputStream) {
     if (mimeType == "image/gif") {

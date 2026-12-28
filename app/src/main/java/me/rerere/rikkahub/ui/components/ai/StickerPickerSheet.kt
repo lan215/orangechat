@@ -9,12 +9,15 @@ package me.rerere.rikkahub.ui.components.ai
 import android.content.Context
 import android.net.Uri
 import android.util.Base64
-import androidx.core.net.toUri
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,11 +27,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -43,11 +49,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import coil3.compose.AsyncImage
 import com.dokar.sonner.ToastType
 import kotlinx.coroutines.CancellationException
@@ -76,11 +85,17 @@ import java.util.concurrent.TimeUnit
 private const val STICKER_PLUGIN_ID = "com.orangechat.plugin.sticker"
 private const val MAX_STICKER_IMAGE_BYTES = 12 * 1024 * 1024
 
+internal sealed interface StickerSelection {
+    data class OriginalImage(val imageUri: String, val name: String) : StickerSelection
+    data class MarkdownUrl(val name: String, val url: String, val markdown: String) : StickerSelection
+}
+
 private data class StickerItem(
     val id: String,
     val name: String,
     val url: String,
     val category: String,
+    val tags: List<String> = emptyList(),
 )
 
 /**
@@ -191,8 +206,12 @@ internal suspend fun importStickerImageAsLocalFile(
 
 @Composable
 internal fun StickerPickerSheet(
+    sendOriginalImage: Boolean,
+    onSendOriginalImageChange: (Boolean) -> Unit,
+    composeWithText: Boolean,
+    onComposeWithTextChange: (Boolean) -> Unit,
     onDismiss: () -> Unit,
-    onStickerSelected: (imageUri: String) -> Unit,
+    onStickerSelected: (selection: StickerSelection, composeWithText: Boolean) -> Unit,
 ) {
     val pluginLoader: PluginLoader = koinInject()
     val filesManager: FilesManager = koinInject()
@@ -212,6 +231,8 @@ internal fun StickerPickerSheet(
     var loading by remember { mutableStateOf(true) }
     var sendingStickerId by remember { mutableStateOf<String?>(null) }
     var retryKey by remember { mutableIntStateOf(0) }
+    var selectedCategory by remember { mutableStateOf<String?>(null) }
+    var searchQuery by remember { mutableStateOf("") }
 
     LaunchedEffect(retryKey) {
         loading = true
@@ -235,11 +256,15 @@ internal fun StickerPickerSheet(
                             val item = element.jsonObject
                             val name = item["name"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
                             val url = item["url"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                            val tags = (item["tags"] as? kotlinx.serialization.json.JsonArray)
+                                ?.mapNotNull { it.jsonPrimitive.contentOrNull }
+                                .orEmpty()
                             StickerItem(
                                 id = item["id"]?.jsonPrimitive?.contentOrNull ?: "$category-$name-$url",
                                 name = name,
                                 url = url,
                                 category = category,
+                                tags = tags,
                             )
                         }
                     }
@@ -253,6 +278,20 @@ internal fun StickerPickerSheet(
         )
     }
 
+    val categories = remember(stickers) {
+        stickers.map { it.category }.distinct()
+    }
+    val filteredStickers = remember(stickers, selectedCategory, searchQuery) {
+        val keyword = searchQuery.trim().lowercase()
+        stickers.filter { item ->
+            (selectedCategory == null || item.category == selectedCategory) &&
+                (keyword.isEmpty() ||
+                    item.name.lowercase().contains(keyword) ||
+                    item.category.lowercase().contains(keyword) ||
+                    item.tags.any { it.lowercase().contains(keyword) })
+        }
+    }
+
     me.rerere.rikkahub.ui.components.ui.AppModalSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -260,14 +299,95 @@ internal fun StickerPickerSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 240.dp, max = 620.dp)
+                .heightIn(min = 260.dp, max = 640.dp)
                 .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(
-                text = "选择表情包",
-                style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.padding(bottom = 12.dp),
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "选择表情包",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.weight(1f),
+                )
+                if (!loading && stickers.isNotEmpty()) {
+                    Text(
+                        text = "${filteredStickers.size}/${stickers.size}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            // 发送选项开关条：发送原图 + 与文字一起发送
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(
+                    1.dp,
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    StickerOptionToggle(
+                        label = "发送原图",
+                        checked = sendOriginalImage,
+                        onCheckedChange = onSendOriginalImageChange,
+                        testTag = "sticker-toggle-original",
+                        modifier = Modifier.weight(1f),
+                    )
+                    StickerOptionToggle(
+                        label = "与文字一起发送",
+                        checked = composeWithText,
+                        onCheckedChange = onComposeWithTextChange,
+                        testTag = "sticker-toggle-compose",
+                        modifier = Modifier.weight(1.25f),
+                    )
+                }
+            }
+
+            if (!loading && errorMessage == null && stickers.size > 12) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("搜索表情包名称或标签", style = MaterialTheme.typography.bodySmall) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    textStyle = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            if (!loading && errorMessage == null && categories.size > 1) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    FilterChip(
+                        selected = selectedCategory == null,
+                        onClick = { selectedCategory = null },
+                        label = { Text("全部") },
+                    )
+                    categories.forEach { cat ->
+                        FilterChip(
+                            selected = selectedCategory == cat,
+                            onClick = { selectedCategory = if (selectedCategory == cat) null else cat },
+                            label = { Text(cat) },
+                        )
+                    }
+                }
+            }
 
             when {
                 loading -> {
@@ -305,6 +425,15 @@ internal fun StickerPickerSheet(
                     }
                 }
 
+                filteredStickers.isEmpty() -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("没有找到匹配的表情包", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+
                 else -> {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(3),
@@ -314,13 +443,25 @@ internal fun StickerPickerSheet(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         items(
-                            items = stickers,
+                            items = filteredStickers,
                             key = { "${it.category}-${it.id}" },
                         ) { sticker ->
                             val isSendingThis = sendingStickerId == sticker.id
+                            val isGif = sticker.url.substringBefore('?').endsWith(".gif", ignoreCase = true)
                             Surface(
                                 onClick = {
                                     if (sendingStickerId != null) return@Surface
+                                    if (!sendOriginalImage) {
+                                        onStickerSelected(
+                                            StickerSelection.MarkdownUrl(
+                                                name = sticker.name,
+                                                url = sticker.url,
+                                                markdown = buildStickerMarkdown(sticker.name, sticker.url),
+                                            ),
+                                            composeWithText,
+                                        )
+                                        return@Surface
+                                    }
                                     sendingStickerId = sticker.id
                                     scope.launch {
                                         try {
@@ -331,7 +472,13 @@ internal fun StickerPickerSheet(
                                                 filesManager = filesManager,
                                                 okHttpClient = okHttpClient,
                                             )
-                                            onStickerSelected(localUri)
+                                            onStickerSelected(
+                                                StickerSelection.OriginalImage(
+                                                    imageUri = localUri,
+                                                    name = sticker.name,
+                                                ),
+                                                composeWithText,
+                                            )
                                         } catch (cancelled: CancellationException) {
                                             throw cancelled
                                         } catch (error: Exception) {
@@ -353,15 +500,35 @@ internal fun StickerPickerSheet(
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         modifier = Modifier.padding(8.dp),
                                     ) {
-                                        AsyncImage(
-                                            model = sticker.url,
-                                            contentDescription = sticker.name,
+                                        Box(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .aspectRatio(1f)
                                                 .clip(RoundedCornerShape(8.dp)),
-                                            contentScale = ContentScale.Fit,
-                                        )
+                                        ) {
+                                            AsyncImage(
+                                                model = sticker.url,
+                                                contentDescription = sticker.name,
+                                                modifier = Modifier.fillMaxSize(),
+                                                contentScale = ContentScale.Fit,
+                                            )
+                                            if (isGif) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(4.dp),
+                                                    color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.56f),
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopEnd)
+                                                        .padding(4.dp),
+                                                ) {
+                                                    Text(
+                                                        text = "GIF",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.inverseOnSurface,
+                                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
                                         Text(
                                             text = sticker.name,
                                             style = MaterialTheme.typography.labelMedium,
@@ -390,5 +557,36 @@ internal fun StickerPickerSheet(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun StickerOptionToggle(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.size(4.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier
+                .scale(0.76f)
+                .testTag(testTag),
+        )
     }
 }

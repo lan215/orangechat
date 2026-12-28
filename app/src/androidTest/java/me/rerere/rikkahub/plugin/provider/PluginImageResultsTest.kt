@@ -64,15 +64,14 @@ class PluginImageResultsTest {
             val plain = buildJsonObject { put("success", true) }
             assertEquals(listOf(UIMessagePart.Text(plain.toString())), converter.convert(owner, plain))
 
-            // Two-frame 4x4 GIF (red, then blue) becomes a PNG contact sheet with a frames note.
+            // Two-frame 4x4 GIF is preserved as raw .gif on disk for live animation playback.
             store.setData("test.image", """{"chunks":1}""")
             store.setData("test.image.0", TWO_FRAME_GIF)
             val gif = converter.convert(owner, result)
             val image = gif.filterIsInstance<UIMessagePart.Image>().single()
-            assertTrue(image.url.endsWith(".png"))
+            assertTrue(image.url.endsWith(".gif"))
             val meta = Json.parseToJsonElement((gif.first() as UIMessagePart.Text).text).jsonObject
             assertEquals(true, meta["image_attached"]?.jsonPrimitive?.boolean)
-            assertTrue(meta["image_frames_note"]!!.jsonPrimitive.content.contains("GIF"))
         } finally {
             store.clearAll()
             directory.deleteRecursively()

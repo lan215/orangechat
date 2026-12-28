@@ -119,7 +119,8 @@ fun reactionSegments(message: UIMessage, assistant: Assistant): List<String> = m
     .filterIsInstance<UIMessagePart.Text>()
     .filterNot { it.isExtraInfoInjectionPart() }
     .flatMap {
-        val text = it.text.replace(Regex("\\[zip:[^\\]]+\\]", RegexOption.IGNORE_CASE), "")
+        val text = me.rerere.rikkahub.ui.components.ai.stripHiddenStickerTextForDisplay(it.text)
+            .replace(Regex("\\[zip:[^\\]]+\\]", RegexOption.IGNORE_CASE), "")
         val split = if (message.role == MessageRole.USER) {
             assistant.splitUserBubbleByLine
         } else {

@@ -270,7 +270,7 @@ fun ChatMessage(
                 (loading || message.annotations.none { it is UIMessageAnnotation.VideoCallGift } ||
                     message.parts.any { it is UIMessagePart.Reasoning || it is UIMessagePart.Tool }) &&
                 (!hideVideoCallTranscriptText || message.parts.any { it is UIMessagePart.Reasoning || it is UIMessagePart.Tool }) && message.parts.none {
-                (it is UIMessagePart.Text && it.text.isNotBlank())
+                (it is UIMessagePart.Text && me.rerere.rikkahub.ui.components.ai.stripHiddenStickerTextForDisplay(it.text).isNotBlank())
                     || it is UIMessagePart.Image || it is UIMessagePart.Audio
                     || it is UIMessagePart.VoiceMessage || it is UIMessagePart.Video || it is UIMessagePart.Document
                     || (it is UIMessagePart.Tool && (it.singleDisplayedToolImage() != null || it.displayedChart() != null))
@@ -320,7 +320,9 @@ fun ChatMessage(
                 bubbleAvatar = { ChatBubbleAvatar(message.role == MessageRole.USER, model, assistant, avatarGesture) },
                 onBubbleLongClick = {
                     val fallbackText = message.parts.filterIsInstance<UIMessagePart.Text>()
-                        .joinToString("\n") { it.text }.ifBlank { "[附件消息]" }
+                        .map { me.rerere.rikkahub.ui.components.ai.stripHiddenStickerTextForDisplay(it.text) }
+                        .filter { it.isNotBlank() }
+                        .joinToString("\n").ifBlank { "[附件消息]" }
                     longPressedSegment = fallbackText
                 },
                 onBubbleDoubleClick = { showActionsSheet = true },
@@ -342,7 +344,7 @@ fun ChatMessage(
             }
         }
  
-        if (message.parts.none { it is UIMessagePart.Text }) {
+        if (message.parts.none { it is UIMessagePart.Text && me.rerere.rikkahub.ui.components.ai.stripHiddenStickerTextForDisplay(it.text).isNotBlank() }) {
             MessageReactionBar("", reactions, reactionPresets, onReact)
         }
 
@@ -443,7 +445,9 @@ fun ChatMessage(
             onWebViewPreview = {
                 val textContent = message.parts
                     .filterIsInstance<UIMessagePart.Text>()
-                    .joinToString("\n\n") { it.text }
+                    .map { me.rerere.rikkahub.ui.components.ai.stripHiddenStickerTextForDisplay(it.text) }
+                    .filter { it.isNotBlank() }
+                    .joinToString("\n\n")
                     .trim()
                 if (textContent.isNotBlank()) {
                     val htmlContent = buildMarkdownPreviewHtml(

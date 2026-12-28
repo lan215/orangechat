@@ -35,5 +35,10 @@ fun navigateToChatPage(
 }
 
 fun Context.copyMessageToClipboard(message: UIMessage) {
-    this.writeClipboardText(message.toText())
+    val visibleText = message.parts
+        .filterIsInstance<me.rerere.ai.ui.UIMessagePart.Text>()
+        .map { me.rerere.rikkahub.ui.components.ai.stripHiddenStickerTextForDisplay(it.text) }
+        .filter { it.isNotBlank() }
+        .joinToString("\n")
+    this.writeClipboardText(visibleText.ifBlank { message.toText() })
 }

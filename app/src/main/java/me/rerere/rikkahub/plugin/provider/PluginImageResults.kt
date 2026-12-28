@@ -105,25 +105,13 @@ class PluginImageResults internal constructor(
                 "image/jpeg" -> "jpg"
                 "image/webp" -> "webp"
                 "image/gif" -> {
-                    // Models only see one still; send sampled frames as a single PNG sheet.
-                    val sheet = GifContactSheet.render(bytes)
-                    bytes = sheet.png
-                    val sheetBounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, sheetBounds)
-                    finalMime = "image/png"
-                    if (sheetBounds.outWidth > 0 && sheetBounds.outHeight > 0) {
-                        finalWidth = sheetBounds.outWidth
-                        finalHeight = sheetBounds.outHeight
-                    }
-                    clean["image_frames_note"] = JsonPrimitive(
-                        if (sheet.frames > 1) {
-                            "Animated GIF (${sheet.durationMs} ms). The attached image shows ${sheet.frames} " +
-                                "frames sampled evenly in time order, left to right, top to bottom."
-                        } else {
-                            "Single-frame GIF, converted to a still image."
-                        }
-                    )
-                    "png"
+                    require(bytes.size in 13..GifContactSheet.MAX_INPUT_BYTES) { "Invalid or oversized GIF" }
+                    val header = bytes.copyOfRange(0, 6).toString(Charsets.US_ASCII)
+                    require(header == "GIF87a" || header == "GIF89a") { "Invalid GIF header" }
+                    // Preserve the original animated GIF on disk so chat UI plays live animation;
+                    // FileEncoder handles direct GIF pass-through vs contact-sheet encoding per model.
+                    finalMime = "image/gif"
+                    "gif"
                 }
                 else -> error("Unsupported image format")
             }

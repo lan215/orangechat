@@ -496,9 +496,10 @@ object ModelRegistry {
     )
 
     val MODEL_INPUT_MODALITIES = ModelData { modelId ->
+        val normalized = ModelIdNormalizer.stripRelayWrappers(modelId)
         // Snapshot date tokens must not accidentally match another GPT family (for example 4.1).
         if (Regex("(^|/)(gpt-audio(?:-mini)?|gpt-4o(?:-mini)?-audio-preview)(?:-\\d{4}-\\d{2}-\\d{2})?$",
-                RegexOption.IGNORE_CASE).containsMatchIn(modelId)) {
+                RegexOption.IGNORE_CASE).containsMatchIn(normalized)) {
             listOf(Modality.TEXT)
         } else resolveModalities(modelId) { it.inputModalities }
     }
@@ -510,7 +511,12 @@ object ModelRegistry {
     val MODEL_ABILITIES = ModelData { modelId ->
         val abilities = resolveModels(modelId)
             .flatMap { it.abilities }
-            .toSet()
+            .toMutableSet()
+        if (ModelIdNormalizer.hasExplicitThinkingSuffix(modelId)) {
+            abilities.add(ModelAbility.REASONING)
+        } else if (ModelIdNormalizer.hasExplicitNoThinkingSuffix(modelId)) {
+            abilities.remove(ModelAbility.REASONING)
+        }
         buildList {
             if (ModelAbility.TOOL in abilities) add(ModelAbility.TOOL)
             if (ModelAbility.REASONING in abilities) add(ModelAbility.REASONING)

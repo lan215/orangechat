@@ -70,19 +70,17 @@ internal fun ModelSettingsForm(
     val scope = rememberCoroutineScope()
 
     fun setModelId(id: String) {
-        val inputModality = ModelRegistry.MODEL_INPUT_MODALITIES.getData(id)
-        val outputModality = ModelRegistry.MODEL_OUTPUT_MODALITIES.getData(id)
-        val abilities = ModelRegistry.MODEL_ABILITIES.getData(id)
+        val base = model.copy(
+            modelId = id,
+            displayName = id,
+            inputModalities = ModelRegistry.MODEL_INPUT_MODALITIES.getData(id),
+            outputModalities = ModelRegistry.MODEL_OUTPUT_MODALITIES.getData(id),
+            abilities = ModelRegistry.MODEL_ABILITIES.getData(id),
+            capabilityMode = ModelCapabilityMode.AUTO,
+            capabilitySource = "builtin",
+        )
         onModelChange(
-            model.copy(
-                modelId = id,
-                displayName = id,
-                inputModalities = inputModality,
-                outputModalities = outputModality,
-                abilities = abilities,
-                capabilityMode = ModelCapabilityMode.AUTO,
-                capabilitySource = "builtin",
-            ),
+            if (parentProvider != null) enableAutomatic(parentProvider, base) else base,
         )
     }
 
@@ -353,6 +351,7 @@ internal fun AddModelButton(
     onRemoveModel: (Model) -> Unit,
     parentProvider: ProviderSetting,
     onUpdateProvider: (ProviderSetting) -> Unit,
+    capabilitySync: ModelCapabilitySync = koinInject(),
 ) {
     val dialogState = useEditState<Model> { onAddModel(it) }
     val scope = rememberCoroutineScope()
@@ -367,22 +366,14 @@ internal fun AddModelButton(
             onShowModal = onShowLibrary,
             onRetry = onRetry,
             useProviderMetadata = parentProvider is ProviderSetting.Codex,
+            resolveModelCapabilities = { capabilitySync.resolveImmediate(parentProvider, it) },
             selectedModels = selectedModels,
             onModelSelected = { model ->
-                val inputModalities = ModelRegistry.MODEL_INPUT_MODALITIES.getData(model.modelId)
-                val outputModalities = ModelRegistry.MODEL_OUTPUT_MODALITIES.getData(model.modelId)
-                val abilities = ModelRegistry.MODEL_ABILITIES.getData(model.modelId)
                 onAddModel(
                     if (parentProvider is ProviderSetting.Codex) {
                         model
                     } else {
-                        model.copy(
-                            inputModalities = inputModalities,
-                            outputModalities = outputModalities,
-                            abilities = abilities,
-                            capabilityMode = ModelCapabilityMode.AUTO,
-                            capabilitySource = "builtin",
-                        )
+                        capabilitySync.resolveImmediate(parentProvider, model)
                     },
                 )
             },
@@ -398,13 +389,7 @@ internal fun AddModelButton(
                             if (parentProvider is ProviderSetting.Codex) {
                                 model
                             } else {
-                                model.copy(
-                                    inputModalities = ModelRegistry.MODEL_INPUT_MODALITIES.getData(model.modelId),
-                                    outputModalities = ModelRegistry.MODEL_OUTPUT_MODALITIES.getData(model.modelId),
-                                    abilities = ModelRegistry.MODEL_ABILITIES.getData(model.modelId),
-                                    capabilityMode = ModelCapabilityMode.AUTO,
-                                    capabilitySource = "builtin",
-                                )
+                                capabilitySync.resolveImmediate(parentProvider, model)
                             }
                         },
                     ),

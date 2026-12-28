@@ -189,7 +189,7 @@ fun ChatInput(
     onCancelClick: () -> Unit,
     onSendClick: () -> Unit,
     onLongSendClick: () -> Unit,
-    onStickerSend: (imageUri: String) -> Unit,
+    onStickerSend: (parts: List<UIMessagePart>) -> Unit,
     onVoiceMessage: ((url: String, duration: Long, transcript: String, sendAudio: Boolean) -> Unit)? = null,
     autoStartVoice: Boolean = false,
     onUpdateSetting: ((Settings) -> Unit)? = null,
@@ -588,10 +588,48 @@ fun ChatInput(
 
     if (showStickerPicker) {
         StickerPickerSheet(
+            sendOriginalImage = settings.displaySetting.stickerSendOriginalImage,
+            onSendOriginalImageChange = { enabled ->
+                onUpdateSetting?.invoke(
+                    settings.copy(
+                        displaySetting = settings.displaySetting.copy(
+                            stickerSendOriginalImage = enabled,
+                        )
+                    )
+                )
+            },
+            composeWithText = settings.displaySetting.stickerComposeWithText,
+            onComposeWithTextChange = { enabled ->
+                onUpdateSetting?.invoke(
+                    settings.copy(
+                        displaySetting = settings.displaySetting.copy(
+                            stickerComposeWithText = enabled,
+                        )
+                    )
+                )
+            },
             onDismiss = { showStickerPicker = false },
-            onStickerSelected = { imageUri ->
+            onStickerSelected = { selection, composeWithText ->
                 showStickerPicker = false
-                onStickerSend(imageUri)
+                if (composeWithText) {
+                    when (selection) {
+                        is StickerSelection.OriginalImage ->
+                            state.addOriginalSticker(selection.imageUri.toUri(), selection.name)
+                        is StickerSelection.MarkdownUrl ->
+                            state.addUrlSticker(selection.name, selection.url)
+                    }
+                } else {
+                    val parts = when (selection) {
+                        is StickerSelection.OriginalImage -> listOf(
+                            UIMessagePart.Image(selection.imageUri),
+                            UIMessagePart.Text(buildHiddenStickerText(selection.name)),
+                        )
+                        is StickerSelection.MarkdownUrl -> listOf(
+                            UIMessagePart.Text(selection.markdown),
+                        )
+                    }
+                    onStickerSend(parts)
+                }
             },
         )
     }
@@ -700,7 +738,7 @@ fun ChatInput(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        if (state.messageContent.isNotEmpty()) {
+                        if (state.messageContent.any { !isHiddenStickerTextPart(it) }) {
                             MediaFileInputRow(state = state)
                         }
 

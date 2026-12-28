@@ -78,16 +78,39 @@ internal fun MediaFileInputRow(
     ) {
         state.messageContent.forEachIndexed { index, part ->
             when (part) {
-                is UIMessagePart.Text -> gongduShareSummary(part.text)?.let { summary ->
-                    AttachmentChip(
-                        title = summary,
-                        leading = { AttachmentLeadingIcon(icon = HugeIcons.Files02) },
-                        onRemove = { state.removeMessagePart(index) },
-                    )
+                is UIMessagePart.Text -> {
+                    val gongdu = gongduShareSummary(part.text)
+                    val urlSticker = if (gongdu == null) parseStandaloneStickerMarkdown(part.text) else null
+                    when {
+                        gongdu != null -> AttachmentChip(
+                            title = gongdu,
+                            leading = { AttachmentLeadingIcon(icon = HugeIcons.Files02) },
+                            onRemove = { state.removeMessagePart(index) },
+                        )
+                        urlSticker != null -> AttachmentChip(
+                            title = urlSticker.first,
+                            leading = {
+                                Surface(
+                                    modifier = Modifier.size(34.dp),
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                ) {
+                                    AsyncImage(
+                                        model = urlSticker.second,
+                                        contentDescription = urlSticker.first,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                            },
+                            onRemove = { state.removeMessagePart(index) },
+                        )
+                        else -> Unit
+                    }
                 }
                 is UIMessagePart.Image -> {
                     AttachmentChip(
-                        title = attachmentNameFromUrl(
+                        title = state.stickerDisplayNameFor(part.url) ?: attachmentNameFromUrl(
                             url = part.url,
                             fallback = "image",
                             displayNameByRelativePath = displayNameByRelativePath,

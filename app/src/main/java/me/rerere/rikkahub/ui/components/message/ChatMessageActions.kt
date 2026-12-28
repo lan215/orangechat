@@ -352,7 +352,7 @@ fun ChatMessageActionsSheet(
 
             // WebView Preview (only show if message has text content)
             val hasTextContent = message.parts.filterIsInstance<UIMessagePart.Text>()
-                .any { it.text.isNotBlank() }
+                .any { me.rerere.rikkahub.ui.components.ai.stripHiddenStickerTextForDisplay(it.text).isNotBlank() }
 
             if (hasTextContent) {
                 Card(

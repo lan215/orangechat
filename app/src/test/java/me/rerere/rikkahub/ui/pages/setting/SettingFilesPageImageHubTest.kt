@@ -133,15 +133,13 @@ class SettingFilesPageImageHubTest {
         compose.onNodeWithText(label).performScrollTo().performClick()
     }
 
-    private fun assertReadOnly() {
+    private fun assertTabHasNoCleanupBroom() {
         compose.onNodeWithContentDescription("清理文件").assertDoesNotExist()
         compose.onNodeWithContentDescription(deleteLabel).assertDoesNotExist()
-        compose.onNodeWithText("多选").assertDoesNotExist()
-        compose.onAllNodesWithText("删除", substring = true).assertCountEquals(0)
     }
 
     @Test
-    fun switchingTabsResetsSelectionAndRestrictsCleanupToUploads() {
+    fun switchingTabsResetsSelectionAndSupportsMultiSelectAcrossAllTabs() {
         upload()
         show()
         awaitText("photo.png")
@@ -151,13 +149,19 @@ class SettingFilesPageImageHubTest {
             tap("全选")
             compose.onNodeWithText("删除（1）").assertExists()
             tap(tab)
-            assertReadOnly()
+            assertTabHasNoCleanupBroom()
+            // Switching tabs resets active multi-select mode while keeping multi-select button available.
+            compose.onNodeWithText("多选").assertExists()
+            compose.onNodeWithText("删除（1）").assertDoesNotExist()
             tap("上传文件")
-            compose.onNodeWithText("多选").assertIsNotSelected()
+            compose.onNodeWithText("多选").assertExists()
             compose.onNodeWithText("删除（1）").assertDoesNotExist()
             tap("多选")
             compose.onNodeWithText("删除（0）").assertExists()
-            tap("多选")
+            // Full-card tap in multi-select mode toggles selection.
+            tap("photo.png")
+            compose.onNodeWithText("删除（1）").assertExists()
+            tap("完成")
         }
     }
 
@@ -177,21 +181,25 @@ class SettingFilesPageImageHubTest {
     }
 
     @Test
-    fun legacyGeneratedImageIsReadOnlyAndCanBeSavedWithoutCompatiblePlugins() {
+    fun legacyGeneratedImageCanBeSavedAndMultiSelectedWithoutCompatiblePlugins() {
         val source = files.getImagesDir().resolve("legacy.png").apply { writeBytes(png) }
         show(listOf(editor(enabled = false), editor(permission = false), editor(page = false)))
         tap("生成图片")
         awaitText("legacy.png")
         compose.onNodeWithText("生成图片 · 未知来源").assertExists()
-        assertReadOnly()
+        assertTabHasNoCleanupBroom()
         tap("legacy.png")
         awaitText("保存原图")
         compose.onNodeWithText("用其他插件打开").assertDoesNotExist()
-        assertReadOnly()
         sheetTap("关闭")
         assertArrayEquals(png, source.readBytes())
         assertNull(opened.get())
         assertTrue(runBlocking { hub.listShared().items.isEmpty() })
+        // Generated tab supports multi-select with full-card tap area.
+        tap("多选")
+        tap("legacy.png")
+        compose.onNodeWithText("删除（1）").assertExists()
+        tap("完成")
     }
 
     @Test
@@ -204,8 +212,8 @@ class SettingFilesPageImageHubTest {
         tap("已共享")
         awaitText("原图已失效")
         awaitText("photo.png", 2)
-        compose.onAllNodesWithText("跟随原图").assertCountEquals(2)
-        compose.onNodeWithText("独立副本").assertExists()
+        compose.onAllNodesWithText("跟随原图", substring = true).assertCountEquals(2)
+        compose.onNodeWithText("独立副本", substring = true).assertExists()
         tap("独立保存")
         awaitText("photo.png")
         compose.onNodeWithText("原图已失效").assertDoesNotExist()
@@ -218,7 +226,7 @@ class SettingFilesPageImageHubTest {
         awaitText("photo.png", 2)
         compose.onNodeWithTag("mode-ref").performClick()
         awaitText("原图已失效")
-        compose.onNodeWithText("独立副本").assertDoesNotExist()
+        compose.onNodeWithText("独立副本", substring = true).assertDoesNotExist()
         tap("photo.png")
         compose.onNodeWithText("保存原图").assertDoesNotExist()
         sheetTap("移出共享")

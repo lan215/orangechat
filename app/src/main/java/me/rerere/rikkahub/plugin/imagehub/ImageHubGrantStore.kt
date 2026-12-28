@@ -38,6 +38,13 @@ class ImageHubGrantStore(context: Context) {
         prefs.edit().putBoolean("auto:$producerId", enabled).apply()
     }
 
+    internal fun allocateNextCode(currentMaxInDb: Int): Int = synchronized(lock) {
+        val last = prefs.getInt(KEY_LAST_CODE, 0)
+        val next = maxOf(last, currentMaxInDb) + 1
+        prefs.edit().putInt(KEY_LAST_CODE, next).apply()
+        next
+    }
+
     fun revokeAll(pluginId: String): Boolean = synchronized(lock) {
         if (pluginId.startsWith("auto:")) return@synchronized false
         val removed = prefs.contains(pluginId) || prefs.contains("auto:$pluginId")
@@ -100,6 +107,7 @@ class ImageHubGrantStore(context: Context) {
 
     // The uninstall path and the injected service may use distinct store instances.
     private companion object {
+        const val KEY_LAST_CODE = "meta:last_code"
         val lock = Any()
         val pending = linkedMapOf<String, Pending>()
 

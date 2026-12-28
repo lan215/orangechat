@@ -44,6 +44,7 @@ import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.provider.supportsDirectAudio
+import me.rerere.ai.provider.supportsDirectGif
 import me.rerere.ai.provider.providers.PartGroup
 import me.rerere.ai.provider.providers.groupPartsByToolBoundary
 import me.rerere.ai.registry.ModelRegistry
@@ -629,6 +630,7 @@ class ChatCompletionsAPI(
         // 普通上传按能力过滤；工具返回的视觉附件必须保留，不能靠可能缺失的本地标签丢弃。
         val supportsImage = model.inputModalities.contains(Modality.IMAGE)
         val supportsAudio = model.supportsDirectAudio(ProviderSetting.OpenAI())
+        val allowDirectGif = !googleEndpoint && model.supportsDirectGif(ProviderSetting.OpenAI())
 
         filteredMessages.forEach { message ->
             if (message.role == MessageRole.ASSISTANT) {
@@ -637,11 +639,12 @@ class ChatCompletionsAPI(
                     includeReasoning = true,
                     supportsImage = supportsImage,
                     supportsAudio = supportsAudio,
+                    allowDirectGif = allowDirectGif,
                     requireThoughtSignature = requiresThoughtSignature(model.modelId),
                     includeThoughtSignatures = googleEndpoint || model.modelId.contains("gemini", ignoreCase = true)
                 )
             } else {
-                addNonAssistantMessage(message, supportsImage = supportsImage)
+                addNonAssistantMessage(message, supportsImage = supportsImage, allowDirectGif = allowDirectGif)
             }
         }
     }
@@ -651,6 +654,7 @@ class ChatCompletionsAPI(
         includeReasoning: Boolean,
         supportsImage: Boolean = true,
         supportsAudio: Boolean = false,
+        allowDirectGif: Boolean = false,
         requireThoughtSignature: Boolean = false,
         includeThoughtSignatures: Boolean = false,
     ) {
@@ -679,6 +683,7 @@ class ChatCompletionsAPI(
                         tools = group.tools,
                         reasoningPart = reasoningPart,
                         supportsImage = supportsImage,
+                        allowDirectGif = allowDirectGif,
                         requireThoughtSignature = requireThoughtSignature,
                         includeThoughtSignatures = includeThoughtSignatures,
                     )?.let { assistantMessage ->
@@ -713,7 +718,7 @@ class ChatCompletionsAPI(
 
                     // Audio is legal only in user messages. Keep all parallel tool results
                     // contiguous, then attach each tool's media in its original order.
-                    group.tools.forEach { tool -> addToolMedia(tool, supportsAudio) }
+                    group.tools.forEach { tool -> addToolMedia(tool, supportsAudio, allowDirectGif) }
                 }
             }
         }
@@ -725,13 +730,18 @@ class ChatCompletionsAPI(
                 tools = emptyList(),
                 reasoningPart = reasoningPart,
                 supportsImage = supportsImage,
+                allowDirectGif = allowDirectGif,
             )?.let { assistantMessage ->
                 add(assistantMessage)
             }
         }
     }
 
-    private fun JsonArrayBuilder.addToolMedia(tool: UIMessagePart.Tool, supportsAudio: Boolean) {
+    private fun JsonArrayBuilder.addToolMedia(
+        tool: UIMessagePart.Tool,
+        supportsAudio: Boolean,
+        allowDirectGif: Boolean = false,
+    ) {
         val media = tool.output.filter {
             it is UIMessagePart.Image || it is UIMessagePart.Audio || it is UIMessagePart.VoiceMessage
         }
@@ -752,7 +762,7 @@ class ChatCompletionsAPI(
                 media.forEach { part ->
                     if (part is UIMessagePart.Image) {
                         add(buildJsonObject {
-                            part.encodeBase64().onSuccess { encoded ->
+                            part.encodeBase64(allowDirectGif = allowDirectGif).onSuccess { encoded ->
                                 put("type", "image_url")
                                 put("image_url", buildJsonObject { put("url", encoded.base64) })
                             }.onFailure {
@@ -785,10 +795,11 @@ class ChatCompletionsAPI(
         tools: List<UIMessagePart.Tool>,
         reasoningPart: UIMessagePart.Reasoning?,
         supportsImage: Boolean = true,
+        allowDirectGif: Boolean = false,
         requireThoughtSignature: Boolean = false,
         includeThoughtSignatures: Boolean = false,
     ): JsonObject? {
-        val encodedContent = encodeChatContentParts(contentParts, supportsImage, allowAudio = false)
+        val encodedContent = encodeChatContentParts(contentParts, supportsImage, allowAudio = false, allowDirectGif = allowDirectGif)
         val hasUsableContent = encodedContent.isNotEmpty()
         val hasReasoning = !reasoningPart?.reasoning.isNullOrBlank()
         if (!hasUsableContent && !hasReasoning && tools.isEmpty()) {
@@ -836,8 +847,17 @@ class ChatCompletionsAPI(
         }
     }
 
-    private fun JsonArrayBuilder.addNonAssistantMessage(message: UIMessage, supportsImage: Boolean = true) {
-        val content = encodeChatContentParts(message.parts, supportsImage, allowAudio = message.role == MessageRole.USER)
+    private fun JsonArrayBuilder.addNonAssistantMessage(
+        message: UIMessage,
+        supportsImage: Boolean = true,
+        allowDirectGif: Boolean = false,
+    ) {
+        val content = encodeChatContentParts(
+            message.parts,
+            supportsImage,
+            allowAudio = message.role == MessageRole.USER,
+            allowDirectGif = allowDirectGif,
+        )
         if (content.isEmpty()) return
         add(buildJsonObject {
             put("role", JsonPrimitive(message.role.name.lowercase()))

@@ -36,6 +36,9 @@ class GifContactSheetTest {
             val encoded = UIMessagePart.Image(file.toURI().toString()).encodeBase64().getOrThrow()
             assertEquals("image/png", encoded.mimeType)
             assertTrue(encoded.base64.startsWith("data:image/png;base64,"))
+            val direct = UIMessagePart.Image(file.toURI().toString()).encodeBase64(allowDirectGif = true).getOrThrow()
+            assertEquals("image/gif", direct.mimeType)
+            assertTrue(direct.base64.startsWith("data:image/gif;base64,"))
         } finally { file.delete() }
     }
 
@@ -47,6 +50,7 @@ class GifContactSheetTest {
         try {
             file.writeBytes(oversized)
             assertTrue(UIMessagePart.Image(file.toURI().toString()).encodeBase64().isFailure)
+            assertTrue(UIMessagePart.Image(file.toURI().toString()).encodeBase64(allowDirectGif = true).isFailure)
         } finally { file.delete() }
     }
 }

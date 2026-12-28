@@ -47,6 +47,12 @@ class ImageHubService(
     private val grantStore: ImageHubGrantStore = ImageHubGrantStore(context),
     private val thumbnailCache: ImageHubThumbnailCache = ImageHubThumbnailCache(context),
 ) {
+    @Volatile
+    private var onItemPublishedListener: ((ImageHubItem) -> Unit)? = null
+
+    fun setOnItemPublishedListener(listener: ((ImageHubItem) -> Unit)?) {
+        onItemPublishedListener = listener
+    }
     companion object {
         private const val MAX_BYTES = 12_000_000
         private val keyPattern = Regex("[A-Za-z0-9_.-]{1,160}")
@@ -255,8 +261,24 @@ class ImageHubService(
     }
 
     private fun ImageHubItemEntity.model() = ImageHubItem(
-        id, sourceType, producerId, storageMode, displayName, mimeType, width, height, byteSize, digest,
-        createdAt, updatedAt, state,
+        id = id,
+        sourceType = sourceType,
+        producerId = producerId,
+        storageMode = storageMode,
+        displayName = displayName,
+        mimeType = mimeType,
+        width = width,
+        height = height,
+        byteSize = byteSize,
+        digest = digest,
+        createdAt = createdAt,
+        updatedAt = updatedAt,
+        state = state,
+        code = code,
+        description = description,
+        namingStatus = namingStatus,
+        namingError = namingError,
+        userEdited = userEdited,
     )
 
     fun observeSharedItems(): Flow<List<ImageHubItem>> =
@@ -266,12 +288,16 @@ class ImageHubService(
         managedFileId: Long,
         storageMode: String = ImageHubStorageMode.REF,
         idempotencyKey: String? = null,
+        customName: String? = null,
+        customDescription: String? = null,
     ): ImageHubItem = io {
         mutations.withLock {
             val row = filesManager.get(managedFileId) ?: fail(NOT_FOUND_OR_DENIED)
             val image = inspect(read(managedFile(row, FileFolders.UPLOAD)))
-            publish(image, ImageHubSourceType.UPLOAD, "", "managed:${row.relativePath}", row.displayName,
-                row.id, storageMode, idempotencyKey)
+            publish(
+                image, ImageHubSourceType.UPLOAD, "", "managed:${row.relativePath}", row.displayName,
+                row.id, storageMode, idempotencyKey, customName, customDescription,
+            )
         }
     }
 
@@ -279,12 +305,47 @@ class ImageHubService(
         fileName: String,
         storageMode: String = ImageHubStorageMode.REF,
         idempotencyKey: String? = null,
+        customName: String? = null,
+        customDescription: String? = null,
     ): ImageHubItem = io {
         mutations.withLock {
             val image = inspect(read(localFile("images", fileName)))
             val producer = dao.getProvenance(fileName)?.takeIf { it.digest == image.hash }
-            publish(image, ImageHubSourceType.GENERATED, producer?.producerPluginId.orEmpty(),
-                "images:$fileName", fileName, null, storageMode, idempotencyKey)
+            publish(
+                image, ImageHubSourceType.GENERATED, producer?.producerPluginId.orEmpty(),
+                "images:$fileName", fileName, null, storageMode, idempotencyKey, customName, customDescription,
+            )
+        }
+    }
+
+    /**
+     * Imports raw verified image bytes (e.g. from a chat branch attachment via `image_hub(action="add")`)
+     * into the shared pool immediately as an independent copy, assigning a permanent code.
+     */
+    suspend fun publishFromRawBytes(
+        bytes: ByteArray,
+        displayName: String,
+        sourceType: String = ImageHubSourceType.UPLOAD,
+        producerId: String = "",
+        sourceRef: String = "chat:import",
+        customName: String? = null,
+        customDescription: String? = null,
+    ): ImageHubItem = io {
+        mutations.withLock {
+            val image = inspect(bytes)
+            val safeName = displayName.trim().ifBlank { "Image.${image.mime.substringAfter('/')}" }
+            publish(
+                image = image,
+                type = sourceType,
+                producer = producerId,
+                ref = sourceRef,
+                name = safeName,
+                managedId = null,
+                mode = ImageHubStorageMode.COPY,
+                key = null,
+                customName = customName,
+                customDescription = customDescription,
+            )
         }
     }
 
@@ -325,6 +386,8 @@ class ImageHubService(
         managedId: Long?,
         mode: String,
         key: String?,
+        customName: String? = null,
+        customDescription: String? = null,
     ): ImageHubItem {
         if (mode != ImageHubStorageMode.REF && mode != ImageHubStorageMode.COPY) fail(UNSUPPORTED)
         if (key != null) {
@@ -349,11 +412,15 @@ class ImageHubService(
             }
         }
         currentCoroutineContext().ensureActive()
-        return withContext(NonCancellable) {
+        val created = withContext(NonCancellable) {
             val copy = if (mode == ImageHubStorageMode.COPY) {
                 filesManager.saveImageHubCopyFromBytes(image.bytes, name, image.mime)
             } else null
             val now = System.currentTimeMillis()
+            val trimmedName = customName?.trim()?.takeIf { it.isNotEmpty() }
+            val trimmedDesc = customDescription?.trim().orEmpty()
+            val hasCompleteMetadata = trimmedName != null && trimmedDesc.isNotEmpty()
+            val allocatedCode = grantStore.allocateNextCode(dao.maxCode())
             val item = ImageHubItemEntity(
                 id = "hub_${UUID.randomUUID()}",
                 sourceType = type,
@@ -362,7 +429,7 @@ class ImageHubService(
                 sourceRevision = image.hash,
                 storageMode = mode,
                 managedFileId = copy?.id ?: managedId,
-                displayName = name,
+                displayName = trimmedName ?: name,
                 mimeType = image.mime,
                 width = image.width,
                 height = image.height,
@@ -371,6 +438,11 @@ class ImageHubService(
                 idempotencyKey = key,
                 createdAt = now,
                 updatedAt = now,
+                code = allocatedCode,
+                description = trimmedDesc,
+                namingStatus = if (hasCompleteMetadata) ImageHubNamingStatus.MANUAL else ImageHubNamingStatus.NONE,
+                namingError = "",
+                userEdited = hasCompleteMetadata,
             )
             try {
                 dao.insertItem(item)
@@ -380,6 +452,10 @@ class ImageHubService(
             }
             item.model()
         }
+        if (!created.userEdited) {
+            onItemPublishedListener?.invoke(created)
+        }
+        return created
     }
 
     suspend fun listShared(
@@ -389,6 +465,7 @@ class ImageHubService(
         sourceType: String? = null,
         storageMode: String? = null,
         producerId: String? = null,
+        query: String? = null,
     ): ImageHubPage = io {
         if (callerPluginId != null && !grantStore.hasGrant(callerPluginId, ImageHubGrant.READ)) {
             fail(NOT_FOUND_OR_DENIED)
@@ -397,7 +474,15 @@ class ImageHubService(
         val id = cursor?.substringAfter(':', "")
         if (id != null && (!id.startsWith("hub_") || !validKey(id))) fail(UNSUPPORTED)
         val size = limit.coerceIn(1, 100)
-        val rows = dao.listPage("shared", size + 1, before, id, sourceType, storageMode, producerId)
+        val escapedQuery = query?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
+            val numericCode = raw.removePrefix("#").toIntOrNull()
+            if (numericCode != null && numericCode > 0 && raw.removePrefix("#").all { it.isDigit() }) {
+                numericCode.toString()
+            } else {
+                raw.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            }
+        }
+        val rows = dao.listPage("shared", size + 1, before, id, sourceType, storageMode, producerId, escapedQuery)
         val next = if (rows.size > size) rows[size - 1].let { "${it.createdAt}:${it.id}" } else null
         ImageHubPage(rows.take(size).map { it.model() }, next)
     }
@@ -416,6 +501,144 @@ class ImageHubService(
         dao.getItemById(hubImageId)?.takeIf {
             it.ownerScope == "shared" && it.state != ImageHubItemState.REMOVED
         }?.model()
+    }
+
+    /** Resolves either an opaque `hub_...` ID or a numeric short code like `"001"` / `"#001"`. */
+    suspend fun resolveSharedByIdOrCode(idOrCode: String): ImageHubItem? = io {
+        val trimmed = idOrCode.trim()
+        if (trimmed.isEmpty()) return@io null
+        if (trimmed.startsWith("hub_")) {
+            return@io dao.getItemById(trimmed)?.takeIf {
+                it.ownerScope == "shared" && it.state != ImageHubItemState.REMOVED
+            }?.model()
+        }
+        val numeric = trimmed.removePrefix("#").toIntOrNull()?.takeIf { it > 0 } ?: return@io null
+        dao.getSharedItemByCode(numeric)?.model()
+    }
+
+    suspend fun updateMetadata(
+        hubImageId: String,
+        name: String? = null,
+        description: String? = null,
+        markUserEdited: Boolean = true,
+    ): ImageHubItem = io {
+        mutations.withLock {
+            val row = shared(hubImageId)
+            val updatedName = name?.trim()?.takeIf { it.isNotEmpty() } ?: row.displayName
+            val updatedDesc = description?.trim() ?: row.description
+            val updated = row.copy(
+                displayName = updatedName,
+                description = updatedDesc,
+                namingStatus = if (markUserEdited) ImageHubNamingStatus.MANUAL else row.namingStatus,
+                namingError = "",
+                userEdited = if (markUserEdited) true else row.userEdited,
+                updatedAt = System.currentTimeMillis(),
+            )
+            dao.updateItem(updated)
+            updated.model()
+        }
+    }
+
+    suspend fun markNamingPending(hubImageId: String, allowUserEdited: Boolean = false): Boolean = io {
+        mutations.withLock {
+            val row = dao.getItemById(hubImageId) ?: return@withLock false
+            if (row.ownerScope != "shared" || row.state != ImageHubItemState.ACTIVE) return@withLock false
+            if (!allowUserEdited && (row.userEdited || row.namingStatus == ImageHubNamingStatus.MANUAL)) {
+                return@withLock false
+            }
+            dao.updateItem(
+                row.copy(
+                    namingStatus = ImageHubNamingStatus.PENDING,
+                    namingError = "",
+                    updatedAt = System.currentTimeMillis(),
+                )
+            )
+            true
+        }
+    }
+
+    suspend fun applyAutoNamingResult(
+        hubImageId: String,
+        generatedName: String,
+        generatedDescription: String,
+        forceOverwrite: Boolean = false,
+    ): ImageHubItem? = io {
+        mutations.withLock {
+            val row = dao.getItemById(hubImageId) ?: return@withLock null
+            if (row.ownerScope != "shared" || row.state == ImageHubItemState.REMOVED) return@withLock null
+            if (!forceOverwrite && (row.userEdited || row.namingStatus == ImageHubNamingStatus.MANUAL)) {
+                return@withLock row.model()
+            }
+            val cleanName = generatedName.trim().takeIf { it.isNotEmpty() } ?: row.displayName
+            val cleanDesc = generatedDescription.trim()
+            val updated = row.copy(
+                displayName = cleanName,
+                description = cleanDesc,
+                namingStatus = ImageHubNamingStatus.DONE,
+                namingError = "",
+                userEdited = false,
+                updatedAt = System.currentTimeMillis(),
+            )
+            dao.updateItem(updated)
+            updated.model()
+        }
+    }
+
+    suspend fun markNamingFailed(hubImageId: String, error: String) = io {
+        mutations.withLock {
+            val row = dao.getItemById(hubImageId) ?: return@withLock
+            if (row.ownerScope != "shared" || row.state == ImageHubItemState.REMOVED) return@withLock
+            if (row.userEdited && row.namingStatus == ImageHubNamingStatus.MANUAL) return@withLock
+            dao.updateItem(
+                row.copy(
+                    namingStatus = ImageHubNamingStatus.FAILED,
+                    namingError = error.take(200),
+                    updatedAt = System.currentTimeMillis(),
+                )
+            )
+        }
+    }
+
+    /** Removes a shared item regardless of storage mode (unshares REF or deletes COPY). */
+    suspend fun removeSharedItem(hubImageId: String): Pair<Boolean, String?> = io {
+        val item = getSharedItem(hubImageId) ?: return@io (false to null)
+        val removed = if (item.isRef) unshare(hubImageId) else removeCopy(hubImageId)
+        removed to item.storageMode
+    }
+
+    /** Safely deletes generated image files in `images/` and cleans provenance / marks REF items missing. */
+    suspend fun deleteGeneratedImages(fileNames: Set<String>): Int = io {
+        mutations.withLock {
+            var deletedCount = 0
+            val now = System.currentTimeMillis()
+            for (name in fileNames) {
+                val file = runCatching { localFile("images", name) }.getOrNull() ?: continue
+                if (file.delete()) {
+                    deletedCount++
+                    dao.deleteProvenance(name)
+                    val ref = "images:$name"
+                    dao.findActiveBySourceRef(ref)?.let { sharedRow ->
+                        if (sharedRow.storageMode == ImageHubStorageMode.REF) {
+                            grantStore.forget(sharedRow.id)
+                            dao.updateItem(
+                                sharedRow.copy(
+                                    state = ImageHubItemState.SOURCE_MISSING,
+                                    updatedAt = now,
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+            deletedCount
+        }
+    }
+
+    suspend fun countSharedRefsForGeneratedFiles(fileNames: Set<String>): Int = io {
+        fileNames.count { name ->
+            val row = dao.findActiveBySourceRef("images:$name")
+            row != null && row.storageMode == ImageHubStorageMode.REF
+        }
     }
 
     suspend fun privateAssetThumbnailFile(

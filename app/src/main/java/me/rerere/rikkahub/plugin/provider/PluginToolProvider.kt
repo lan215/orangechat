@@ -80,7 +80,15 @@ class PluginToolProvider(
             }
         } + buildList {
             if (exposeChatImages) add(chatImages.browserTool(requireNotNull(scope)))
-            if (exposeImageHub) add(requireNotNull(hubImages).browserTool { availablePlugins() })
+            if (exposeImageHub) {
+                val resolver = BranchHubChatImageResolver(
+                    chatImages = chatImages,
+                    conversationId = conversationId,
+                    messages = recentMessages,
+                    turnImageScope = scope,
+                )
+                add(requireNotNull(hubImages).browserTool(chatImageResolver = resolver) { availablePlugins() })
+            }
         }
     }
 

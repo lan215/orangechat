@@ -1109,26 +1109,30 @@ private fun SettingsBottomSheet(
                             ),
                         ),
                         modifier = Modifier
-                            .heightIn(min = 42.dp)
+                            .heightIn(min = 32.dp)
                             .testTag("imggen-aspect-swap"),
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
                             Text(
                                 text = "⇄",
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                softWrap = false,
                                 color = MaterialTheme.colorScheme.onSurface.copy(
-                                    alpha = if (swappedAspectRatio != null) 0.90f else 0.38f,
+                                    alpha = if (swappedAspectRatio != null) 0.88f else 0.38f,
                                 ),
                             )
                             Text(
                                 text = "横竖互换",
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                softWrap = false,
                                 color = MaterialTheme.colorScheme.onSurface.copy(
-                                    alpha = if (swappedAspectRatio != null) 0.90f else 0.38f,
+                                    alpha = if (swappedAspectRatio != null) 0.88f else 0.38f,
                                 ),
                             )
                         }

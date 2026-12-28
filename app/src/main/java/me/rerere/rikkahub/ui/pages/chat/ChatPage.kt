@@ -448,12 +448,12 @@ private fun ChatPageContent(
                                     }
                                     inputState.clearInput()
                                 },
-                                onStickerSend = { imageUri ->
+                                onStickerSend = { parts ->
                                     if (currentChatModel == null) {
                                         toaster.show("请先选择模型", type = ToastType.Error)
                                         return@ChatInput
                                     }
-                                    if (!vm.handleMessageSend(listOf(UIMessagePart.Image(imageUri)))) {
+                                    if (!vm.handleMessageSend(parts)) {
                                         toaster.show("表情包未能发送，请稍后重试", type = ToastType.Error)
                                         return@ChatInput
                                     }

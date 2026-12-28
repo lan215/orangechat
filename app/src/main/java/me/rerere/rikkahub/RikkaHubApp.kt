@@ -148,6 +148,8 @@ class RikkaHubApp : Application() {
 
         // sync upload files to DB
         syncManagedFiles()
+        // Ensure ImageHub background auto-namer listener is attached before any shared publish.
+        get<me.rerere.rikkahub.plugin.imagehub.ImageHubAutoNamer>()
         get<me.rerere.rikkahub.data.model.ModelCapabilitySync>().start(get<AppScope>())
         get<AppScope>().launch {
             startupRecovery?.awaitReady()

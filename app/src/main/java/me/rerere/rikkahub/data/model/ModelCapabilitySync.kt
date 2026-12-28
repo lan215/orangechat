@@ -101,6 +101,18 @@ class ModelCapabilitySync(
             ?: builtIn
     }
 
+    /** Resolves capabilities immediately from built-in rules + cached online catalog for pickers/forms. */
+    fun resolveImmediate(provider: ProviderSetting?, model: Model): Model {
+        if (provider != null) return enableAutomatic(provider, model)
+        return model.copy(
+            inputModalities = ModelRegistry.MODEL_INPUT_MODALITIES.getData(model.modelId),
+            outputModalities = ModelRegistry.MODEL_OUTPUT_MODALITIES.getData(model.modelId),
+            abilities = ModelRegistry.MODEL_ABILITIES.getData(model.modelId),
+            capabilityMode = ModelCapabilityMode.AUTO,
+            capabilitySource = "builtin",
+        )
+    }
+
     /** Reuses an existing authenticated list response, including models with a native override. */
     suspend fun applyCodexMetadata(discovered: List<Model>, source: ProviderSetting.Codex) = withContext(Dispatchers.IO) {
         if (discovered.isEmpty()) return@withContext

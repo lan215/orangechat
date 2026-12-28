@@ -352,22 +352,25 @@ private fun VisualExportMessage(
                     )
 
                     is MessagePartBlock.ContentBlock -> when (val part = block.part) {
-                        is UIMessagePart.Text -> if (part.text.isNotBlank()) {
-                            ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
-                                Card(
-                                    shape = MaterialTheme.shapes.medium,
-                                    colors = CardDefaults.cardColors(
-                                        containerColor = if (isUser) {
-                                            MaterialTheme.colorScheme.primaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.surfaceContainerLow
-                                        },
-                                    ),
-                                ) {
-                                    MarkdownBlock(
-                                        content = part.text,
-                                        modifier = Modifier.padding(8.dp),
-                                    )
+                        is UIMessagePart.Text -> {
+                            val visible = me.rerere.rikkahub.ui.components.ai.stripHiddenStickerTextForDisplay(part.text)
+                            if (visible.isNotBlank()) {
+                                ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
+                                    Card(
+                                        shape = MaterialTheme.shapes.medium,
+                                        colors = CardDefaults.cardColors(
+                                            containerColor = if (isUser) {
+                                                MaterialTheme.colorScheme.primaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.surfaceContainerLow
+                                            },
+                                        ),
+                                    ) {
+                                        MarkdownBlock(
+                                            content = visible,
+                                            modifier = Modifier.padding(8.dp),
+                                        )
+                                    }
                                 }
                             }
                         }

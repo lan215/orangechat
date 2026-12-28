@@ -74,6 +74,8 @@ data class Settings(
     val suggestionPrompt: String = DEFAULT_SUGGESTION_PROMPT,
     val ocrModelId: Uuid = DEFAULT_OCR_MODEL_ID,
     val ocrPrompt: String = DEFAULT_OCR_PROMPT,
+    val imageHubAutoNamingEnabled: Boolean = true,
+    val imageHubVisionModelId: Uuid? = null,
     val compressModelId: Uuid? = null,
     val compressPrompt: String = DEFAULT_COMPRESS_PROMPT,
     val assistantId: Uuid = DEFAULT_ASSISTANT_ID,
@@ -262,6 +264,9 @@ data class DisplaySetting(
     val assistantBubbleDecoration: BubbleDecorationSetting = BubbleDecorationSetting(),
     val bubbleCornerRadius: Float = 16f,
     val bubbleImageOverlayEnabled: Boolean = false, // 关=纯图片, 开=图片+主题色遮罩
+    // 选择表情包弹窗偏好开关
+    val stickerSendOriginalImage: Boolean = false,
+    val stickerComposeWithText: Boolean = false,
 )
 
 @Serializable
@@ -293,6 +298,18 @@ fun Settings.isNotConfigured() = providers.all { it.models.isEmpty() }
 
 fun Settings.findModelById(uuid: Uuid): Model? {
     return this.providers.findModelById(uuid)
+}
+
+/**
+ * 解析共享图池后台识图所使用的视觉模型。
+ * 返回 Pair(model, isReusingOcrModel)；未配置任何可用模型时返回 null。
+ */
+fun Settings.resolveImageHubVisionModel(): Pair<Model, Boolean>? {
+    imageHubVisionModelId?.let { explicitId ->
+        findModelById(explicitId)?.let { return it to false }
+    }
+    findModelById(ocrModelId)?.let { return it to true }
+    return null
 }
 
 fun List<ProviderSetting>.findModelById(uuid: Uuid): Model? {
