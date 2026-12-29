@@ -3,7 +3,7 @@
 """WatermelonChat 美化包基础自检（仅 Python 标准库，无需安装依赖）。
 
 用法:
-    python check_theme.py path/to/your-theme.zip
+    python check_theme.py path/to/your-theme.zip [--app-version 2.3.0]
 
 检查内容：ZIP 安全与大小限制、白名单目录/扩展名、manifest 必填字段/ID/作者/版本、
 resources 声明与 bytes/sha256、preview、theme.json 的 id/素材引用等。
@@ -12,6 +12,7 @@ warning 为准（见指南 §8 / §9）。发布前请保证 App 导入为 0 war
 """
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import re
@@ -31,7 +32,7 @@ ALLOWED_DIRS = {'fonts', 'backgrounds', 'illustrations', 'assets'}
 ID_RE = re.compile(r'^[a-z0-9][a-z0-9._-]{1,63}$')
 SEG_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$')
 FORBIDDEN_AUTHORS = {'orangechat', 'orangechat demo'}
-APP_VERSION = (2, 2, 11)
+STANDALONE_APP_VERSION = '2.3.0'
 
 errors: list[str] = []
 warnings: list[str] = []
@@ -132,11 +133,30 @@ def semver(value: str):
     return tuple(nums + [0] * (3 - len(nums)))
 
 
+def default_app_version() -> str:
+    # 仓库内跟随 BuildConfig.VERSION_NAME，独立安装的作者工具允许显式覆盖。
+    parents = Path(__file__).resolve().parents
+    if len(parents) >= 5 and parents[3].name in ('.agents', '.codebuddy'):
+        gradle = parents[4] / 'app/build.gradle.kts'
+        if gradle.is_file():
+            source = gradle.read_text(encoding='utf-8')
+            match = re.search(r'^\s*versionName\s*=\s*"([^"]+)"', source, re.MULTILINE)
+            if match and 'applicationId = "me.rerere.orangechat"' in source:
+                return match.group(1)
+    return STANDALONE_APP_VERSION
+
+
 def main() -> int:
-    if len(sys.argv) != 2:
-        print('用法: python check_theme.py path/to/your-theme.zip')
-        return 2
-    zp = Path(sys.argv[1])
+    parser = argparse.ArgumentParser(description='WatermelonChat 美化包基础自检')
+    parser.add_argument('zip', type=Path)
+    parser.add_argument('--app-version', help='校验目标客户端版本（默认跟随仓库，独立安装时为 '
+                        + STANDALONE_APP_VERSION + '）')
+    args = parser.parse_args()
+    target = args.app_version if args.app_version is not None else default_app_version()
+    app_version = semver(target)
+    if app_version is None:
+        parser.error(f'--app-version 不是合法版本号：{target!r}')
+    zp = args.zip
     if not zp.is_file():
         print(f'找不到文件: {zp}')
         return 2
@@ -201,18 +221,18 @@ def main() -> int:
         if required not in data:
             err(f'ZIP 根目录缺少必需文件：{required}（注意不要把包再套一层文件夹）')
     if errors and ('manifest.json' not in data or 'theme.json' not in data):
-        return report()
+        return report(target)
 
     manifest = strict_json(data['manifest.json'], 'manifest.json')
     if not isinstance(manifest, dict):
         if manifest is not None:
             err('manifest.json 顶层必须是 JSON 对象')
-        return report()
+        return report(target)
     theme = strict_json(data['theme.json'], 'theme.json')
     if not isinstance(theme, dict):
         if theme is not None:
             err('theme.json 顶层必须是 JSON 对象')
-        return report()
+        return report(target)
 
     # ---------- manifest ----------
     for key in ('format', 'schemaVersion', 'id', 'name', 'version'):
@@ -270,10 +290,10 @@ def main() -> int:
         for key in ('minAppVersion', 'maxAppVersion'):
             if compat.get(key) is not None and semver(compat[key]) is None:
                 err(f'compatibility.{key} 不是合法版本号：{compat[key]!r}')
-        if lo is not None and APP_VERSION < lo:
-            err(f'compatibility.minAppVersion={compat["minAppVersion"]} 高于当前 2.2.11，将无法安装')
-        if hi is not None and APP_VERSION > hi:
-            err(f'compatibility.maxAppVersion={compat["maxAppVersion"]} 低于当前 2.2.11，将无法安装')
+        if lo is not None and app_version < lo:
+            err(f'compatibility.minAppVersion={compat["minAppVersion"]} 高于目标版本 {target}，将无法安装')
+        if hi is not None and app_version > hi:
+            err(f'compatibility.maxAppVersion={compat["maxAppVersion"]} 低于目标版本 {target}，将无法安装')
 
     declared: dict[str, dict] = {}
     resources = manifest.get('resources')
@@ -384,10 +404,10 @@ def main() -> int:
     if not theme.get('bubbles'):
         warn('theme.json 没有 bubbles：气泡将使用内置默认样式')
 
-    return report()
+    return report(target)
 
 
-def report() -> int:
+def report(target: str) -> int:
     if warnings:
         print(f'建议（{len(warnings)} 条，不阻断导入，但发布前应尽量清零）：')
         for w in warnings:
@@ -398,7 +418,7 @@ def report() -> int:
             print('  [FAIL]', e)
         return 1
     print('基础自检通过：未发现结构性/格式/资源哈希错误。')
-    print('提醒：仍须在 WatermelonChat 2.2.11+ 真机导入，确认 0 warning 并完成预览/应用验收。')
+    print(f'提醒：仍须在 WatermelonChat {target} 真机导入，确认 0 warning 并完成预览/应用验收。')
     return 0
 
 

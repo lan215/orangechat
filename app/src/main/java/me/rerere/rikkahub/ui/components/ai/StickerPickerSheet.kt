@@ -452,11 +452,16 @@ internal fun StickerPickerSheet(
                                 onClick = {
                                     if (sendingStickerId != null) return@Surface
                                     if (!sendOriginalImage) {
+                                        val markdown = buildStickerMarkdown(sticker.name, sticker.url)
+                                        if (markdown == null) {
+                                            toaster.show("网址模式仅支持有效的 HTTP(S) 链接，请切换到原图发送", type = ToastType.Error)
+                                            return@Surface
+                                        }
                                         onStickerSelected(
                                             StickerSelection.MarkdownUrl(
                                                 name = sticker.name,
                                                 url = sticker.url,
-                                                markdown = buildStickerMarkdown(sticker.name, sticker.url),
+                                                markdown = markdown,
                                             ),
                                             composeWithText,
                                         )

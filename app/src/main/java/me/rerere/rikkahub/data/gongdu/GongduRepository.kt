@@ -86,8 +86,11 @@ class GongduRepository(private val store: SettingsStore, private val transport: 
         val server = McpServerConfig.StreamableHTTPServer(id = id, commonOptions = options, url = url)
         store.update { current -> current.copy(
             mcpServers = current.mcpServers.filterNot { it.id == id } + server,
-            gongdu = current.gongdu.copy(serverId = id, inbox = if (sameConnection)
-                current.gongdu.inbox else GongduInbox()),
+            gongdu = current.gongdu.copy(
+                serverId = id,
+                connectionRevision = current.gongdu.connectionRevision + if (sameConnection) 0 else 1,
+                inbox = if (sameConnection) current.gongdu.inbox else GongduInbox(),
+            ),
         ) }
         connected.value = false
         synchronized(cacheLock) { noteCache.clear() }
@@ -202,11 +205,15 @@ class GongduRepository(private val store: SettingsStore, private val transport: 
     }
 
     suspend fun refreshInbox(includeLikesWhenMuted: Boolean = true): GongduInbox = inboxLock.withLock {
+        val start = store.settingsFlowRaw.first().gongdu
         if ("list_notifications" !in toolNames()) {
-            store.update { it.copy(gongdu = it.gongdu.copy(inbox = it.gongdu.inbox.copy(supported = false))) }
+            store.update {
+                if (!it.gongdu.sameConnectionAs(start)) it
+                else it.copy(gongdu = it.gongdu.copy(inbox = it.gongdu.inbox.copy(supported = false)))
+            }
             return@withLock store.settingsFlowRaw.first().gongdu.inbox
         }
-        val muteLikes = store.settingsFlowRaw.first().gongdu.muteLikesAndFavorites
+        val muteLikes = start.muteLikesAndFavorites
         val tabs = if (muteLikes && !includeLikesWhenMuted) {
             listOf("mentions", "connections")
         } else {
@@ -225,13 +232,15 @@ class GongduRepository(private val store: SettingsStore, private val transport: 
             }.awaitAll().flatten()
         }
         store.update { current ->
+            if (!current.gongdu.sameConnectionAs(start)) return@update current
             current.copy(
                 gongdu = current.gongdu.copy(
                     inbox = GongduCodec.mergeInbox(
                         old = current.gongdu.inbox,
                         incoming = incoming,
                         now = System.currentTimeMillis(),
-                        muteLikesAndFavorites = current.gongdu.muteLikesAndFavorites,
+                        muteLikesAndFavorites = muteLikes || current.gongdu.muteLikesAndFavorites,
+                        includedLikes = "likes" in tabs,
                     ),
                 ),
             )
@@ -244,7 +253,8 @@ class GongduRepository(private val store: SettingsStore, private val transport: 
         var reserved = false
         store.update { live ->
             val g = live.gongdu
-            if (!g.doorbellEnabled || g.serverId != config.serverId || g.targetConversationId != config.targetConversationId ||
+            if (!g.doorbellEnabled || !g.sameConnectionAs(config) ||
+                g.targetConversationId != config.targetConversationId ||
                 g.doorbellAssistantId != config.doorbellAssistantId) return@update live
             val row = g.inbox.events.find { it.id == event.id } ?: return@update live
             if (row.acknowledged || row.deliveryTarget != event.deliveryTarget) return@update live
@@ -256,12 +266,15 @@ class GongduRepository(private val store: SettingsStore, private val transport: 
         return reserved
     }
 
-    suspend fun acknowledge(id: String, expectedServer: Uuid? = null) {
+    suspend fun acknowledge(id: String, expectedSource: GongduSetting? = null) {
         // A refresh or profile reconfiguration must not complete an event for another inbox.
-        store.update { current -> if (expectedServer != null && expectedServer != current.gongdu.serverId) current
-        else current.copy(gongdu = current.gongdu.copy(inbox = current.gongdu.inbox.copy(
-            events = current.gongdu.inbox.events.map { if (it.id == id) it.copy(acknowledged = true) else it },
-        ))) }
+        store.update { current ->
+            val g = current.gongdu
+            if (expectedSource != null && !g.sameConnectionAs(expectedSource)) return@update current
+            current.copy(gongdu = g.copy(inbox = g.inbox.copy(
+                events = g.inbox.events.map { if (it.id == id) it.copy(acknowledged = true) else it },
+            )))
+        }
     }
 
     suspend fun acknowledgeEvents(ids: Set<String>) {

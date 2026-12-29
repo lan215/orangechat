@@ -3,16 +3,37 @@ package me.rerere.rikkahub.plugin.imagehub
 import android.app.Application
 import android.graphics.Bitmap
 import androidx.room.Room
+import io.pebbletemplates.pebble.PebbleEngine
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.Provider
+import me.rerere.ai.provider.ProviderManager
+import me.rerere.ai.provider.ProviderSetting
+import me.rerere.ai.provider.TextGenerationParams
+import me.rerere.ai.ui.MessageChunk
+import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.UIMessageChoice
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.AppScope
+import me.rerere.rikkahub.data.ai.UsageRecorder
+import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.datastore.resolveImageHubVisionModel
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.files.saveUploadFromBytes
@@ -21,6 +42,8 @@ import me.rerere.rikkahub.plugin.provider.HubChatImageCandidate
 import me.rerere.rikkahub.plugin.provider.HubChatImageResolver
 import me.rerere.rikkahub.plugin.provider.PluginHubImages
 import me.rerere.rikkahub.testing.HostFileUriShadow
+import me.rerere.rikkahub.testing.TestAndroidKeyStore
+import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -30,12 +53,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.koin.core.context.startKoin
+import org.koin.core.context.stopKoin
+import org.koin.dsl.module
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.security.Security
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE, application = Application::class, shadows = [HostFileUriShadow::class])
@@ -74,6 +102,96 @@ class ImageHubAutoNamingAndToolsTest {
     }
 
     @Test
+    fun visionModelRequiresEnabledOwnerAndEffectiveProvider() {
+        val model = Model(modelId = "vision")
+        val disabled = ProviderSetting.OpenAI(enabled = false, models = listOf(model))
+        val settings = Settings(providers = listOf(disabled), imageHubVisionModelId = model.id)
+        assertNull(settings.resolveImageHubVisionModel())
+        val override = model.copy(providerOverwrite = ProviderSetting.OpenAI(enabled = false))
+        val enabled = ProviderSetting.OpenAI(enabled = true, models = listOf(override))
+        assertNull(settings.copy(providers = listOf(enabled)).resolveImageHubVisionModel())
+    }
+
+    @Test
+    fun missingExplicitVisionModelDoesNotRedirectImagesToOcr() {
+        val ocr = Model(modelId = "ocr")
+        val provider = ProviderSetting.OpenAI(enabled = true, models = listOf(ocr))
+        val settings = Settings(providers = listOf(provider), ocrModelId = ocr.id)
+        assertEquals(ocr to true, settings.resolveImageHubVisionModel())
+        assertNull(settings.copy(imageHubVisionModelId = Model(modelId = "removed").id).resolveImageHubVisionModel())
+        assertNull(settings.copy(providers = listOf(provider.copy(enabled = false))).resolveImageHubVisionModel())
+    }
+
+    @Test
+    fun interruptedRecognitionIsRetryableAndQueuedImagesRespectSwitchChanges() = runBlocking {
+        val orphan = hub.publishFromRawBytes(solidPng(0xFFFF0000.toInt()), "orphan.png")
+        assertTrue(hub.markNamingPending(orphan.id))
+        val workers = SupervisorJob()
+        val keyStore = TestAndroidKeyStore.TestProvider()
+        Security.addProvider(keyStore)
+        startKoin { modules(module { single { PebbleEngine.Builder().build() } }) }
+        val client = OkHttpClient.Builder().addInterceptor { error("No network in this test") }.build()
+        val release = CompletableDeferred<Unit>()
+        val calls = AtomicInteger()
+        try {
+            val store = SettingsStore(context, scope)
+            val model = Model(modelId = "vision")
+            val provider = ProviderSetting.OpenAI(models = listOf(model))
+            store.update { it.copy(providers = listOf(provider), imageHubVisionModelId = model.id, imageHubAutoNamingEnabled = true) }
+            val manager = ProviderManager(client, context)
+            manager.registerProvider("openai", object : Provider<ProviderSetting.OpenAI> by manager.getProviderByType(provider) {
+                override suspend fun generateText(
+                    providerSetting: ProviderSetting.OpenAI, messages: List<UIMessage>, params: TextGenerationParams,
+                ): MessageChunk {
+                    val call = calls.incrementAndGet()
+                    release.await()
+                    if (call == 1) throw CancellationException("中断识图")
+                    return MessageChunk("test", "vision", listOf(UIMessageChoice(0, null, UIMessage.assistant("海边"), "stop")))
+                }
+            })
+            val namer = ImageHubAutoNamer(hub, store, manager, UsageRecorder(db.usageRecordDao(), scope), CoroutineScope(workers))
+            withTimeout(15_000) {
+                workers.children.toList().joinAll()
+                assertEquals(ImageHubNamingStatus.FAILED, hub.getSharedItem(orphan.id)?.namingStatus)
+                assertEquals(0, calls.get())
+                val items = (1..3).map { hub.publishFromRawBytes(solidPng(0xFF000000.toInt() + it), "$it.png") }
+                items.forEach(namer::enqueueIfNeeded)
+                while (calls.get() < 2 || items.any { hub.getSharedItem(it.id)?.namingStatus != ImageHubNamingStatus.PENDING }) {
+                    delay(10)
+                }
+                store.update { it.copy(imageHubAutoNamingEnabled = false) }
+                release.complete(Unit)
+                workers.children.toList().joinAll()
+                assertEquals(2, calls.get())
+                val statuses = items.map { hub.getSharedItem(it.id)?.namingStatus }
+                assertFalse(ImageHubNamingStatus.PENDING in statuses)
+                assertEquals(1, statuses.count { it == ImageHubNamingStatus.DONE })
+                namer.reanalyze(orphan.id)
+                workers.children.toList().joinAll()
+                assertEquals(3, calls.get())
+                assertEquals(ImageHubNamingStatus.DONE, hub.getSharedItem(orphan.id)?.namingStatus)
+            }
+        } finally {
+            workers.cancelAndJoin()
+            scope.cancel()
+            client.dispatcher.executorService.shutdownNow()
+            client.connectionPool.evictAll()
+            stopKoin()
+            Security.removeProvider(keyStore.name)
+        }
+    }
+
+    @Test
+    fun manualSaveDuringReanalysisWinsOverLateResult() = runBlocking {
+        val item = hub.publishFromRawBytes(solidPng(0xFFFF0000.toInt()), "a.png")
+        hub.updateMetadata(item.id, "旧名称", "旧描述")
+        assertTrue(hub.markNamingPending(item.id, allowUserEdited = true))
+        val edited = hub.updateMetadata(item.id, "新名称", "新描述")
+        hub.applyAutoNamingResult(item.id, "迟到的名称", "迟到的描述", forceOverwrite = true)
+        assertEquals(edited, hub.getSharedItem(item.id))
+    }
+
+    @Test
     fun numberingIsPermanentMonotonicAndManualEditsBlockAutoOverwrite() = runBlocking {
         val published = mutableListOf<String>()
         hub.setOnItemPublishedListener { published.add(it.id) }
@@ -107,6 +225,7 @@ class ImageHubAutoNamingAndToolsTest {
         assertEquals("003", item3.formattedCode)
 
         // Explicit forceOverwrite (user tapping Re-recognize) updates name & description while keeping code 001.
+        assertTrue(hub.markNamingPending(item1.id, allowUserEdited = true))
         val forced = hub.applyAutoNamingResult(item1.id, "重新识别的名字", "重新识别的描述", forceOverwrite = true)
         assertEquals("001", forced?.formattedCode)
         assertEquals("重新识别的名字", forced?.displayName)

@@ -46,6 +46,17 @@ class AvatarFrameCalibrationAndToolDeleteTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test
+    fun deletingToolHistoryKeepsAnUnfinishedBatchIntact() {
+        val pending = UIMessagePart.Tool("next", "waiting", "{}", approvalState = me.rerere.ai.ui.ToolApprovalState.Pending)
+        val done = UIMessagePart.Tool("done", "clock", "{}", listOf(UIMessagePart.Text("12:00")))
+        val node = MessageNode(messages = listOf(UIMessage(role = MessageRole.ASSISTANT, parts = listOf(done, pending))))
+        val original = Conversation(assistantId = Uuid.random(), messageNodes = listOf(node))
+        val (after, result) = buildConversationAfterDeleteToolCalls(original, setOf(node.id))
+        assertEquals(0, result.removedToolCallCount)
+        assertEquals(original, after)
+    }
+
+    @Test
     fun `avatar frame offset scales proportionally from 80dp preview to real chat avatar sizes`() {
         assertEquals(-16f, computeScaledAvatarFrameOffsetDp(-16f, 80f), 0.001f)
         assertEquals(-7.2f, computeScaledAvatarFrameOffsetDp(-16f, 36f), 0.001f)

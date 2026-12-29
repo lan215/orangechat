@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import me.rerere.rikkahub.data.datastore.ImagePersonaReference
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.withAssistantOrder
@@ -24,6 +25,16 @@ import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.service.ChatService
 import kotlin.uuid.Uuid
+
+internal fun Settings.withoutAssistant(id: Uuid): Settings = copy(
+    assistants = assistants.filterNot { it.id == id },
+    imageGenerationPersonaRefs = imageGenerationPersonaRefs.filterNot {
+        it.roleKey == ImagePersonaReference.assistantRoleKey(id)
+    },
+    sereinHook = if (sereinHook.assistantId == id.toString()) {
+        me.rerere.rikkahub.data.serein.SereinHookConfig()
+    } else sereinHook,
+)
 
 class AssistantVM(
     private val settingsStore: SettingsStore,
@@ -60,11 +71,18 @@ class AssistantVM(
     fun removeAssistant(assistant: Assistant) {
         viewModelScope.launch {
             var removed: Assistant? = null
+            var personaPaths = emptyList<String>()
             settingsStore.update { current ->
                 removed = current.assistants.find { it.id == assistant.id }
-                current.copy(assistants = current.assistants.filter { it.id != assistant.id },
-                    sereinHook = if (current.sereinHook.assistantId == assistant.id.toString())
-                        me.rerere.rikkahub.data.serein.SereinHookConfig() else current.sereinHook)
+                personaPaths = current.imageGenerationPersonaRefs
+                    .filter { it.roleKey == ImagePersonaReference.assistantRoleKey(assistant.id) }
+                    .flatMap { it.imagePaths }
+                current.withoutAssistant(assistant.id)
+            }
+            if (personaPaths.isNotEmpty()) {
+                filesManager.deleteUnusedPersonaReferences(
+                    personaPaths, settingsStore.settingsFlow.value.imageGenerationPersonaRefs,
+                )
             }
             removed?.let { cleanupAssistantFiles(it) }
             memoryRepository.deleteMemoriesOfAssistant(assistant.id.toString())

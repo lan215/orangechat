@@ -125,10 +125,11 @@ class S3Sync(
         try {
             // Create zip file and backup data
             BoundedBackupZipOutputStream(FileOutputStream(backupFile)).use { zipOut ->
+                val backupSettings = settingsStore.settingsFlow.value.withActivePersonaReferences()
                 addVirtualFileToZip(
                     zipOut = zipOut,
                     name = "settings.json",
-                    content = json.encodeToString(settingsStore.settingsFlow.value)
+                    content = json.encodeToString(backupSettings)
                 )
 
                 val includeDatabase = config.items.contains(S3Config.BackupItem.DATABASE)
@@ -145,12 +146,13 @@ class S3Sync(
                     }
                 }
 
-                // Keep DB snapshot and imagehub/ independent copies mutually consistent during full backups.
+                // Snapshot the database and its shared image files under the same lock.
                 if (includeDatabase && includeFiles) {
                     ImageHubService.withBackupLock {
                         val snapshot = databaseBackupCoordinator.createConsistentSnapshot()
                         try {
                             addFileToZip(zipOut, snapshot, "rikka_hub.db")
+                            zipOut.addSharedGeneratedImages(context.filesDir, snapshot)
                         } finally {
                             snapshot.delete()
                         }
@@ -183,13 +185,8 @@ class S3Sync(
                         ImageHubService.withBackupLock { addImageHubCopies() }
                     }
 
-                    val personaRefsFolder = File(context.filesDir.canonicalFile, FileFolders.PERSONA_REFS)
-                    if (personaRefsFolder.canonicalFile == personaRefsFolder && personaRefsFolder.isDirectory) {
-                        personaRefsFolder.listFiles()?.forEach { file ->
-                            if (file.isFile && file.canonicalFile == file && !file.name.endsWith(".tmp") && file.length() > 0) {
-                                addFileToZip(zipOut, file, "${FileFolders.PERSONA_REFS}/${file.name}")
-                            }
-                        }
+                    for (file in backupSettings.personaFilesForBackup(context.filesDir)) {
+                        addFileToZip(zipOut, file, "${FileFolders.PERSONA_REFS}/${file.name}")
                     }
 
                     val skillsFolder = File(context.filesDir, FileFolders.SKILLS)

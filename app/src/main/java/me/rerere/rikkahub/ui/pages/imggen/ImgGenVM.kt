@@ -34,7 +34,9 @@ import me.rerere.ai.ui.ImageGenerationItem
 import me.rerere.ai.ui.ImageGenerationQuality
 import me.rerere.common.android.appTempFolder
 import me.rerere.rikkahub.data.ai.tools.ImageFaceLockPrompt
+import me.rerere.rikkahub.data.ai.tools.requireUsableImageReferences
 import me.rerere.rikkahub.data.datastore.ImagePersonaReference
+import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.datastore.findProvider
@@ -69,13 +71,18 @@ private fun GenMediaEntity.toGeneratedImage(filesManager: FilesManager): Generat
     )
 }
 
+private fun Settings.hasPersonaRole(roleKey: String) =
+    roleKey == ImagePersonaReference.USER_ROLE_KEY || assistants.any {
+        ImagePersonaReference.assistantRoleKey(it.id) == roleKey
+    }
+
 class ImgGenVM(
     context: Application,
     val settingsStore: SettingsStore,
     val providerManager: ProviderManager,
     val genMediaRepository: GenMediaRepository,
     private val filesManager: FilesManager,
-    private val imageHubService: ImageHubService? = null,
+    private val imageHubService: ImageHubService,
 ) : AndroidViewModel(context) {
     private val _prompt = MutableStateFlow("")
     val prompt: StateFlow<String> = _prompt
@@ -167,6 +174,7 @@ class ImgGenVM(
         viewModelScope.launch {
             try {
                 val currentSettings = settingsStore.settingsFlow.first()
+                if (!currentSettings.hasPersonaRole(roleKey)) return@launch
                 val existing = currentSettings.imageGenerationPersonaRefs
                     .firstOrNull { it.roleKey == roleKey }
                 val existingValid = existing?.imagePaths.orEmpty()
@@ -192,6 +200,7 @@ class ImgGenVM(
                 }
                 if (savedPaths.isNotEmpty()) {
                     settingsStore.update { old ->
+                        if (!old.hasPersonaRole(roleKey)) return@update old
                         val others = old.imageGenerationPersonaRefs.filterNot { it.roleKey == roleKey }
                         val prev = old.imageGenerationPersonaRefs.firstOrNull { it.roleKey == roleKey }
                         val mergedPaths = (prev?.imagePaths.orEmpty().filter {
@@ -204,6 +213,9 @@ class ImgGenVM(
                         )
                         old.copy(imageGenerationPersonaRefs = others + updatedEntry)
                     }
+                    filesManager.deleteUnusedPersonaReferences(
+                        savedPaths, settingsStore.settingsFlow.value.imageGenerationPersonaRefs,
+                    )
                 }
                 if (firstFailure != null && savedPaths.isEmpty()) {
                     _error.value = firstFailure
@@ -219,12 +231,14 @@ class ImgGenVM(
     fun removePersonaReferenceImage(roleKey: String, storedPath: String) {
         viewModelScope.launch {
             try {
-                filesManager.deletePersonaReferenceFile(storedPath)
                 var remainingCount = 0
+                var removed = false
                 settingsStore.update { old ->
                     val others = old.imageGenerationPersonaRefs.filterNot { it.roleKey == roleKey }
                     val prev = old.imageGenerationPersonaRefs.firstOrNull { it.roleKey == roleKey }
                     val updatedPaths = prev?.imagePaths.orEmpty().filterNot { it == storedPath }
+                    removed = storedPath in prev?.imagePaths.orEmpty()
+                    if (!removed) return@update old
                     remainingCount = updatedPaths.size
                     val updatedList = if (updatedPaths.isEmpty() && prev?.appearanceNote.isNullOrBlank()) {
                         others
@@ -236,6 +250,11 @@ class ImgGenVM(
                         )
                     }
                     old.copy(imageGenerationPersonaRefs = updatedList)
+                }
+                if (removed) {
+                    filesManager.deleteUnusedPersonaReferences(
+                        listOf(storedPath), settingsStore.settingsFlow.value.imageGenerationPersonaRefs,
+                    )
                 }
                 if (remainingCount == 0) {
                     _selectedFaceLockRoles.value = _selectedFaceLockRoles.value - roleKey
@@ -252,6 +271,7 @@ class ImgGenVM(
         val trimmed = note.take(300)
         viewModelScope.launch {
             settingsStore.update { old ->
+                if (!old.hasPersonaRole(roleKey)) return@update old
                 val others = old.imageGenerationPersonaRefs.filterNot { it.roleKey == roleKey }
                 val prev = old.imageGenerationPersonaRefs.firstOrNull { it.roleKey == roleKey }
                 val paths = prev?.imagePaths.orEmpty()
@@ -344,10 +364,12 @@ class ImgGenVM(
                     resolveFile = filesManager::resolvePersonaReferenceFile,
                 )
 
-                val manualRefPaths = _referenceImages.value.filter { File(it).isFile }
+                val requestedRefs = _referenceImages.value
+                val manualRefPaths = requestedRefs.filter { File(it).let { file -> file.isFile && file.length() > 0 } }
                 val combinedImages = (faceLock.allImageFiles.map { it.absolutePath } + manualRefPaths)
                     .distinct()
                     .take(MAX_REFERENCE_IMAGES)
+                requireUsableImageReferences(combinedImages, requestedRefs, emptyList(), _selectedFaceLockRoles.value)
                 val extraRefCount = (combinedImages.size - faceLock.allImageFiles.size).coerceAtLeast(0)
                 val effectivePrompt = ImageFaceLockPrompt.buildFaceLockPrompt(
                     userPrompt = _prompt.value,
@@ -357,6 +379,7 @@ class ImgGenVM(
 
                 val providerImpl = providerManager.getProviderByType(provider)
                 val isEdit = combinedImages.isNotEmpty()
+                val requestedCount = _numberOfImages.value
                 val result = if (isEdit) {
                     providerImpl.editImage(
                         providerSetting,
@@ -364,7 +387,7 @@ class ImgGenVM(
                             model = model,
                             prompt = effectivePrompt,
                             images = combinedImages,
-                            numOfImages = _numberOfImages.value,
+                            numOfImages = requestedCount,
                             aspectRatio = _aspectRatio.value,
                             quality = _quality.value,
                             customHeaders = model.customHeaders,
@@ -377,7 +400,7 @@ class ImgGenVM(
                         ImageGenerationParams(
                             model = model,
                             prompt = effectivePrompt,
-                            numOfImages = _numberOfImages.value,
+                            numOfImages = requestedCount,
                             aspectRatio = _aspectRatio.value,
                             quality = _quality.value,
                             customHeaders = model.customHeaders,
@@ -407,6 +430,10 @@ class ImgGenVM(
                 }
 
                 _currentGeneratedImages.value = newImages
+                result.partialFailure?.let { reason ->
+                    val remaining = requestedCount - newImages.size
+                    _error.value = "已保存 ${newImages.size}/$requestedCount 张。如需补齐，请再生成 $remaining 张。\n${reason.take(180)}"
+                }
             } catch (e: Exception) {
                 if (e is CancellationException) return@launch
                 Log.e(TAG, "Failed to generate/edit image", e)
@@ -467,7 +494,7 @@ class ImgGenVM(
 
         val hubToolName = if (type == GenMediaEntity.TYPE_IMAGE_EDIT) "imggen_edit" else "imggen_generate"
         runCatching {
-            imageHubService?.registerGeneratedFile(
+            imageHubService.registerGeneratedFile(
                 fileName = createdFile.name,
                 producerPluginId = ImageHubProducers.NATIVE_IMGGEN,
                 toolName = hubToolName,
@@ -483,15 +510,16 @@ class ImgGenVM(
     fun deleteImage(image: GeneratedImage) {
         viewModelScope.launch {
             try {
-                // Delete from database first
-                genMediaRepository.deleteMedia(image.id)
-
-                // Then delete the file
                 val file = File(image.filePath)
-                if (file.exists()) {
-                    file.delete()
+                check(file.parentFile == filesManager.getImagesDir())
+                if (imageHubService.deleteGeneratedImages(setOf(file.name)) == 0) {
+                    // Allow users to remove a broken entry left behind by an older app.
+                    check(!file.exists() && image.id > 0)
+                    genMediaRepository.deleteMedia(image.id)
                 }
+                _currentGeneratedImages.value = _currentGeneratedImages.value.filterNot { it.filePath == image.filePath }
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 Log.e(TAG, "Failed to delete image", e)
                 _error.value = "Failed to delete image"
             }

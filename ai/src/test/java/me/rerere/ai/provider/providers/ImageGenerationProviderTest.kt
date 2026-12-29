@@ -1,13 +1,19 @@
 package me.rerere.ai.provider.providers
 
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.ai.provider.ImageGenerationParams
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelType
+import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.ui.ImageAspectRatio
 import me.rerere.ai.ui.ImageGenerationQuality
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -15,6 +21,29 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ImageGenerationProviderTest {
+    @Test
+    fun geminiBatchKeepsCompletedImagesAndStopsAfterTheFirstFailure() = runBlocking {
+        val success = """{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"aW1hZ2U="}}]}}]}"""
+        val config = ProviderSetting.Google(apiKey = "test", baseUrl = "https://example.invalid/v1beta")
+        val params = ImageGenerationParams(model("gemini-2.5-flash-image"), "test", 3)
+        for (status in listOf(429, 200)) {
+            var calls = 0
+            val client = OkHttpClient.Builder().addInterceptor { chain ->
+                val first = ++calls == 1
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                    .code(if (first) 200 else status).message("fixture")
+                    .body((if (first) success else """{"candidates":[]}""").toResponseBody()).build()
+            }.build()
+            val provider = GoogleProvider(client)
+            val result = provider.generateImage(config, params)
+            assertEquals(listOf("aW1hZ2U="), result.items.map { it.data })
+            assertTrue(result.partialFailure.orEmpty().contains(if (status == 429) "429" else "no images"))
+            assertEquals(2, calls)
+            assertTrue(runCatching { provider.generateImage(config, params) }.isFailure)
+            assertEquals(3, calls)
+        }
+    }
+
     private fun model(id: String) = Model(
         modelId = id,
         displayName = id,

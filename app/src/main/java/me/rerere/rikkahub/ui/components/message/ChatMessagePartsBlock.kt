@@ -74,6 +74,8 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.ChatDisplayMode
 import me.rerere.rikkahub.data.interaction.MessageReaction
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.ui.components.ai.collapseOriginalStickers
+import me.rerere.rikkahub.ui.components.ai.stickerName
 import me.rerere.rikkahub.ui.components.charts.ChatChartCard
 import me.rerere.rikkahub.ui.components.richtext.ZoomableAsyncImage
 import me.rerere.rikkahub.ui.components.ui.ChainOfThought
@@ -153,7 +155,7 @@ internal fun MessagePartsBlock(
     }
 
     // Render parts in original order (group thinking/tool as chain-of-thought)
-    val groupedParts = remember(parts) { parts.groupMessageParts() }
+    val groupedParts = remember(parts, role) { parts.collapseOriginalStickers(role).groupMessageParts() }
     val xhsGroupedImagesByTextIndex = remember(groupedParts) {
         val map = mutableMapOf<Int, List<String>>()
         val consumedIndices = mutableSetOf<Int>()
@@ -168,7 +170,9 @@ internal fun MessagePartsBlock(
                 var next = idx + 1
                 while (next < groupedParts.size) {
                     val nb = groupedParts[next]
-                    if (nb is MessagePartBlock.ContentBlock && nb.part is UIMessagePart.Image) {
+                    if (nb is MessagePartBlock.ContentBlock && nb.part is UIMessagePart.Image &&
+                        nb.part.stickerName() == null
+                    ) {
                         imgs += nb.part.url
                         consumedIndices += nb.index
                         next++
@@ -254,10 +258,7 @@ internal fun MessagePartsBlock(
                 }
             }
 
-            is MessagePartBlock.ContentBlock -> if (
-                block.index !in xhsConsumedImageIndices &&
-                !me.rerere.rikkahub.ui.components.ai.isHiddenStickerTextPart(block.part)
-            ) key(block.index) {
+            is MessagePartBlock.ContentBlock -> if (block.index !in xhsConsumedImageIndices) key(block.index) {
                 val isXhsShareText = block.part is UIMessagePart.Text && block.index in xhsAttachedImages
                 ChatBubbleRow(
                     enabled = everyday && (block.part !is UIMessagePart.Text || isXhsShareText),
@@ -275,10 +276,9 @@ internal fun MessagePartsBlock(
                                 readOnly = listenReadOnly,
                                 attachedImages = xhsAttachedImages[block.index].orEmpty(),
                             ) { plainText ->
-                                // Filter internal archive markers and hidden sticker annotations from ordinary text.
+                                // Filter internal archive markers from ordinary text.
                                 val displayText = remember(plainText) {
-                                    me.rerere.rikkahub.ui.components.ai.stripHiddenStickerTextForDisplay(plainText)
-                                        .replace(Regex("\\[zip:[^\\]]+\\]", RegexOption.IGNORE_CASE), "")
+                                    plainText.replace(Regex("\\[zip:[^\\]]+\\]", RegexOption.IGNORE_CASE), "")
                                 }
                                 if (displayText.isNotBlank() || plainText.isBlank()) {
                                     ChatMessageTextBubbles(

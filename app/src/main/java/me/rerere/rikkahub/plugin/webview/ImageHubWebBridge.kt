@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import me.rerere.rikkahub.data.files.GENERATED_IMAGE_MIMES
 import me.rerere.rikkahub.plugin.data.PluginDataStore
 import me.rerere.rikkahub.plugin.imagehub.ImageHubErrorCode
 import me.rerere.rikkahub.plugin.imagehub.ImageHubException
@@ -207,7 +208,7 @@ internal class ImageHubWebBridge(
                                     .put("transferHandoff", true)
                                     .put("maxBytes", 12_000_000)
                                     .put("maxEdge", 8192)
-                                    .put("supportedMimes", JSONArray(listOf("image/png", "image/jpeg", "image/webp"))),
+                                    .put("supportedMimes", JSONArray(GENERATED_IMAGE_MIMES)),
                             )
                             .put("declaredPermissions", JSONArray(declared))
                             .put("grantedPermissions", JSONArray(granted))

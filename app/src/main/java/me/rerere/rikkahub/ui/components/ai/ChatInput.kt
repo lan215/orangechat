@@ -620,10 +620,8 @@ fun ChatInput(
                     }
                 } else {
                     val parts = when (selection) {
-                        is StickerSelection.OriginalImage -> listOf(
-                            UIMessagePart.Image(selection.imageUri),
-                            UIMessagePart.Text(buildHiddenStickerText(selection.name)),
-                        )
+                        is StickerSelection.OriginalImage ->
+                            UIMessagePart.Image(selection.imageUri).withStickerName(selection.name).expandSticker()
                         is StickerSelection.MarkdownUrl -> listOf(
                             UIMessagePart.Text(selection.markdown),
                         )
@@ -738,7 +736,7 @@ fun ChatInput(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        if (state.messageContent.any { !isHiddenStickerTextPart(it) }) {
+                        if (state.messageContent.isNotEmpty()) {
                             MediaFileInputRow(state = state)
                         }
 

@@ -62,8 +62,8 @@ internal fun MediaFileInputRow(
         managedFiles.associate { it.relativePath.substringAfterLast('/') to it.displayName }
     }
 
-    fun removePart(part: UIMessagePart, url: String) {
-        state.messageContent = state.messageContent.filterNot { it == part }
+    fun removePart(index: Int, part: UIMessagePart, url: String) {
+        state.removeMessagePart(index)
         if (state.shouldDeleteFileOnRemove(part)) {
             filesManager.deleteChatFiles(listOf(url.toUri()))
         }
@@ -110,7 +110,7 @@ internal fun MediaFileInputRow(
                 }
                 is UIMessagePart.Image -> {
                     AttachmentChip(
-                        title = state.stickerDisplayNameFor(part.url) ?: attachmentNameFromUrl(
+                        title = part.stickerName() ?: attachmentNameFromUrl(
                             url = part.url,
                             fallback = "image",
                             displayNameByRelativePath = displayNameByRelativePath,
@@ -130,7 +130,7 @@ internal fun MediaFileInputRow(
                                 )
                             }
                         },
-                        onRemove = { removePart(part, part.url) }
+                        onRemove = { removePart(index, part, part.url) }
                     )
                 }
 
@@ -143,7 +143,7 @@ internal fun MediaFileInputRow(
                             displayNameByFileName = displayNameByFileName
                         ),
                         leading = { AttachmentLeadingIcon(icon = HugeIcons.Video01) },
-                        onRemove = { removePart(part, part.url) }
+                        onRemove = { removePart(index, part, part.url) }
                     )
                 }
 
@@ -156,7 +156,7 @@ internal fun MediaFileInputRow(
                             displayNameByFileName = displayNameByFileName
                         ),
                         leading = { AttachmentLeadingIcon(icon = HugeIcons.MusicNote03) },
-                        onRemove = { removePart(part, part.url) }
+                        onRemove = { removePart(index, part, part.url) }
                     )
                 }
 
@@ -169,7 +169,7 @@ internal fun MediaFileInputRow(
                             displayNameByFileName = displayNameByFileName
                         ),
                         leading = { AttachmentLeadingIcon(icon = HugeIcons.Files02) },
-                        onRemove = { removePart(part, part.url) }
+                        onRemove = { removePart(index, part, part.url) }
                     )
                 }
 

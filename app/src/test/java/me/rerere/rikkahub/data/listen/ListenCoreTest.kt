@@ -78,6 +78,24 @@ class ListenCoreTest {
         assertTrue(repo.state.value.queue.size >= 1)
     }
 
+    @Test fun authorizedAssistantCannotReplaceAnotherAssistantsQueue() = fixture { repo ->
+        repo.saveConfiguration("https://music.example.test", "test-token")
+        repo.authorize("one", "a", true)
+        repo.playForAssistant(song, "one", "a")
+        repo.authorize("two", "b", true)
+        val before = repo.state.value
+        val other = song.copy(id = "456")
+        for (next in listOf(false, true)) {
+            assertTrue(runCatching { repo.enqueueForAssistant(other, "two", "b", next) }.isFailure)
+            assertEquals(before, repo.state.value)
+        }
+        assertTrue(runCatching { repo.playForAssistant(other, "two", "b") }.isFailure)
+        assertEquals(before, repo.state.value)
+        repo.enqueueForAssistant(other, "three", "a")
+        assertEquals(listOf("123", "456"), repo.state.value.queue.map { it.song.id })
+        assertEquals(before.current, repo.state.value.current)
+    }
+
     @Test fun explicitUserSwitchKeepsAssistantAuthorizationAcrossChats() = fixture { repo ->
         repo.saveConfiguration("https://music.example.test", "test-token")
         repo.authorize("chat-a", "assistant-a", true)
@@ -166,6 +184,36 @@ class ListenCoreTest {
                     repo.clear(); assertNull(repo.captureTurn("a", "assistant", user.id))
                 } finally { release.countDown() }
                 previous.await()
+            }
+        }
+    }
+
+    @Test fun revokingAnotherAssistantPreservesLoadingAndCurrentTurn() {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        fixture(delayedSourceClient(started, release)) { repo ->
+            repo.saveConfiguration("https://music.example.test", "test-token")
+            repo.authorize("one", "a", true)
+            repo.authorize("two", "b", true)
+            repo.playForAssistant(song, "one", "a")
+            coroutineScope {
+                val playback = async(Dispatchers.Default) { repo.toggle() }
+                try {
+                    assertTrue(started.await(5, TimeUnit.SECONDS))
+                    val user = me.rerere.ai.ui.UIMessage.user("正在听什么")
+                    val history = listOf(user)
+                    val turn = requireNotNull(repo.captureTurn("three", "a", user.id))
+                    repo.authorize("two", "b", false)
+                    assertTrue(repo.state.value.loading)
+                    assertNotEquals(history, turn.attach(history))
+                    repo.authorize("one", "a", false)
+                    assertFalse(repo.state.value.loading)
+                    assertSame(history, turn.attach(history))
+                } finally {
+                    repo.clear()
+                    release.countDown()
+                }
+                playback.await()
             }
         }
     }

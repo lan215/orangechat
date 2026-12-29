@@ -12,6 +12,7 @@ import io.requery.android.database.sqlite.SQLiteCustomExtension
 import io.requery.android.database.sqlite.SQLiteDatabase
 import io.requery.android.database.sqlite.SQLiteDatabaseConfiguration
 import me.rerere.rikkahub.data.db.AppDatabase
+import me.rerere.rikkahub.plugin.imagehub.ImageHubGrantStore
 import java.io.File
 import java.io.InputStream
 import java.time.LocalDateTime
@@ -30,7 +31,10 @@ class DatabaseBackupCoordinator(
     private val pendingDir: File
         get() = File(context.filesDir, PENDING_DIR)
 
-    fun createConsistentSnapshot(): File {
+    suspend fun createConsistentSnapshot(): File {
+        // A pre-upgrade deletion may have left the high-water mark only in local preferences.
+        val legacyCode = ImageHubGrantStore(context).lastIssuedCode()
+        if (legacyCode > 0) database.imageHubDao().reserveLastCode(legacyCode)
         val snapshot = File(
             context.cacheDir,
             "db_snapshot_${LocalDateTime.now().format(FILE_TIME)}_${java.util.UUID.randomUUID()}.db"

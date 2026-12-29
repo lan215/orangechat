@@ -305,11 +305,12 @@ fun Settings.findModelById(uuid: Uuid): Model? {
  * 返回 Pair(model, isReusingOcrModel)；未配置任何可用模型时返回 null。
  */
 fun Settings.resolveImageHubVisionModel(): Pair<Model, Boolean>? {
-    imageHubVisionModelId?.let { explicitId ->
-        findModelById(explicitId)?.let { return it to false }
-    }
-    findModelById(ocrModelId)?.let { return it to true }
-    return null
+    // A missing explicit model must not silently redirect thumbnails to a different service.
+    val model = findModelById(imageHubVisionModelId ?: ocrModelId) ?: return null
+    if (model.findProvider(providers, checkOverwrite = false)?.enabled != true ||
+        model.providerOverwrite?.enabled == false
+    ) return null
+    return model to (imageHubVisionModelId == null)
 }
 
 fun List<ProviderSetting>.findModelById(uuid: Uuid): Model? {

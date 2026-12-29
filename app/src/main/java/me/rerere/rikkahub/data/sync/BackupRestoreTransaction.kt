@@ -59,6 +59,10 @@ internal class BackupRestoreTransaction(private val root: File) {
 
     fun stagePath(path: String): File = resolve(staging, path)
 
+    fun livePath(path: String): File = resolve(root, path).also {
+        require(it == File(root.canonicalFile, path)) { "Invalid restore target" }
+    }
+
     fun prepare(files: List<String>, preferences: List<String>, databases: List<String>) {
         val paths = files + databases + preferences
         check(paths.distinct().size == paths.size) { "Duplicate restore targets" }

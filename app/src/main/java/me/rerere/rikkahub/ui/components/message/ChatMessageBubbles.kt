@@ -32,7 +32,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import me.rerere.ai.core.MessageRole
-import me.rerere.rikkahub.data.datastore.BubbleFrameSetting
 import me.rerere.rikkahub.data.datastore.ChatDisplayMode
 import me.rerere.rikkahub.data.datastore.ChatFontFamily
 import me.rerere.rikkahub.data.datastore.DisplaySetting
@@ -250,7 +249,7 @@ internal fun ChatMessageTextBubbles(
                     val quote = rendered.bubbleQuote()
                     val bubbleDecoration = if (isUser) display.userBubbleDecoration else display.assistantBubbleDecoration
                     if (showBubble) {
-                        BubbleFrame(if (isUser) BubbleFrameSetting() else display.assistantBubbleFrame, isUser = isUser) {
+                        BubbleFrame(if (isUser) display.userBubbleFrame else display.assistantBubbleFrame, isUser = isUser) {
                             val bubbleInnerContent: @Composable () -> Unit = {
                                 if (quote != null) {
                                     BubbleQuoteCard(quote.author ?: "引用", quote.text)

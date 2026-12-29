@@ -60,6 +60,7 @@ import me.rerere.rikkahub.data.interaction.avatarInteractionText
 import me.rerere.rikkahub.data.interaction.reactionSegments
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.MessageNode
+import me.rerere.rikkahub.ui.components.ai.visibleTextParts
 import me.rerere.rikkahub.ui.components.richtext.buildMarkdownPreviewHtml
 import me.rerere.rikkahub.ui.components.ui.toComposeColor
 import me.rerere.rikkahub.ui.context.LocalDisplaySettings
@@ -136,6 +137,7 @@ fun ChatMessage(
         avatarPulse,
         onAvatarInteraction?.let { callback -> { callback(message) } },
     )
+    val visibleText = remember(message.parts, message.role) { message.visibleTextParts() }
     val settings = LocalDisplaySettings.current
     val everyday = settings.chatDisplayMode == ChatDisplayMode.EVERYDAY
     val timestamp = remember(message.createdAt, message.role, everyday, hasAssistantResponse, hasUserRead) {
@@ -270,7 +272,7 @@ fun ChatMessage(
                 (loading || message.annotations.none { it is UIMessageAnnotation.VideoCallGift } ||
                     message.parts.any { it is UIMessagePart.Reasoning || it is UIMessagePart.Tool }) &&
                 (!hideVideoCallTranscriptText || message.parts.any { it is UIMessagePart.Reasoning || it is UIMessagePart.Tool }) && message.parts.none {
-                (it is UIMessagePart.Text && me.rerere.rikkahub.ui.components.ai.stripHiddenStickerTextForDisplay(it.text).isNotBlank())
+                (it is UIMessagePart.Text && it.text.isNotBlank())
                     || it is UIMessagePart.Image || it is UIMessagePart.Audio
                     || it is UIMessagePart.VoiceMessage || it is UIMessagePart.Video || it is UIMessagePart.Document
                     || (it is UIMessagePart.Tool && (it.singleDisplayedToolImage() != null || it.displayedChart() != null))
@@ -319,10 +321,7 @@ fun ChatMessage(
                 onReact = onReact,
                 bubbleAvatar = { ChatBubbleAvatar(message.role == MessageRole.USER, model, assistant, avatarGesture) },
                 onBubbleLongClick = {
-                    val fallbackText = message.parts.filterIsInstance<UIMessagePart.Text>()
-                        .map { me.rerere.rikkahub.ui.components.ai.stripHiddenStickerTextForDisplay(it.text) }
-                        .filter { it.isNotBlank() }
-                        .joinToString("\n").ifBlank { "[附件消息]" }
+                    val fallbackText = visibleText.joinToString("\n") { it.text }.ifBlank { "[附件消息]" }
                     longPressedSegment = fallbackText
                 },
                 onBubbleDoubleClick = { showActionsSheet = true },
@@ -344,7 +343,7 @@ fun ChatMessage(
             }
         }
  
-        if (message.parts.none { it is UIMessagePart.Text && me.rerere.rikkahub.ui.components.ai.stripHiddenStickerTextForDisplay(it.text).isNotBlank() }) {
+        if (visibleText.isEmpty()) {
             MessageReactionBar("", reactions, reactionPresets, onReact)
         }
 
@@ -443,12 +442,7 @@ fun ChatMessage(
                 it is UIMessagePart.Reasoning || it is UIMessagePart.Tool
             }) ({ showProcessSheet = true }) else null,
             onWebViewPreview = {
-                val textContent = message.parts
-                    .filterIsInstance<UIMessagePart.Text>()
-                    .map { me.rerere.rikkahub.ui.components.ai.stripHiddenStickerTextForDisplay(it.text) }
-                    .filter { it.isNotBlank() }
-                    .joinToString("\n\n")
-                    .trim()
+                val textContent = visibleText.joinToString("\n\n") { it.text }.trim()
                 if (textContent.isNotBlank()) {
                     val htmlContent = buildMarkdownPreviewHtml(
                         context = context,

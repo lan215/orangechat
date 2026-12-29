@@ -29,7 +29,7 @@ import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.Tool
 import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.ModelAbility
-import me.rerere.ai.provider.ProviderSetting
+import me.rerere.ai.provider.providers.supportsBuiltInSearch
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
@@ -223,7 +223,7 @@ internal class ChatMessageCompletionRunner(
 
         val effectiveProvider = model.findProvider(settings.providers)
         val builtInSearchActive = BuiltInTools.Search in model.tools &&
-            (effectiveProvider is ProviderSetting.Google || effectiveProvider is ProviderSetting.OpenAI)
+            effectiveProvider?.supportsBuiltInSearch(model.modelId) == true
 
         var turnImageScope: TurnImageScope? = null
         var generationSucceeded = false

@@ -12,16 +12,18 @@ package me.rerere.ai.registry
  * while preserving the user's original `modelId` for API requests.
  */
 object ModelIdNormalizer {
-    private val LEADING_BRACKET_PREFIX = Regex(
-        """^\s*(?:\[[^\[\]]*]|\([^()]*\)|\{[^{}]*}|【[^【】]*】|（[^（）]*）|「[^「」]*」|『[^『』]*』)\s*"""
+    private val OPEN_TO_CLOSE_BRACKETS = mapOf(
+        '[' to ']',
+        '(' to ')',
+        '{' to '}',
+        '【' to '】',
+        '（' to '）',
+        '「' to '」',
+        '『' to '』',
     )
-    private val TRAILING_BRACKET_SUFFIX = Regex(
-        """\s*(?:\[[^\[\]]*]|\([^()]*\)|\{[^{}]*}|【[^【】]*】|（[^（）]*）|「[^「」]*」|『[^『』]*』)\s*$"""
-    )
-    // Leading non-ASCII/CJK label or decorative symbols glued before an ASCII model identifier
-    // (e.g. "自营-claude-opus-4-6" or "特惠claude-sonnet-4-6").
-    private val LEADING_NON_ASCII_PREFIX = Regex("""^[^\x00-\x7F]+[\s\-_:|/·•]*""")
-    private val TRAILING_NON_ASCII_SUFFIX = Regex("""[\s\-_:|/·•]*[^\x00-\x7F]+$""")
+    private val CLOSE_TO_OPEN_BRACKETS = OPEN_TO_CLOSE_BRACKETS.entries.associate { (open, close) ->
+        close to open
+    }
 
     private val KNOWN_VENDOR_NAMESPACES = setOf(
         "anthropic",
@@ -78,6 +80,48 @@ object ModelIdNormalizer {
     )
     private val VERSION_DOT_BETWEEN_DIGITS = Regex("""(\d)\.(\d)""")
     private val VERSION_DASH_BETWEEN_DIGITS = Regex("""(\d)-(\d)""")
+    private val O_SERIES_PREFIX = Regex("""^o[134](?:$|[-_.])""")
+
+    private fun isRelaySeparator(ch: Char): Boolean =
+        ch.isWhitespace() || ch == '-' || ch == '_' || ch == ':' || ch == '|' || ch == '/' || ch == '·' || ch == '•'
+
+    private fun stripLeadingBracketTag(value: String): String {
+        val trimmed = value.trimStart()
+        val open = trimmed.firstOrNull() ?: return trimmed
+        val close = OPEN_TO_CLOSE_BRACKETS[open] ?: return trimmed
+        val closeIndex = trimmed.indexOf(close, startIndex = 1)
+        if (closeIndex <= 0) return trimmed
+        val nestedOpen = trimmed.indexOf(open, startIndex = 1)
+        if (nestedOpen in 1 until closeIndex) return trimmed
+        return trimmed.substring(closeIndex + 1).trimStart()
+    }
+
+    private fun stripTrailingBracketTag(value: String): String {
+        val trimmed = value.trimEnd()
+        val close = trimmed.lastOrNull() ?: return trimmed
+        val open = CLOSE_TO_OPEN_BRACKETS[close] ?: return trimmed
+        val openIndex = trimmed.lastIndexOf(open, startIndex = trimmed.lastIndex - 1)
+        if (openIndex < 0) return trimmed
+        val nestedClose = trimmed.lastIndexOf(close, startIndex = trimmed.lastIndex - 1)
+        if (nestedClose > openIndex) return trimmed
+        return trimmed.substring(0, openIndex).trimEnd()
+    }
+
+    private fun stripLeadingNonAsciiLabel(value: String): String {
+        if (value.isEmpty() || value.first().code <= 0x7F) return value
+        var i = 0
+        while (i < value.length && value[i].code > 0x7F) i++
+        while (i < value.length && isRelaySeparator(value[i])) i++
+        return value.substring(i)
+    }
+
+    private fun stripTrailingNonAsciiLabel(value: String): String {
+        if (value.isEmpty() || value.last().code <= 0x7F) return value
+        var end = value.length
+        while (end > 0 && value[end - 1].code > 0x7F) end--
+        while (end > 0 && isRelaySeparator(value[end - 1])) end--
+        return value.substring(0, end)
+    }
 
     /**
      * Strips outer relay bracket tags and leading/trailing non-ASCII labels.
@@ -89,9 +133,7 @@ object ModelIdNormalizer {
 
         var current = trimmed
         repeat(8) {
-            val next = current
-                .replace(LEADING_BRACKET_PREFIX, "")
-                .replace(TRAILING_BRACKET_SUFFIX, "")
+            val next = stripTrailingBracketTag(stripLeadingBracketTag(current))
                 .trim()
                 .trimStart('-', '_', ':', '|', '·', '•', ' ')
                 .trimEnd('-', '_', ':', '|', '·', '•', ' ')
@@ -99,10 +141,7 @@ object ModelIdNormalizer {
             current = next
         }
 
-        val asciiTrimmed = current
-            .replace(LEADING_NON_ASCII_PREFIX, "")
-            .replace(TRAILING_NON_ASCII_SUFFIX, "")
-            .trim()
+        val asciiTrimmed = stripTrailingNonAsciiLabel(stripLeadingNonAsciiLabel(current)).trim()
         if (asciiTrimmed.any { it in 'a'..'z' || it in 'A'..'Z' }) {
             current = asciiTrimmed
         }
@@ -110,15 +149,19 @@ object ModelIdNormalizer {
         return current.ifBlank { trimmed }
     }
 
-    fun hasExplicitNoThinkingSuffix(rawModelId: String): Boolean {
-        val cleaned = stripRelayWrappers(rawModelId)
-        return NO_THINKING_SUFFIX.containsMatchIn(cleaned)
-    }
+    fun hasExplicitNoThinkingSuffix(rawModelId: String): Boolean = explicitThinking(rawModelId) == false
 
-    fun hasExplicitThinkingSuffix(rawModelId: String): Boolean {
-        val cleaned = stripRelayWrappers(rawModelId)
-        if (NO_THINKING_SUFFIX.containsMatchIn(cleaned)) return false
-        return THINKING_SUFFIX.containsMatchIn(cleaned)
+    fun hasExplicitThinkingSuffix(rawModelId: String): Boolean = explicitThinking(rawModelId) == true
+
+    private fun explicitThinking(rawModelId: String): Boolean? {
+        var remaining = stripRelayWrappers(rawModelId)
+        repeat(4) {
+            if (NO_THINKING_SUFFIX.containsMatchIn(remaining)) return false
+            if (THINKING_SUFFIX.containsMatchIn(remaining)) return true
+            val suffix = RELAY_MODE_SUFFIX.find(remaining) ?: return null
+            remaining = remaining.take(suffix.range.first)
+        }
+        return null
     }
 
     /**
@@ -216,7 +259,7 @@ object ModelIdNormalizer {
         return when {
             lower.startsWith("claude-") || lower.startsWith("claude_") -> "anthropic"
             lower.startsWith("gemini-") || lower.startsWith("gemini_") -> "google"
-            lower.startsWith("gpt-") || Regex("^o[134](?:$|[-_.])").containsMatchIn(lower) -> "openai"
+            lower.startsWith("gpt-") || O_SERIES_PREFIX.containsMatchIn(lower) -> "openai"
             lower.startsWith("deepseek-") || lower.startsWith("deepseek_") -> "deepseek"
             lower.startsWith("grok-") || lower.startsWith("grok_") -> "xai"
             lower.startsWith("kimi-") || lower.startsWith("moonshot-") -> "moonshotai"

@@ -122,6 +122,7 @@ import me.rerere.rikkahub.data.interaction.avatarInteraction
 import me.rerere.rikkahub.data.interaction.withoutVideoCallCardMessages
 import me.rerere.rikkahub.service.ChatError
 import me.rerere.rikkahub.service.ToolCallDeleteResult
+import me.rerere.rikkahub.service.deletableToolCount
 import me.rerere.rikkahub.ui.components.message.ChatMessage
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.utils.repliedUserMessageIds
@@ -659,7 +660,7 @@ private fun ChatListNormal(
                                                 selectedItems.addAll(
                                                     conversation.messageNodes
                                                         .subList(0, targetIdx + 1)
-                                                        .filterNot { it.id in compressedNodeIds }
+                                                        .filter { it.id !in compressedNodeIds && it.currentMessage.deletableToolCount() > 0 }
                                                         .map { it.id }
                                                 )
                                             }
@@ -837,15 +838,15 @@ private fun ChatListNormal(
                                             }
                                         }
                                         ChatMultiSelectMode.DELETE_TOOL_CALLS -> {
-                                            val toolCount = conversation.messageNodes
-                                                .filter { it.id in chosenIds && it.id !in compressedNodeIds }
-                                                .sumOf { n -> n.currentMessage.parts.count { it is UIMessagePart.Tool } }
+                                            val eligible = conversation.messageNodes.filter {
+                                                it.id in chosenIds && it.id !in compressedNodeIds && it.currentMessage.deletableToolCount() > 0
+                                            }
                                             if (chosenIds.isEmpty()) {
                                                 toaster.show("请先选择至少一条消息", type = ToastType.Warning)
-                                            } else if (toolCount == 0) {
-                                                toaster.show("所选消息中没有可删除的工具调用记录", type = ToastType.Info)
+                                            } else if (eligible.isEmpty()) {
+                                                toaster.show("只能删除工具调用已全部完成的消息记录", type = ToastType.Info)
                                             } else {
-                                                pendingToolDeleteIds = chosenIds
+                                                pendingToolDeleteIds = eligible.mapTo(mutableSetOf()) { it.id }
                                             }
                                         }
                                         null -> Unit
@@ -864,7 +865,7 @@ private fun ChatListNormal(
                     it.id in targetIds && it.id !in compressedNodeIds
                 }
                 val totalTools = targetNodes.sumOf { n ->
-                    n.currentMessage.parts.count { it is UIMessagePart.Tool }
+                    n.currentMessage.deletableToolCount()
                 }
                 AlertDialog(
                     onDismissRequest = { pendingToolDeleteIds = null },

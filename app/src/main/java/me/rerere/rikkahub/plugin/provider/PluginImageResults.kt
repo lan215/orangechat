@@ -90,27 +90,22 @@ class PluginImageResults internal constructor(
                     return chunk.toByteArray(Charsets.ISO_8859_1).inputStream()
                 }
             }
-            var bytes = android.util.Base64InputStream(java.io.SequenceInputStream(chunks), Base64.DEFAULT)
+            val bytes = android.util.Base64InputStream(java.io.SequenceInputStream(chunks), Base64.DEFAULT)
                 .use { it.readBytes() }
             require(bytes.isNotEmpty() && bytes.size <= 12000000)
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
             require(bounds.outWidth in 1..8192 && bounds.outHeight in 1..8192)
             require(bounds.outWidth.toLong() * bounds.outHeight <= 16777216)
-            var finalMime = bounds.outMimeType
-            var finalWidth = bounds.outWidth
-            var finalHeight = bounds.outHeight
-            val extension = when (bounds.outMimeType) {
+            val mime = requireNotNull(bounds.outMimeType)
+            val extension = when (mime) {
                 "image/png" -> "png"
                 "image/jpeg" -> "jpg"
                 "image/webp" -> "webp"
                 "image/gif" -> {
-                    require(bytes.size in 13..GifContactSheet.MAX_INPUT_BYTES) { "Invalid or oversized GIF" }
-                    val header = bytes.copyOfRange(0, 6).toString(Charsets.US_ASCII)
-                    require(header == "GIF87a" || header == "GIF89a") { "Invalid GIF header" }
+                    GifContactSheet.validateHeader(bytes)
                     // Preserve the original animated GIF on disk so chat UI plays live animation;
                     // FileEncoder handles direct GIF pass-through vs contact-sheet encoding per model.
-                    finalMime = "image/gif"
                     "gif"
                 }
                 else -> error("Unsupported image format")
@@ -127,9 +122,9 @@ class PluginImageResults internal constructor(
                 assetKey = key,
                 file = file,
                 uri = uri,
-                mime = finalMime ?: "image/png",
-                width = finalWidth,
-                height = finalHeight,
+                mime = mime,
+                width = bounds.outWidth,
+                height = bounds.outHeight,
                 byteSize = bytes.size.toLong(),
                 sha256 = sha256,
                 toolName = toolName,
@@ -155,7 +150,9 @@ class PluginImageResults internal constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                // Keep paid generation result intact when optional provenance tracking fails.
+                clean["image_archive_error"] = JsonPrimitive(
+                    "Image attached, but registration in the image library failed. Do not generate again."
+                )
             }
         }
         ConversionOutcome(

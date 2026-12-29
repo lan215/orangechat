@@ -98,6 +98,16 @@ import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
 import kotlin.uuid.Uuid
 
+internal fun Model.matchesPickerType(requested: ModelType, owner: ProviderSetting): Boolean {
+    if (type == requested) return true
+    if (requested != ModelType.IMAGE || type != ModelType.CHAT ||
+        (providerOverwrite ?: owner) !is ProviderSetting.Google
+    ) return false
+    if (Modality.IMAGE in outputModalities) return true
+    return capabilityMode == me.rerere.ai.provider.ModelCapabilityMode.LEGACY &&
+        Modality.IMAGE in me.rerere.ai.registry.ModelRegistry.MODEL_OUTPUT_MODALITIES.getData(modelId)
+}
+
 @Composable
 fun ModelSelector(
     modelId: Uuid?,
@@ -138,7 +148,8 @@ fun ModelSelector(
                     style = MaterialTheme.typography.bodySmall
                 )
             }
-            if (allowClear && model != null) {
+            // A removed model can leave a stored ID that still blocks fallback to the default.
+            if (allowClear && modelId != null && (model != null || onClear != null)) {
                 IconButton(
                     onClick = {
                         onClear?.invoke() ?: onSelect(Model())
@@ -189,7 +200,7 @@ fun ModelSelector(
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 val filteredProviderSettings = providers.fastFilter {
-                    it.enabled && it.models.fastAny { model -> model.type == type }
+                    it.enabled && it.models.fastAny { model -> model.matchesPickerType(type, it) }
                 }
                 ModelList(
                     currentModel = modelId,
@@ -233,21 +244,21 @@ private fun ColumnScope.ModelList(
     var draggingFavoriteOrder by remember { mutableStateOf<List<Uuid>?>(null) }
     val favoriteModels = (draggingFavoriteOrder ?: settings.value.favoriteModels).mapNotNull { modelId ->
         val model = settings.value.providers.findModelById(modelId) ?: return@mapNotNull null
-        if (model.type != modelType || !model.matchesSearch()) return@mapNotNull null
         val provider = model.findProvider(providers = settings.value.providers, checkOverwrite = false) ?: return@mapNotNull null
+        if (!provider.enabled || !model.matchesPickerType(modelType, provider) || !model.matchesSearch()) return@mapNotNull null
         model to provider
     }
 
     val typeFilteredModelsByProvider = remember(providers, modelType) {
         providers.associate { provider ->
-            provider.id to provider.models.fastFilter { it.type == modelType }
+            provider.id to provider.models.fastFilter { it.matchesPickerType(modelType, provider) }
         }
     }
 
     val searchFilteredModelsByProvider = remember(providers, modelType, searchKeywords) {
         providers.associate { provider ->
             provider.id to provider.models.fastFilter {
-                it.type == modelType && it.matchesSearch()
+                it.matchesPickerType(modelType, provider) && it.matchesSearch()
             }
         }
     }

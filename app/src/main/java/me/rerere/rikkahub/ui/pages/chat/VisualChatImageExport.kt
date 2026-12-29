@@ -63,6 +63,7 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.ui.components.ai.collapseOriginalStickers
 import me.rerere.rikkahub.ui.components.charts.ChartCard
 import me.rerere.rikkahub.ui.components.message.MessagePartBlock
 import me.rerere.rikkahub.ui.components.message.groupMessageParts
@@ -170,7 +171,7 @@ internal suspend fun exportVisualChatImages(
 }
 
 private fun visualCharCount(messages: List<UIMessage>): Int = messages.sumOf { message ->
-    message.parts.sumOf { part ->
+    message.parts.collapseOriginalStickers(message.role).sumOf { part ->
         when (part) {
             is UIMessagePart.Text -> part.text.length
             is UIMessagePart.Reasoning -> part.reasoning.length
@@ -292,7 +293,9 @@ private fun VisualExportMessage(
         else -> "AI"
     }
     val showIdentity = isAssistant && prevMessage?.role != MessageRole.ASSISTANT
-    val groupedParts = remember(message.parts) { message.parts.groupMessageParts() }
+    val groupedParts = remember(message.parts, message.role) {
+        message.parts.collapseOriginalStickers(message.role).groupMessageParts()
+    }
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = if (isUser) Alignment.End else Alignment.Start,
@@ -353,8 +356,7 @@ private fun VisualExportMessage(
 
                     is MessagePartBlock.ContentBlock -> when (val part = block.part) {
                         is UIMessagePart.Text -> {
-                            val visible = me.rerere.rikkahub.ui.components.ai.stripHiddenStickerTextForDisplay(part.text)
-                            if (visible.isNotBlank()) {
+                            if (part.text.isNotBlank()) {
                                 ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
                                     Card(
                                         shape = MaterialTheme.shapes.medium,
@@ -367,7 +369,7 @@ private fun VisualExportMessage(
                                         ),
                                     ) {
                                         MarkdownBlock(
-                                            content = visible,
+                                            content = part.text,
                                             modifier = Modifier.padding(8.dp),
                                         )
                                     }

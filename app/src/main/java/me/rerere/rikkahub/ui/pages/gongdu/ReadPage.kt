@@ -588,7 +588,7 @@ internal fun pickClosestSliceIndex(point: Offset, bounds: List<Rect>): Int {
     return bestIndex
 }
 
-/** Finds human annotations in the current chapter overlapping the active inline selection. */
+/** A partial overlap targets the entire plain highlight. Notes and conversations have their own delete action. */
 internal fun findOverlappingReadHighlights(
     selection: ReadParagraphSelection,
     annotations: List<ReadAnnotation>,
@@ -597,7 +597,8 @@ internal fun findOverlappingReadHighlights(
     val matched = linkedMapOf<String, ReadAnnotation>()
     resolved.pieces.forEach { piece ->
         annotations.forEach { ann ->
-            if (ann.author == "human" &&
+            if (ann.isPlainHighlight &&
+                ann.bookId == selection.bookId &&
                 ann.chapter == selection.chapter &&
                 ann.paragraph == piece.paragraph &&
                 ann.start < piece.end &&

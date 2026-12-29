@@ -44,10 +44,10 @@ class GongduDoorbell(
                                 if (target == null || !g.doorbellEnabled || g.serverId == null) return@collect
                                 for (event in g.inbox.events.filterNot { it.acknowledged }) {
                                     if (g.muteLikesAndFavorites && isLikeOrFavoriteEvent(event)) {
-                                        repo.acknowledge(event.id, g.serverId)
+                                        repo.acknowledge(event.id, g)
                                         continue
                                     }
-                                    try { deliver(target, event) }
+                                    try { deliver(target, event, g) }
                                     catch (cancelled: CancellationException) {
                                         currentCoroutineContext().ensureActive() // queue item withdrawn vs observer stopped
                                     } catch (_: Exception) { /* Keep pending until next poll. */ }
@@ -58,21 +58,23 @@ class GongduDoorbell(
         }
     }
 
-    private suspend fun deliver(target: Uuid, candidate: GongduEvent) {
+    private suspend fun deliver(target: Uuid, candidate: GongduEvent, source: GongduSetting) {
         val live = settings.settingsFlowRaw.first()
         val g = live.gongdu
+        if (!g.sameConnectionAs(source)) return
         val event = g.inbox.events.find { it.id == candidate.id && !it.acknowledged } ?: return
         if (g.muteLikesAndFavorites && isLikeOrFavoriteEvent(event)) {
-            repo.acknowledge(event.id, g.serverId)
+            repo.acknowledge(event.id, g)
             return
         }
-        val marker = marker(event.id)
+        // Preserve existing receipts on upgrade. New connections can reuse old notification IDs.
+        val marker = marker(if (g.connectionRevision == 0L) event.id else "${g.serverId}:${g.connectionRevision}:${event.id}")
         // Older versions had no explicit reservation; that version only delivered to the configured chat.
         val prior = event.deliveryTarget ?: g.targetConversationId
         suspend fun recorded(id: Uuid) = conversations.hasDoorbellReceipt(id, marker)
         if (prior != null) {
             if (chat.hasQueuedDoorbell(prior, marker)) return
-            if (recorded(prior)) { repo.acknowledge(event.id, g.serverId); return }
+            if (recorded(prior)) { repo.acknowledge(event.id, g); return }
         }
         val owner = g.doorbellAssistantId ?: g.targetConversationId?.let { conversations.doorbellChatOwner(it) }
         val assistant = conversations.doorbellChatOwner(target) ?: return
@@ -82,7 +84,8 @@ class GongduDoorbell(
         if (!repo.reserveDelivery(event, target, g)) return
         val now = settings.settingsFlowRaw.first()
         if (!chat.isForeground.value || chat.visibleDoorbellChat.value != target || !now.gongdu.doorbellEnabled ||
-            now.gongdu.serverId != g.serverId || now.gongdu.targetConversationId != g.targetConversationId ||
+            !now.gongdu.sameConnectionAs(g) || now.gongdu.targetConversationId != g.targetConversationId ||
+            now.gongdu.inbox.events.none { it.id == event.id && !it.acknowledged && it.deliveryTarget == target } ||
             now.gongdu.doorbellAssistantId != g.doorbellAssistantId ||
             now.mcpServers.none { it.id == g.serverId && it.commonOptions.enable } ||
             now.assistants.none { it.id == owner && g.serverId in it.mcpServers } ||
@@ -92,7 +95,7 @@ class GongduDoorbell(
             metadata = buildJsonObject { put("gongdu_event_id", marker) },
         ))) ?: return
         try { queued.completion.await() } finally {
-            if (currentCoroutineContext().isActive && recorded(target)) repo.acknowledge(event.id, g.serverId)
+            if (currentCoroutineContext().isActive && recorded(target)) repo.acknowledge(event.id, g)
         }
     }
 

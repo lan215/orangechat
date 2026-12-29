@@ -293,14 +293,16 @@ internal class ChatToolBuilder(
             conversationId = conversation.id.toString(),
             turnImageScope = turnImageScope,
         )
-        addAll(pluginTools)
-        if (allowImageGeneration && pluginTools.none { it.name == "image_hub" }) {
+        // A read-only plugin browser must not replace the host's own image management tool.
+        val hostBrowser = if (allowImageGeneration) {
             localTools.imageHubBrowserTool(
                 conversationId = conversation.id.toString(),
                 recentMessages = turnImageScope?.baseMessages ?: conversation.currentMessages,
                 turnImageScope = turnImageScope,
-            )?.let { add(it) }
-        }
+            )
+        } else null
+        addAll(pluginTools.filterNot { it.name == hostBrowser?.name })
+        hostBrowser?.let { add(it) }
         addAll(
             buildAssistantSelfCustomizationTools(assistant) { patch ->
                 customizeCurrentAssistant(conversationId, assistant.id, patch)

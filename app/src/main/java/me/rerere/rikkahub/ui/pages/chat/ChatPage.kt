@@ -538,7 +538,7 @@ private fun ChatPageContent(
                         onRegenerate = { vm.regenerateAtMessage(it) },
                         onEdit = {
                             inputState.editingMessage = it.id
-                            inputState.setContents(it.parts)
+                            inputState.setContents(it.parts, it.role)
                         },
                         onForkMessage = {
                             scope.launch {

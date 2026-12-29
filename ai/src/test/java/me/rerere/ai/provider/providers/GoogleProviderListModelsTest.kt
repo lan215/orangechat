@@ -1,6 +1,7 @@
 package me.rerere.ai.provider.providers
 
 import kotlinx.coroutines.runBlocking
+import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.ModelType
 import me.rerere.ai.provider.ProviderSetting
 import okhttp3.OkHttpClient
@@ -27,6 +28,17 @@ class GoogleProviderListModelsTest {
                 .code(code).message("response").body(respond(request).toResponseBody()).build()
         }.build()
         GoogleProvider(client).listModels(google)
+    }
+
+    @Test
+    fun discoveredGeminiImageModelsRemainChatModelsWithImageOutput() {
+        val models = list { """{"models":[
+            {"name":"models/gemini-2.5-flash-image","supportedGenerationMethods":["generateContent"]},
+            {"name":"models/gemini-2.5-flash","supportedGenerationMethods":["generateContent"]}
+        ]}""" }
+        assertEquals(ModelType.CHAT, models.first().type)
+        assertTrue(Modality.IMAGE in models.first().outputModalities)
+        assertFalse(Modality.IMAGE in models.last().outputModalities)
     }
 
     @Test

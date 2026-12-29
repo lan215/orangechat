@@ -441,9 +441,10 @@ private fun ReadRoom(conversationId: String, onNavigateBack: () -> Unit, onShare
                             },
                             onInlineRemoveHighlight = { _, matched ->
                                 launchAction {
-                                    repo.deleteAnnotations(matched.mapTo(mutableSetOf()) { it.id }, conversationId)
+                                    val id = checkNotNull(assistantId) { "当前助手尚未载入，请稍后再试" }
+                                    val removed = repo.removeHighlights(matched, conversationId, id)
                                     inlineSelection = null
-                                    showFeedback("已取消划线")
+                                    showFeedback(if (removed > 0) "已取消划线" else "划线已变更，请重新选择")
                                 }
                             },
                             onInlineAnnotate = { sel ->

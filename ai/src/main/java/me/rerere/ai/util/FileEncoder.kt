@@ -170,17 +170,9 @@ private fun File.compressAndEncode(
 }
 
 private fun File.validateGifDirectPayload() {
-    require(length() in 13L..GifContactSheet.MAX_INPUT_BYTES.toLong()) { "Invalid or oversized GIF" }
     val header = ByteArray(10)
-    val read = inputStream().use { it.read(header) }
-    require(read == 10) { "Invalid GIF header" }
-    val magic = header.copyOfRange(0, 6).toString(Charsets.US_ASCII)
-    require(magic == "GIF87a" || magic == "GIF89a") { "Invalid GIF header" }
-    val width = (header[6].toInt() and 255) or ((header[7].toInt() and 255) shl 8)
-    val height = (header[8].toInt() and 255) or ((header[9].toInt() and 255) shl 8)
-    require(width in 1..8192 && height in 1..8192 && width.toLong() * height <= IMAGE_MAX_PIXELS) {
-        "GIF dimensions exceed the decode budget"
-    }
+    java.io.DataInputStream(inputStream()).use { it.readFully(header) }
+    GifContactSheet.validateHeader(header, length())
 }
 
 private fun File.compressForRequest(mimeType: String, output: OutputStream) {

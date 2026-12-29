@@ -30,6 +30,7 @@ import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.android.Logging
 import me.rerere.rikkahub.AppScope
+import me.rerere.rikkahub.data.datastore.ImagePersonaReference
 import me.rerere.rikkahub.data.db.entity.ManagedFileEntity
 import me.rerere.rikkahub.data.repository.FilesRepository
 import me.rerere.rikkahub.diagnostics.LoadingDiagnostics
@@ -39,6 +40,9 @@ import me.rerere.rikkahub.utils.getActivity
 import java.util.zip.ZipInputStream
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
+
+internal val GENERATED_IMAGE_EXTENSIONS = setOf("png", "jpg", "jpeg", "webp", "gif")
+internal val GENERATED_IMAGE_MIMES = setOf("image/png", "image/jpeg", "image/webp", "image/gif")
 
 class FilesManager(
     private val context: Context,
@@ -56,6 +60,22 @@ class FilesManager(
         private const val MAX_ZIP_UNKNOWN_TEXT_BYTES = 100_000
         private const val MAX_PERSONA_REF_IMAGE_BYTES = 12 * 1024 * 1024
         private val SUPPORTED_PERSONA_REF_EXTENSIONS = setOf("png", "jpg", "jpeg", "webp")
+
+        // Legacy entries may use a bare name or the absolute path under this installation.
+        internal fun resolvePersonaReferenceFile(filesDir: File, storedPath: String): File? {
+            val path = storedPath.trim()
+            if (path.isEmpty()) return null
+            val root = File(filesDir.canonicalFile, FileFolders.PERSONA_REFS)
+            if (root.canonicalFile != root) return null
+            val candidate = when {
+                File(path).isAbsolute -> File(path)
+                path.startsWith("${FileFolders.PERSONA_REFS}/") -> File(root, path.substringAfter('/'))
+                else -> File(root, path)
+            }
+            if (candidate.parentFile != root || candidate.canonicalFile != candidate) return null
+            if (!candidate.isFile || candidate.length() <= 0L) return null
+            return candidate.takeIf { it.extension.lowercase() in SUPPORTED_PERSONA_REF_EXTENSIONS }
+        }
     }
 
     private val managedFileMutex = Mutex()
@@ -344,7 +364,7 @@ class FilesManager(
     fun listImageFiles(): List<File> {
         val imagesDir = getImagesDir()
         return imagesDir.listFiles()
-            ?.filter { it.isFile && it.extension.lowercase() in listOf("png", "jpg", "jpeg", "webp") }
+            ?.filter { it.isFile && it.extension.lowercase() in GENERATED_IMAGE_EXTENSIONS }
             ?.toList()
             ?: emptyList()
     }
@@ -438,6 +458,7 @@ class FilesManager(
                 "image/png" -> "png"
                 "image/jpeg" -> "jpg"
                 "image/webp" -> "webp"
+                "image/gif" -> "gif"
                 else -> throw IllegalArgumentException("Unsupported image type")
             }
             require(bytes.size in 1..12_000_000)
@@ -556,29 +577,17 @@ class FilesManager(
         }
     }
 
-    fun resolvePersonaReferenceFile(storedPath: String): File? {
-        val trimmed = storedPath.trim()
-        if (trimmed.isEmpty()) return null
-        val dir = runCatching { personaRefsDirectory().canonicalFile }.getOrNull() ?: return null
-        val candidate = when {
-            trimmed.startsWith("${FileFolders.PERSONA_REFS}/") -> {
-                val fileName = trimmed.removePrefix("${FileFolders.PERSONA_REFS}/")
-                if (fileName.isEmpty() || '/' in fileName || '\\' in fileName || fileName == "." || fileName == "..") {
-                    return null
-                }
-                File(dir, fileName)
-            }
-            '/' !in trimmed && '\\' !in trimmed -> {
-                if (trimmed == "." || trimmed == "..") return null
-                File(dir, trimmed)
-            }
-            else -> File(trimmed)
+    fun resolvePersonaReferenceFile(storedPath: String): File? =
+        runCatching { resolvePersonaReferenceFile(context.filesDir, storedPath) }.getOrNull()
+
+    internal suspend fun deleteUnusedPersonaReferences(
+        removedPaths: List<String>,
+        retained: List<ImagePersonaReference>,
+    ) = withContext(Dispatchers.IO) {
+        managedFileMutex.withLock {
+            val kept = retained.flatMap { it.imagePaths }.mapNotNullTo(hashSetOf(), ::resolvePersonaReferenceFile)
+            removedPaths.mapNotNull(::resolvePersonaReferenceFile).toSet().minus(kept).forEach { it.delete() }
         }
-        val canonical = runCatching { candidate.canonicalFile }.getOrNull() ?: return null
-        if (canonical.parentFile != dir) return null
-        if (!canonical.isFile || canonical.length() <= 0L) return null
-        if (canonical.extension.lowercase() !in SUPPORTED_PERSONA_REF_EXTENSIONS) return null
-        return canonical
     }
 
     suspend fun deletePersonaReferenceFile(storedPath: String): Boolean = withContext(Dispatchers.IO) {

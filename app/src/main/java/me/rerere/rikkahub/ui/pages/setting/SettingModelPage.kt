@@ -573,7 +573,9 @@ private fun DefaultImageHubVisionModelSetting(
     }
     val statusHint = when {
         !settings.imageHubAutoNamingEnabled -> "已关闭自动识图，新入库图片不调用视觉模型，仍可手动重新识图"
-        resolved == null -> "未选择模型且 OCR 模型未配置，请从现有模型中选择一个视觉模型"
+        resolved == null && settings.imageHubVisionModelId != null ->
+            "独立识图模型或服务商不可用。请重新选择模型，或清除选择后复用 OCR 模型。"
+        resolved == null -> "当前没有可用的 OCR 模型，请选择一个视觉模型"
         resolved.second -> "当前默认复用 OCR 模型：${resolved.first.displayName.ifBlank { resolved.first.modelId }}"
         else -> "当前使用独立模型：${resolved.first.displayName.ifBlank { resolved.first.modelId }}（清除可恢复复用 OCR 模型）"
     }

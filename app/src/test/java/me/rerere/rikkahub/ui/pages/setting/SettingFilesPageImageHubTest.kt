@@ -25,9 +25,11 @@ import androidx.room.Room
 import com.dokar.sonner.rememberToasterState
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import me.rerere.ai.provider.ModelType
 import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.DisplaySetting
+import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.files.saveUploadFromBytes
@@ -40,6 +42,7 @@ import me.rerere.rikkahub.plugin.model.PluginInfo
 import me.rerere.rikkahub.plugin.model.PluginManifest
 import me.rerere.rikkahub.plugin.model.PluginWebViewPageConfig
 import me.rerere.rikkahub.testing.HostFileUriShadow
+import me.rerere.rikkahub.ui.components.ai.ModelSelector
 import me.rerere.rikkahub.ui.context.LocalDisplaySettings
 import me.rerere.rikkahub.ui.context.LocalToaster
 import org.junit.After
@@ -56,6 +59,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.uuid.Uuid
 
 @RunWith(RobolectricTestRunner::class)
 @Config(
@@ -67,6 +71,26 @@ import java.util.concurrent.atomic.AtomicReference
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class SettingFilesPageImageHubTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun aRemovedVisionModelCanStillBeClearedToResumeOcr() {
+        val settings = mutableStateOf(Settings(imageHubVisionModelId = Uuid.random(), providers = emptyList()))
+        compose.setContent {
+            MaterialTheme {
+                ModelSelector(
+                    modelId = settings.value.imageHubVisionModelId,
+                    providers = settings.value.providers,
+                    type = ModelType.CHAT,
+                    allowClear = true,
+                    onClear = { settings.value = settings.value.copy(imageHubVisionModelId = null) },
+                    onSelect = {},
+                )
+            }
+        }
+        compose.onNodeWithContentDescription("Clear").performClick()
+        compose.runOnIdle { assertNull(settings.value.imageHubVisionModelId) }
+        compose.onNodeWithContentDescription("Clear").assertDoesNotExist()
+    }
 
     private val scope = AppScope()
     private lateinit var db: AppDatabase

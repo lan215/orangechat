@@ -564,6 +564,7 @@ fun PluginWebViewPage(
                                 val ext = when (mime) {
                                     "image/jpeg" -> "jpg"
                                     "image/webp" -> "webp"
+                                    "image/gif" -> "gif"
                                     else -> "png"
                                 }
                                 handoffSaveBytes = bytes
@@ -1063,6 +1064,10 @@ fun PluginWebViewPage(
                             onError = { Log.e(TAG, "AI generation failed", it) },
                         )
                         WebView(ctx).apply {
+                            layoutParams = android.view.ViewGroup.LayoutParams(
+                                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                            )
                             settings.apply {
                                 @SuppressLint("SetJavaScriptEnabled")
                                 javaScriptEnabled = true

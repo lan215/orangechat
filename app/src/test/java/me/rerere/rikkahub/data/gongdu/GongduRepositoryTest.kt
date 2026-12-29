@@ -67,6 +67,49 @@ class GongduRepositoryTest {
             assertFalse(repo.connected.value)
         }
     }
+    @Test fun firstLikesPageAfterMutedPollIsABaselineWithoutHidingNewMentions() = runBlocking {
+        fixture { _, repo, transport ->
+            repo.saveConfiguration("https://example.test/mcp", "")
+            repo.connect()
+            repo.setMuteLikesAndFavorites(true)
+            repo.refreshInbox(includeLikesWhenMuted = false)
+            repo.setMuteLikesAndFavorites(false)
+            transport.notificationId = "history"
+            val first = repo.refreshInbox()
+            assertTrue(first.events.single { it.id == "likes:history" }.acknowledged)
+            assertFalse(first.events.single { it.id == "mentions:history" }.acknowledged)
+            transport.notificationId = "fresh"
+            assertFalse(repo.refreshInbox().events.single { it.id == "likes:fresh" }.acknowledged)
+        }
+    }
+
+    @Test fun oldNotificationResponseCannotPopulateANewConnection() = runBlocking {
+        fixture { store, repo, transport ->
+            repo.saveConfiguration("https://example.test/mcp", "old")
+            repo.connect()
+            val oldSource = store.settingsFlowRaw.first().gongdu
+            val started = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            transport.beforeNotifications = { started.complete(Unit); release.await() }
+            val old = async { repo.refreshInbox() }
+            try {
+                withTimeout(5000) {
+                    started.await()
+                    repo.saveConfiguration("https://example.test/mcp", "new")
+                }
+            } finally { release.complete(Unit) }
+            old.await()
+            assertEquals(GongduInbox(), store.settingsFlowRaw.first().gongdu.inbox)
+            repo.connect()
+            repo.refreshInbox()
+            transport.notificationId = "reused"
+            repo.refreshInbox()
+            repo.acknowledge("mentions:reused", oldSource)
+            val current = store.settingsFlowRaw.first().gongdu
+            assertFalse(current.inbox.events.single { it.id == "mentions:reused" }.acknowledged)
+        }
+    }
+
     @Test fun notificationBaselineDedupAndAcknowledgmentAreSavedInRawDatastore() = runBlocking {
         fixture { store, repo, transport ->
             repo.saveConfiguration("https://example.test/mcp", "")
@@ -112,6 +155,7 @@ class GongduRepositoryTest {
         var names = setOf("check_login_status", "get_login_qrcode", "list_feeds", "search_feeds", "get_feed_detail", "list_notifications", "publish_content")
         var state: McpStatus = McpStatus.Connected
         var notificationId = "first"
+        var beforeNotifications: suspend () -> Unit = {}
         var lastTimeout = 0
         val calls = mutableListOf<Pair<String, JsonObject>>()
         override suspend fun connect(config: McpServerConfig): McpStatus {
@@ -125,7 +169,10 @@ class GongduRepositoryTest {
             val text = when (name) {
                 "search_feeds", "list_feeds" -> """{"feeds":[{"id":"n","xsecToken":"access","noteCard":{"displayTitle":"猫"}}]}"""
                 "get_feed_detail" -> """{"note":{"noteId":"n","title":"猫","desc":"笔记正文"}}"""
-                "list_notifications" -> """{"items":[{"comment_id":"$notificationId","content":"新评论"}]}"""
+                "list_notifications" -> {
+                    beforeNotifications()
+                    """{"items":[{"comment_id":"$notificationId","content":"新评论"}]}"""
+                }
                 else -> "已完成"
             }
             return listOf(UIMessagePart.Text(text))

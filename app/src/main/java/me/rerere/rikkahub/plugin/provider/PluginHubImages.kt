@@ -30,6 +30,7 @@ import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.files.GENERATED_IMAGE_EXTENSIONS
 import me.rerere.rikkahub.plugin.imagehub.ImageHubErrorCode
 import me.rerere.rikkahub.plugin.imagehub.ImageHubException
 import me.rerere.rikkahub.plugin.imagehub.ImageHubGrant
@@ -63,7 +64,6 @@ internal class BranchHubChatImageResolver(
     private val turnImageScope: TurnImageScope?,
 ) : HubChatImageResolver {
     private val allowedRoots by lazy { chatImages.attachmentRootDirs() }
-    private val supportedExts = setOf("png", "jpg", "jpeg", "webp")
 
     private fun validLocalFile(pathOrUri: String?): File? {
         val canonicalPath = pathOrUri?.let {
@@ -72,7 +72,7 @@ internal class BranchHubChatImageResolver(
         } ?: return null
         val file = runCatching { File(canonicalPath).canonicalFile }.getOrNull() ?: return null
         if (!file.isFile || file.length() <= 0L) return null
-        if (file.extension.lowercase() !in supportedExts) return null
+        if (file.extension.lowercase() !in GENERATED_IMAGE_EXTENSIONS) return null
         if (allowedRoots.none { root -> file.path.startsWith(root.path + File.separator) }) return null
         return file
     }
@@ -166,7 +166,9 @@ internal class PluginHubImages(
         chatImageResolver: HubChatImageResolver?,
     ): Tool = Tool(
         name = "image_hub",
-        description = "管理与浏览共享图池（跨窗口共享图片库）。" +
+        description = if (!allowHostAccess) {
+            "浏览共享图池。action=list 列出共享图片，action=preview 用 hub_image_id 或 code 预览图片。"
+        } else "管理与浏览共享图池（跨窗口共享图片库）。" +
             "action=list 默认只返回编号（如 001）、名称和简短描述，支持分页与关键词 query 搜索；" +
             "需要看具体画面时再用 action=preview 传 hub_image_id 或 code 打开 640px 预览图；" +
             "action=list_chat 列出当前对话分支可加入图池的图片 attachment_id；" +
@@ -181,10 +183,12 @@ internal class PluginHubImages(
                         putJsonArray("enum") {
                             add("list")
                             add("preview")
-                            add("list_chat")
-                            add("add")
-                            add("update")
-                            add("delete")
+                            if (allowHostAccess) {
+                                add("list_chat")
+                                add("add")
+                                add("update")
+                                add("delete")
+                            }
                         }
                     }
                     putJsonObject("hub_image_id") {
@@ -259,7 +263,11 @@ internal class PluginHubImages(
                 ImageHubErrorCode.UNSUPPORTED,
                 "Tool parameters must be an object",
             )
-            when ((p["action"] as? JsonPrimitive)?.contentOrNull) {
+            val action = (p["action"] as? JsonPrimitive)?.contentOrNull
+            if (!allowHostAccess && action != "list" && action != "preview") {
+                throw ImageHubException(ImageHubErrorCode.NOT_FOUND_OR_DENIED, "imagehub.read 仅允许列出和预览共享图片。")
+            }
+            when (action) {
                 "list" -> {
                     val cursor = (p["cursor"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
                     val limit = ((p["limit"] as? JsonPrimitive)?.intOrNull ?: 20).coerceIn(1, 50)
@@ -610,7 +618,8 @@ internal class PluginHubImages(
 
     private fun encodePayload(resolved: ResolvedHubImage): EncodedHubPayload {
         val longest = maxOf(resolved.width, resolved.height)
-        if (longest <= 1600 && resolved.bytes.size <= 4_000_000) {
+        // Plugin image inputs expect a still. Keep the original GIF in chat and the hub.
+        if (resolved.mimeType != "image/gif" && longest <= 1600 && resolved.bytes.size <= 4_000_000) {
             return EncodedHubPayload(
                 base64 = Base64.encodeToString(resolved.bytes, Base64.NO_WRAP),
                 mime = resolved.mimeType,
@@ -637,7 +646,7 @@ internal class PluginHubImages(
             if (decoded.width != width || decoded.height != height) {
                 scaled = Bitmap.createScaledBitmap(decoded, width, height, true)
             }
-            val keepPng = resolved.mimeType == "image/png" && scaled.hasAlpha()
+            val keepPng = resolved.mimeType == "image/gif" || (resolved.mimeType == "image/png" && scaled.hasAlpha())
             val out = ByteArrayOutputStream()
             check(
                 scaled.compress(

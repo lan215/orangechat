@@ -6,6 +6,7 @@ import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.transformers.isExtraInfoInjectionPart
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.ui.components.ai.visibleTextParts
 import me.rerere.rikkahub.utils.splitIntoBubbleSegments
 
 val CHAT_REACTION_KAOMOJI = listOf(
@@ -115,12 +116,10 @@ fun List<UIMessage>.withoutAssistantInteractionNotices(): List<UIMessage> = filt
     it.role == MessageRole.SYSTEM && it.avatarInteraction() != null
 }
 
-fun reactionSegments(message: UIMessage, assistant: Assistant): List<String> = message.parts
-    .filterIsInstance<UIMessagePart.Text>()
+fun reactionSegments(message: UIMessage, assistant: Assistant): List<String> = message.visibleTextParts()
     .filterNot { it.isExtraInfoInjectionPart() }
     .flatMap {
-        val text = me.rerere.rikkahub.ui.components.ai.stripHiddenStickerTextForDisplay(it.text)
-            .replace(Regex("\\[zip:[^\\]]+\\]", RegexOption.IGNORE_CASE), "")
+        val text = it.text.replace(Regex("\\[zip:[^\\]]+\\]", RegexOption.IGNORE_CASE), "")
         val split = if (message.role == MessageRole.USER) {
             assistant.splitUserBubbleByLine
         } else {

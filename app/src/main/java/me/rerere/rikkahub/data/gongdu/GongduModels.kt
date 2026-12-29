@@ -12,7 +12,11 @@ data class GongduSetting(
     val inbox: GongduInbox = GongduInbox(),
     val doorbellAssistantId: Uuid? = null,
     val muteLikesAndFavorites: Boolean = false,
+    val connectionRevision: Long = 0,
 )
+
+internal fun GongduSetting.sameConnectionAs(other: GongduSetting) =
+    serverId == other.serverId && connectionRevision == other.connectionRevision
 
 fun isLikeOrFavoriteEvent(event: GongduEvent): Boolean {
     if (event.id.startsWith("likes:")) return true
@@ -37,6 +41,7 @@ data class GongduInbox(
     val supported: Boolean = false,
     val refreshedAt: Long = 0,
     val dismissedIds: List<String> = emptyList(),
+    val needsLikesBaseline: Boolean = false,
 )
 
 data class GongduFeed(
@@ -174,6 +179,7 @@ object GongduCodec {
         incoming: List<GongduEvent>,
         now: Long,
         muteLikesAndFavorites: Boolean = false,
+        includedLikes: Boolean = true,
     ): GongduInbox {
         val dismissed = old.dismissedIds.toSet()
         val visibleIncoming = incoming.distinctBy { it.id }.filterNot { it.id in dismissed }
@@ -188,7 +194,8 @@ object GongduCodec {
             ) // Upgrade old summaries, keep delivery receipts.
         } ?: event } + visibleIncoming.filter { it.id !in known }
             .map {
-                val autoAck = !old.initialized || (muteLikesAndFavorites && isLikeOrFavoriteEvent(it))
+                val autoAck = !old.initialized || (old.needsLikesBaseline && it.id.startsWith("likes:")) ||
+                    (muteLikesAndFavorites && isLikeOrFavoriteEvent(it))
                 it.copy(acknowledged = autoAck)
             }
         val pending = combined.filterNot { it.acknowledged }
@@ -196,6 +203,7 @@ object GongduCodec {
         val retained = combined.filter { it.acknowledged }.sortedBy { it.id in fresh }.takeLast(512) + pending
         return old.copy(
             initialized = true,
+            needsLikesBaseline = !includedLikes,
             events = retained,
             supported = true,
             refreshedAt = now,

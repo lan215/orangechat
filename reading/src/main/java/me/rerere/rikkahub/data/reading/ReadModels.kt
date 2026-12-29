@@ -62,7 +62,10 @@ data class ReadAnnotation(
     val createdAt: Long = System.currentTimeMillis(),
     val replies: List<ReadReply> = emptyList(),
     val author: String = "human",
-)
+) {
+    val isPlainHighlight: Boolean
+        get() = author == "human" && note.isBlank() && replies.isEmpty()
+}
 
 @Serializable
 data class ReadSettings(

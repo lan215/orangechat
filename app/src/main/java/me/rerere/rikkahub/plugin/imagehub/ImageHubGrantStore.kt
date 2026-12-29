@@ -38,11 +38,10 @@ class ImageHubGrantStore(context: Context) {
         prefs.edit().putBoolean("auto:$producerId", enabled).apply()
     }
 
-    internal fun allocateNextCode(currentMaxInDb: Int): Int = synchronized(lock) {
-        val last = prefs.getInt(KEY_LAST_CODE, 0)
-        val next = maxOf(last, currentMaxInDb) + 1
-        prefs.edit().putInt(KEY_LAST_CODE, next).apply()
-        next
+    internal fun lastIssuedCode(): Int = prefs.getInt(KEY_LAST_CODE, 0)
+
+    internal fun rememberIssuedCode(code: Int) = synchronized(lock) {
+        if (code > lastIssuedCode()) prefs.edit().putInt(KEY_LAST_CODE, code).apply()
     }
 
     fun revokeAll(pluginId: String): Boolean = synchronized(lock) {

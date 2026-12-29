@@ -20,6 +20,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import me.rerere.ai.util.GifContactSheet
 import me.rerere.rikkahub.data.db.dao.ImageHubDAO
 import me.rerere.rikkahub.data.db.entity.ImageHubItemEntity
 import me.rerere.rikkahub.data.db.entity.ImageHubProvenanceEntity
@@ -111,6 +112,11 @@ class ImageHubService(
         if (bytes.size > MAX_BYTES) fail(TOO_LARGE)
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val meta = validateImage(bytes, bytes.size.toLong(), bounds)
+        return Image(bytes, meta.mime, meta.width, meta.height, hash)
+    }
+
+    private fun validateImage(bytes: ByteArray, length: Long, bounds: BitmapFactory.Options): FileMeta {
         val width = bounds.outWidth
         val height = bounds.outHeight
         if (width < 1 || height < 1) fail(INVALID_IMAGE)
@@ -120,10 +126,18 @@ class ImageHubService(
             header.startsWith("\u0089PNG\r\n\u001a\n") -> "image/png"
             header.startsWith("\u00ff\u00d8\u00ff") -> "image/jpeg"
             header.startsWith("RIFF") && header.endsWith("WEBP") -> "image/webp"
+            header.startsWith("GIF87a") || header.startsWith("GIF89a") -> {
+                try {
+                    GifContactSheet.validateHeader(bytes, length)
+                } catch (_: IllegalArgumentException) {
+                    fail(if (length < 13) INVALID_IMAGE else TOO_LARGE)
+                }
+                "image/gif"
+            }
             else -> fail(if (bounds.outMimeType == null) INVALID_IMAGE else UNSUPPORTED)
         }
         if (bounds.outMimeType != null && bounds.outMimeType != mime) fail(INVALID_IMAGE)
-        return Image(bytes, mime, width, height, hash)
+        return FileMeta(mime, width, height, length)
     }
 
     suspend fun registerGeneratedProvenance(
@@ -136,26 +150,11 @@ class ImageHubService(
         height: Int,
         byteSize: Long,
         digest: String,
-    ): Unit = io {
-        if (!validKey(producerPluginId) || (assetKey.isNotEmpty() && !validKey(assetKey))) fail(INVALID_IMAGE)
-        val image = inspect(read(localFile("images", fileName)))
-        if (image.mime != mimeType || width != image.width || height != image.height ||
-            byteSize != image.bytes.size.toLong() || digest != image.hash
-        ) fail(SOURCE_CHANGED)
-        dao.upsertProvenance(
-            ImageHubProvenanceEntity(
-                fileName, producerPluginId, toolName, assetKey, mimeType, width, height, byteSize, digest,
-                System.currentTimeMillis(),
-            )
-        )
-        if (grantStore.isAutoShareEnabled(producerPluginId)) {
-            mutations.withLock {
-                val ref = "images:$fileName"
-                if (dao.findActiveBySourceRef(ref) == null) {
-                    publish(image, ImageHubSourceType.GENERATED, producerPluginId, ref, fileName, null,
-                        ImageHubStorageMode.REF, null)
-                }
-            }
+    ) {
+        registerGenerated(fileName, producerPluginId, toolName, assetKey) { image ->
+            if (image.mime != mimeType || width != image.width || height != image.height ||
+                byteSize != image.bytes.size.toLong() || digest != image.hash
+            ) fail(SOURCE_CHANGED)
         }
     }
 
@@ -169,25 +168,33 @@ class ImageHubService(
         producerPluginId: String,
         toolName: String,
         assetKey: String = "",
+    ): String? = registerGenerated(fileName, producerPluginId, toolName, assetKey)
+
+    private suspend fun registerGenerated(
+        fileName: String,
+        producerPluginId: String,
+        toolName: String,
+        assetKey: String,
+        verify: (Image) -> Unit = {},
     ): String? = io {
         if (!validKey(producerPluginId) || (assetKey.isNotEmpty() && !validKey(assetKey))) fail(INVALID_IMAGE)
-        val image = inspect(read(localFile("images", fileName)))
-        dao.upsertProvenance(
-            ImageHubProvenanceEntity(
-                fileName, producerPluginId, toolName, assetKey, image.mime, image.width, image.height,
-                image.bytes.size.toLong(), image.hash, System.currentTimeMillis(),
+        // Serialize the read with gallery deletion so a late registration cannot revive a removed file.
+        mutations.withLock {
+            val image = inspect(read(localFile("images", fileName)))
+            verify(image)
+            dao.upsertProvenance(
+                ImageHubProvenanceEntity(
+                    fileName, producerPluginId, toolName, assetKey, image.mime, image.width, image.height,
+                    image.bytes.size.toLong(), image.hash, System.currentTimeMillis(),
+                )
             )
-        )
-        val ref = "images:$fileName"
-        if (grantStore.isAutoShareEnabled(producerPluginId)) {
-            mutations.withLock {
-                dao.findActiveBySourceRef(ref)?.id ?: publish(
-                    image, ImageHubSourceType.GENERATED, producerPluginId, ref, fileName, null,
-                    ImageHubStorageMode.REF, null,
-                ).id
-            }
-        } else {
-            dao.findActiveBySourceRef(ref)?.id
+            val ref = "images:$fileName"
+            dao.findActiveBySourceRef(ref)?.id?.let { return@withLock it }
+            if (!grantStore.isAutoShareEnabled(producerPluginId)) return@withLock null
+            publish(
+                image, ImageHubSourceType.GENERATED, producerPluginId, ref, fileName, null,
+                ImageHubStorageMode.REF, null,
+            ).id
         }
     }
 
@@ -197,24 +204,11 @@ class ImageHubService(
         val length = file.length()
         if (length <= 0L) fail(INVALID_IMAGE)
         if (length > MAX_BYTES) fail(TOO_LARGE)
-        val headerBytes = ByteArray(12)
-        val readCount = file.inputStream().use { it.read(headerBytes) }
-        if (readCount <= 0) fail(INVALID_IMAGE)
-        val header = String(headerBytes, 0, readCount, Charsets.ISO_8859_1)
-        val mime = when {
-            header.startsWith("\u0089PNG\r\n\u001a\n") -> "image/png"
-            header.startsWith("\u00ff\u00d8\u00ff") -> "image/jpeg"
-            readCount >= 12 && header.startsWith("RIFF") && header.endsWith("WEBP") -> "image/webp"
-            else -> fail(UNSUPPORTED)
-        }
+        val headerBytes = ByteArray(minOf(12L, length).toInt())
+        java.io.DataInputStream(file.inputStream()).use { it.readFully(headerBytes) }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.path, bounds)
-        val width = bounds.outWidth
-        val height = bounds.outHeight
-        if (width < 1 || height < 1) fail(INVALID_IMAGE)
-        if (width > 8192 || height > 8192 || width.toLong() * height > 16_777_216) fail(TOO_LARGE)
-        if (bounds.outMimeType != null && bounds.outMimeType != mime) fail(INVALID_IMAGE)
-        return FileMeta(mime, width, height, length)
+        return validateImage(headerBytes, length, bounds)
     }
 
     private fun streamSha256(file: File): String {
@@ -420,7 +414,6 @@ class ImageHubService(
             val trimmedName = customName?.trim()?.takeIf { it.isNotEmpty() }
             val trimmedDesc = customDescription?.trim().orEmpty()
             val hasCompleteMetadata = trimmedName != null && trimmedDesc.isNotEmpty()
-            val allocatedCode = grantStore.allocateNextCode(dao.maxCode())
             val item = ImageHubItemEntity(
                 id = "hub_${UUID.randomUUID()}",
                 sourceType = type,
@@ -438,19 +431,19 @@ class ImageHubService(
                 idempotencyKey = key,
                 createdAt = now,
                 updatedAt = now,
-                code = allocatedCode,
                 description = trimmedDesc,
                 namingStatus = if (hasCompleteMetadata) ImageHubNamingStatus.MANUAL else ImageHubNamingStatus.NONE,
                 namingError = "",
                 userEdited = hasCompleteMetadata,
             )
-            try {
-                dao.insertItem(item)
+            val numbered = try {
+                dao.insertNumberedItem(item, grantStore.lastIssuedCode())
             } catch (failure: Throwable) {
                 if (copy != null) filesManager.deleteImageHubCopy(copy.id)
                 throw failure
             }
-            item.model()
+            grantStore.rememberIssuedCode(numbered.code)
+            numbered.model()
         }
         if (!created.userEdited) {
             onItemPublishedListener?.invoke(created)
@@ -532,17 +525,23 @@ class ImageHubService(
                 namingStatus = if (markUserEdited) ImageHubNamingStatus.MANUAL else row.namingStatus,
                 namingError = "",
                 userEdited = if (markUserEdited) true else row.userEdited,
-                updatedAt = System.currentTimeMillis(),
+                updatedAt = maxOf(System.currentTimeMillis(), row.updatedAt + 1),
             )
             dao.updateItem(updated)
             updated.model()
         }
     }
 
-    suspend fun markNamingPending(hubImageId: String, allowUserEdited: Boolean = false): Boolean = io {
+    suspend fun markNamingPending(
+        hubImageId: String,
+        allowUserEdited: Boolean = false,
+        expectedUpdatedAt: Long? = null,
+    ): Boolean = io {
         mutations.withLock {
             val row = dao.getItemById(hubImageId) ?: return@withLock false
             if (row.ownerScope != "shared" || row.state != ImageHubItemState.ACTIVE) return@withLock false
+            if (expectedUpdatedAt != null && row.updatedAt != expectedUpdatedAt) return@withLock false
+            if (row.namingStatus == ImageHubNamingStatus.PENDING) return@withLock false
             if (!allowUserEdited && (row.userEdited || row.namingStatus == ImageHubNamingStatus.MANUAL)) {
                 return@withLock false
             }
@@ -566,7 +565,8 @@ class ImageHubService(
         mutations.withLock {
             val row = dao.getItemById(hubImageId) ?: return@withLock null
             if (row.ownerScope != "shared" || row.state == ImageHubItemState.REMOVED) return@withLock null
-            if (!forceOverwrite && (row.userEdited || row.namingStatus == ImageHubNamingStatus.MANUAL)) {
+            // A manual save ends the outstanding request, even for an explicit reanalysis.
+            if (row.namingStatus != ImageHubNamingStatus.PENDING || (!forceOverwrite && row.userEdited)) {
                 return@withLock row.model()
             }
             val cleanName = generatedName.trim().takeIf { it.isNotEmpty() } ?: row.displayName
@@ -588,7 +588,7 @@ class ImageHubService(
         mutations.withLock {
             val row = dao.getItemById(hubImageId) ?: return@withLock
             if (row.ownerScope != "shared" || row.state == ImageHubItemState.REMOVED) return@withLock
-            if (row.userEdited && row.namingStatus == ImageHubNamingStatus.MANUAL) return@withLock
+            if (row.namingStatus != ImageHubNamingStatus.PENDING) return@withLock
             dao.updateItem(
                 row.copy(
                     namingStatus = ImageHubNamingStatus.FAILED,
@@ -599,6 +599,10 @@ class ImageHubService(
         }
     }
 
+    internal suspend fun recoverInterruptedNaming(reason: String) = io {
+        mutations.withLock { dao.recoverInterruptedNaming(reason, System.currentTimeMillis()) }
+    }
+
     /** Removes a shared item regardless of storage mode (unshares REF or deletes COPY). */
     suspend fun removeSharedItem(hubImageId: String): Pair<Boolean, String?> = io {
         val item = getSharedItem(hubImageId) ?: return@io (false to null)
@@ -606,27 +610,19 @@ class ImageHubService(
         removed to item.storageMode
     }
 
-    /** Safely deletes generated image files in `images/` and cleans provenance / marks REF items missing. */
+    /** Delete gallery rows and provenance only after the corresponding file was deleted. */
     suspend fun deleteGeneratedImages(fileNames: Set<String>): Int = io {
         mutations.withLock {
             var deletedCount = 0
             val now = System.currentTimeMillis()
             for (name in fileNames) {
                 val file = runCatching { localFile("images", name) }.getOrNull() ?: continue
-                if (file.delete()) {
-                    deletedCount++
-                    dao.deleteProvenance(name)
-                    val ref = "images:$name"
-                    dao.findActiveBySourceRef(ref)?.let { sharedRow ->
-                        if (sharedRow.storageMode == ImageHubStorageMode.REF) {
-                            grantStore.forget(sharedRow.id)
-                            dao.updateItem(
-                                sharedRow.copy(
-                                    state = ImageHubItemState.SOURCE_MISSING,
-                                    updatedAt = now,
-                                )
-                            )
-                        }
+                currentCoroutineContext().ensureActive()
+                withContext(NonCancellable) {
+                    if (file.delete()) {
+                        dao.findActiveBySourceRef("images:$name")?.let { grantStore.forget(it.id) }
+                        dao.removeGeneratedFileRecords(name, now)
+                        deletedCount++
                     }
                 }
             }
@@ -841,7 +837,7 @@ class ImageHubService(
                     ) return@withContext false
                 }
                 grantStore.forget(id)
-                dao.deleteItemById(id) > 0
+                dao.removeNumberedItem(id, grantStore.lastIssuedCode())
             }
         }
     }

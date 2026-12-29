@@ -9,10 +9,12 @@ package me.rerere.rikkahub.ui.hooks
 import me.rerere.rikkahub.data.files.attachmentReferenceGuard
 import me.rerere.rikkahub.data.gongdu.gongduShareSummary
 import me.rerere.rikkahub.data.gongdu.splitGongduShareText
-import me.rerere.rikkahub.ui.components.ai.buildHiddenStickerText
 import me.rerere.rikkahub.ui.components.ai.buildStickerMarkdown
-import me.rerere.rikkahub.ui.components.ai.isHiddenStickerTextPart
+import me.rerere.rikkahub.ui.components.ai.collapseOriginalStickers
+import me.rerere.rikkahub.ui.components.ai.expandSticker
 import me.rerere.rikkahub.ui.components.ai.parseStandaloneStickerMarkdown
+import me.rerere.rikkahub.ui.components.ai.stickerName
+import me.rerere.rikkahub.ui.components.ai.withStickerName
 import me.rerere.rikkahub.utils.BubbleQuote
 import me.rerere.rikkahub.utils.bubbleQuote
 
@@ -22,6 +24,7 @@ import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.isEmptyInputMessage
 import kotlin.uuid.Uuid
@@ -44,13 +47,8 @@ class ChatInputState {
                     if (match < 0) null else contentSlots.getOrNull(unmatched.removeAt(match))
                 }
                 content = value
-                val liveImageUrls = value.filterIsInstance<UIMessagePart.Image>().map { it.url }.toSet()
-                if (stickerMetaByImageUrl.isNotEmpty()) {
-                    stickerMetaByImageUrl = stickerMetaByImageUrl.filterKeys { it in liveImageUrls }
-                }
             }
         }
-    private var stickerMetaByImageUrl by mutableStateOf<Map<String, String>>(emptyMap())
     var editingMessage by mutableStateOf<Uuid?>(null)
     private var editingParts: List<UIMessagePart>? = null
     private var editingAttachmentUrls: Set<String> = emptySet()
@@ -61,7 +59,6 @@ class ChatInputState {
     fun clearInput() {
         textContent.setTextAndPlaceCursorAtEnd("")
         messageContent = emptyList()
-        stickerMetaByImageUrl = emptyMap()
         editingMessage = null
         editingParts = null
         editingAttachmentUrls = emptySet()
@@ -114,13 +111,15 @@ class ChatInputState {
     private fun isNonEditorTextPart(part: UIMessagePart): Boolean =
         part is UIMessagePart.Text && (
             gongduShareSummary(part.text) != null ||
-                parseStandaloneStickerMarkdown(part.text) != null ||
-                isHiddenStickerTextPart(part)
+                parseStandaloneStickerMarkdown(part.text) != null
             )
 
-    fun setContents(contents: List<UIMessagePart>) {
-        val normalized = contents.flatMap { part ->
-            if (part is UIMessagePart.Text && !isHiddenStickerTextPart(part) && parseStandaloneStickerMarkdown(part.text) == null) {
+    internal fun hasEarlierText(): Boolean =
+        editingParts.orEmpty().count { it is UIMessagePart.Text && !isNonEditorTextPart(it) } > 1
+
+    fun setContents(contents: List<UIMessagePart>, role: MessageRole = MessageRole.USER) {
+        val normalized = contents.collapseOriginalStickers(role).flatMap { part ->
+            if (part is UIMessagePart.Text && parseStandaloneStickerMarkdown(part.text) == null) {
                 splitGongduShareText(part.text).map { part.copy(text = it) }
             } else {
                 listOf(part)
@@ -137,16 +136,6 @@ class ChatInputState {
         contentSlots = normalized.indices.filter { normalized[it] !is UIMessagePart.Text || isNonEditorTextPart(normalized[it]) }
         editingParts = normalized
         editingAttachmentUrls = normalized.mapNotNull { it.attachmentUrlOrNull() }.toSet()
-    }
-
-    private fun expandPartWithStickerMeta(part: UIMessagePart): List<UIMessagePart> {
-        if (part is UIMessagePart.Image) {
-            val stickerName = stickerMetaByImageUrl[part.url]
-            if (stickerName != null) {
-                return listOf(part, UIMessagePart.Text(buildHiddenStickerText(stickerName)))
-            }
-        }
-        return listOf(part)
     }
 
     fun getContents(): List<UIMessagePart> {
@@ -180,7 +169,7 @@ class ChatInputState {
                     else -> {
                         val currentIndex = contentSlots.indexOf(index)
                         if (currentIndex >= 0) {
-                            merged.addAll(expandPartWithStickerMeta(messageContent[currentIndex]))
+                            merged.addAll(messageContent[currentIndex].expandSticker())
                         }
                     }
                 }
@@ -190,11 +179,11 @@ class ChatInputState {
             }
             // Newly added attachments and cards are appended in insertion order.
             messageContent.forEachIndexed { index, part ->
-                if (contentSlots.getOrNull(index) == null) merged.addAll(expandPartWithStickerMeta(part))
+                if (contentSlots.getOrNull(index) == null) merged.addAll(part.expandSticker())
             }
             return merged
         }
-        val expanded = messageContent.flatMap(::expandPartWithStickerMeta)
+        val expanded = messageContent.flatMap { it.expandSticker() }
         return if (text.isBlank()) expanded else listOf(UIMessagePart.Text(text)) + expanded
     }
 
@@ -203,16 +192,18 @@ class ChatInputState {
     }
 
     fun addOriginalSticker(uri: Uri, name: String) {
-        val url = uri.toString()
-        stickerMetaByImageUrl = stickerMetaByImageUrl + (url to name)
-        messageContent = messageContent + UIMessagePart.Image(url)
+        messageContent = messageContent + UIMessagePart.Image(uri.toString()).withStickerName(name)
     }
 
-    fun addUrlSticker(name: String, url: String) {
-        messageContent = messageContent + UIMessagePart.Text(buildStickerMarkdown(name, url))
+    fun addUrlSticker(name: String, url: String): Boolean {
+        val markdown = buildStickerMarkdown(name, url) ?: return false
+        messageContent = messageContent + UIMessagePart.Text(markdown)
+        return true
     }
 
-    fun stickerDisplayNameFor(imageUrl: String): String? = stickerMetaByImageUrl[imageUrl]
+    fun stickerDisplayNameFor(imageUrl: String): String? = messageContent.firstNotNullOfOrNull {
+        if (it is UIMessagePart.Image && it.url == imageUrl) it.stickerName() else null
+    }
 
     fun addImages(uris: List<Uri>) {
         val newMessage = messageContent.toMutableList()
@@ -253,6 +244,7 @@ class ChatInputState {
     fun shouldDeleteFileOnRemove(part: UIMessagePart): Boolean {
         val url = part.attachmentUrlOrNull() ?: return false
         if (!url.startsWith("file:")) return false
+        if (messageContent.any { it.attachmentUrlOrNull() == url }) return false
         return !isEditing() || url !in editingAttachmentUrls
     }
 

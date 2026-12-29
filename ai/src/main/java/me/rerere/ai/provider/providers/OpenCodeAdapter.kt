@@ -27,6 +27,16 @@ fun openCodeApiRoot(baseUrl: String): String? {
 
 internal enum class OpenCodeProtocol { CHAT, RESPONSES, ANTHROPIC, GOOGLE }
 
+/** Use the same protocol selection as the outbound request, including OpenCode Go. */
+fun ProviderSetting.supportsBuiltInSearch(modelId: String): Boolean = when (this) {
+    is ProviderSetting.Google -> true
+    is ProviderSetting.OpenAI -> {
+        val root = openCodeApiRoot(baseUrl)
+        root == null || openCodeProtocol(modelId, root.endsWith("/go")) != OpenCodeProtocol.ANTHROPIC
+    }
+    else -> false
+}
+
 internal fun openCodeProtocol(modelId: String, go: Boolean): OpenCodeProtocol {
     val id = modelId.lowercase()
     return when {

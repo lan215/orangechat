@@ -11,29 +11,37 @@ import androidx.core.net.toUri
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.provider.Modality
+import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderManager
+import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.UsageRecorder
 import me.rerere.rikkahub.data.ai.UsageSource
 import me.rerere.rikkahub.data.ai.UsageTag
+import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.datastore.resolveImageHubVisionModel
 import java.util.concurrent.ConcurrentHashMap
 
 private const val TAG = "ImageHubAutoNamer"
+private const val INTERRUPTED_NAMING = "上次识图已中断，请按需重试"
 
 private const val IMAGE_HUB_NAMING_SYSTEM_PROMPT = """你是一个严谨的图片图库整理助手。请根据用户发来的图片，输出简洁准确的中文名称与画面描述，方便以后快速翻找。
 请严格仅输出一个 JSON 对象，不要附加 markdown 代码块或其他说明：
@@ -126,63 +134,65 @@ class ImageHubAutoNamer(
 ) {
     private val semaphore = Semaphore(2)
     private val inFlight = ConcurrentHashMap.newKeySet<String>()
+    // Only work from the previous process can be pending until this singleton starts accepting jobs.
+    private val recovery = appScope.launch(Dispatchers.IO) {
+        imageHubService.recoverInterruptedNaming(INTERRUPTED_NAMING)
+    }
+
+    private fun Settings.namingTarget(): Pair<Model, ProviderSetting>? {
+        val model = resolveImageHubVisionModel()?.first ?: return null
+        val provider = model.findProvider(providers) ?: return null
+        return model to provider.copyProvider(models = emptyList())
+    }
 
     /** 新图进入共享图池时调用：仅在开启自动识图且缺少资料时排队。 */
     fun enqueueIfNeeded(item: ImageHubItem) {
         if (!item.isAvailable) return
         if (item.userEdited || item.namingStatus == ImageHubNamingStatus.MANUAL) return
         if (item.namingStatus == ImageHubNamingStatus.DONE && item.description.isNotBlank()) return
-        launchRecognition(hubImageId = item.id, forceOverwrite = false, manualTrigger = false)
+        launchRecognition(hubImageId = item.id, manualTrigger = false)
     }
 
     /** 用户手动点击“重新识图 / 重试识图”时调用：忽略自动识图总开关并允许覆盖旧名称和描述。 */
     fun reanalyze(hubImageId: String) {
-        launchRecognition(hubImageId = hubImageId, forceOverwrite = true, manualTrigger = true)
+        launchRecognition(hubImageId = hubImageId, manualTrigger = true)
     }
 
     private fun launchRecognition(
         hubImageId: String,
-        forceOverwrite: Boolean,
         manualTrigger: Boolean,
     ) {
         if (!inFlight.add(hubImageId)) return
         appScope.launch(Dispatchers.IO) {
             try {
-                val settings = settingsStore.settingsFlowRaw.first()
-                if (!manualTrigger && !settings.imageHubAutoNamingEnabled) {
-                    return@launch
-                }
-                val resolvedModel = settings.resolveImageHubVisionModel()
-                if (resolvedModel == null) {
-                    if (manualTrigger) {
-                        imageHubService.markNamingFailed(
-                            hubImageId,
-                            "请先在模型设置里选择共享图池识图模型或 OCR 模型",
-                        )
-                    }
-                    return@launch
-                }
-                val (model, _) = resolvedModel
-                val providerSetting = model.findProvider(settings.providers)
-                if (providerSetting == null) {
-                    if (manualTrigger) {
-                        imageHubService.markNamingFailed(hubImageId, "所选识图模型的服务商不可用")
-                    }
-                    return@launch
-                }
-
+                recovery.join()
                 val current = imageHubService.getSharedItem(hubImageId) ?: return@launch
                 if (!current.isAvailable) return@launch
-                if (!forceOverwrite && (current.userEdited || current.namingStatus == ImageHubNamingStatus.MANUAL)) {
-                    return@launch
-                }
-
-                if (!imageHubService.markNamingPending(hubImageId, allowUserEdited = forceOverwrite)) {
+                val settings = settingsStore.settingsFlowRaw.first()
+                if (!manualTrigger && !settings.imageHubAutoNamingEnabled) return@launch
+                val target = settings.namingTarget()
+                if (target == null && !manualTrigger && settings.imageHubVisionModelId == null) return@launch
+                if (!imageHubService.markNamingPending(hubImageId, manualTrigger, current.updatedAt)) return@launch
+                if (target == null) {
+                    imageHubService.markNamingFailed(hubImageId, "识图模型或服务商不可用，请检查模型设置")
                     return@launch
                 }
 
                 semaphore.withPermit {
                     val thumbFile = imageHubService.thumbnailFile(hubImageId, maxEdge = 768)
+                    val latest = imageHubService.getSharedItem(hubImageId) ?: return@withPermit
+                    if (latest.namingStatus != ImageHubNamingStatus.PENDING) return@withPermit
+                    // Check both committed settings and a switch change still being saved.
+                    val saved = settingsStore.settingsFlowRaw.first()
+                    val live = settingsStore.settingsFlow.value.takeUnless { it.init } ?: saved
+                    if ((!manualTrigger && (!saved.imageHubAutoNamingEnabled || !live.imageHubAutoNamingEnabled)) ||
+                        saved.namingTarget() != target || live.namingTarget() != target
+                    ) {
+                        imageHubService.markNamingFailed(hubImageId, "识图设置已更改，未发送图片，请按需重试")
+                        return@withPermit
+                    }
+                    currentCoroutineContext().ensureActive()
+                    val (model, providerSetting) = target
                     val provider = usageRecorder.wrap(
                         providerManager.getProviderByType(providerSetting),
                         UsageTag(UsageSource.OCR),
@@ -214,10 +224,13 @@ class ImageHubAutoNamer(
                         hubImageId = hubImageId,
                         generatedName = parsed.name,
                         generatedDescription = parsed.description,
-                        forceOverwrite = forceOverwrite,
+                        forceOverwrite = manualTrigger,
                     )
                 }
             } catch (e: CancellationException) {
+                withContext(NonCancellable) {
+                    runCatching { imageHubService.markNamingFailed(hubImageId, INTERRUPTED_NAMING) }
+                }
                 throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Auto-naming failed for $hubImageId", e)

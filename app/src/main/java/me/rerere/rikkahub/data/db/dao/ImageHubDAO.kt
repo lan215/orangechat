@@ -3,6 +3,7 @@ package me.rerere.rikkahub.data.db.dao
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
@@ -14,8 +15,47 @@ interface ImageHubDAO {
     @Insert
     suspend fun insertItem(item: ImageHubItemEntity)
 
+    @Transaction
+    suspend fun insertNumberedItem(item: ImageHubItemEntity, previousCode: Int): ImageHubItemEntity {
+        val last = maxOf(maxCode(), previousCode)
+        check(last < Int.MAX_VALUE) { "Image number limit reached" }
+        val numbered = item.copy(code = last + 1)
+        insertItem(numbered)
+        deleteItemById(CODE_RESERVATION)
+        return numbered
+    }
+
+    // Existing v45 databases may be restored without the old preferences. Keep at most one
+    // anonymous removed row until a higher code exists. Never retain deleted image metadata.
+    @Transaction
+    suspend fun removeNumberedItem(id: String, previousCode: Int): Boolean {
+        val last = maxOf(maxCode(), previousCode)
+        if (deleteItemById(id) == 0) return false
+        reserveLastCode(last)
+        return true
+    }
+
+    @Transaction
+    suspend fun reserveLastCode(last: Int) {
+        if (maxCode() < last) {
+            deleteItemById(CODE_RESERVATION)
+            insertItem(
+                ImageHubItemEntity(
+                    id = CODE_RESERVATION, ownerScope = "", state = "removed", code = last,
+                    sourceType = "", sourceRef = "", sourceRevision = "", storageMode = "",
+                    displayName = "", mimeType = "", digest = "", width = 0, height = 0,
+                    byteSize = 0, createdAt = 0, updatedAt = 0,
+                )
+            )
+        }
+    }
+
     @Update
     suspend fun updateItem(item: ImageHubItemEntity)
+
+    @Query("""UPDATE image_hub_items SET naming_status = 'failed', naming_error = :reason, updated_at = :now
+        WHERE owner_scope = 'shared' AND naming_status = 'pending' AND state != 'removed'""")
+    suspend fun recoverInterruptedNaming(reason: String, now: Long): Int
 
     @Query("SELECT * FROM image_hub_items WHERE id = :id")
     suspend fun getItemById(id: String): ImageHubItemEntity?
@@ -62,6 +102,20 @@ interface ImageHubDAO {
     @Query("DELETE FROM image_hub_provenance WHERE file_name = :fileName")
     suspend fun deleteProvenance(fileName: String): Int
 
+    @Query("DELETE FROM genmediaentity WHERE path = :path")
+    suspend fun deleteGeneratedMediaByPath(path: String)
+
+    @Query("""UPDATE image_hub_items SET state = 'source_missing', updated_at = :now
+        WHERE source_ref = :sourceRef AND storage_mode = 'ref' AND state = 'active'""")
+    suspend fun markGeneratedRefsMissing(sourceRef: String, now: Long)
+
+    @Transaction
+    suspend fun removeGeneratedFileRecords(fileName: String, now: Long) {
+        deleteGeneratedMediaByPath("images/$fileName")
+        deleteProvenance(fileName)
+        markGeneratedRefsMissing("images:$fileName", now)
+    }
+
     @Query("SELECT * FROM image_hub_items WHERE producer_id = :producerId")
     suspend fun listByProducer(producerId: String): List<ImageHubItemEntity>
 
@@ -102,3 +156,5 @@ interface ImageHubDAO {
     @Query("SELECT * FROM image_hub_provenance ORDER BY created_at DESC")
     fun observeAllProvenance(): Flow<List<ImageHubProvenanceEntity>>
 }
+
+private const val CODE_RESERVATION = "reserved_last_image_code"

@@ -209,8 +209,7 @@ internal fun BubbleDecorationSurface(
     )
     val baseAlpha = fallbackAlpha.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 1f
     val alpha = style.opacity ?: baseAlpha
-    val imageAlpha = (style.imageOpacity ?: setting.imageOpacity).coerceIn(0f, 1f) *
-        if (alpha > 0.05f) alpha else 1f
+    val imageAlpha = (style.imageOpacity ?: setting.imageOpacity).coerceIn(0f, 1f) * alpha
     val outsetX = if (hasFrame) (style.frameOutsetHorizontalDp ?: setting.frameOutsetHorizontalDp).dp else 0.dp
     val outsetY = if (hasFrame) (style.frameOutsetVerticalDp ?: setting.frameOutsetVerticalDp).dp else 0.dp
     val mode = style.imageMode ?: setting.imageMode
@@ -225,7 +224,7 @@ internal fun BubbleDecorationSurface(
         fallbackColor = fallbackColor,
         cssBackgroundColor = style.backgroundColor,
         cssGradient = style.gradient,
-        sampledBitmapBg = sampledBitmapBg,
+        sampledBitmapBg = sampledBitmapBg?.copy(alpha = imageAlpha),
         surfaceBackdrop = surfaceBackdrop,
         fillAlpha = alpha,
     )
@@ -375,8 +374,7 @@ internal fun resolveReadableBubbleTextColor(
 ): Color {
     if (explicitCssColor != null) return explicitCssColor
     val effectiveBackdrop = surfaceBackdrop.copy(alpha = 1f)
-    val interiorBg = when {
-        sampledBitmapBg != null -> sampledBitmapBg
+    val fill = when {
         cssGradient != null && cssGradient.colors.isNotEmpty() -> {
             val colors = cssGradient.colors
             val avg = Color(
@@ -390,10 +388,12 @@ internal fun resolveReadableBubbleTextColor(
         cssBackgroundColor != null ->
             cssBackgroundColor.copy(alpha = (cssBackgroundColor.alpha * fillAlpha).coerceIn(0f, 1f))
                 .compositeOver(effectiveBackdrop)
+        sampledBitmapBg != null -> effectiveBackdrop
         else ->
             fallbackColor.copy(alpha = (fallbackColor.alpha * fillAlpha).coerceIn(0f, 1f))
                 .compositeOver(effectiveBackdrop)
     }
+    val interiorBg = sampledBitmapBg?.compositeOver(fill) ?: fill
     val candidate = (fallbackTextColor?.takeIf { it.alpha >= 0.5f }
         ?: if (fallbackColor.luminance() > 0.5f) Color(0xFF1F2329) else Color(0xFFF5F7FA))
         .let { if (it.alpha < 0.85f) it.copy(alpha = 1f) else it }

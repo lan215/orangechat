@@ -568,7 +568,8 @@ internal fun SharedImages(
         }
         val visionLabel = when {
             !settings.imageHubAutoNamingEnabled -> "自动识图：已关闭"
-            resolved == null -> "自动识图：未配置模型"
+            resolved == null && settings.imageHubVisionModelId != null -> "独立识图模型不可用"
+            resolved == null -> "未配置可用的识图模型"
             resolved.second -> "识图模型：复用 OCR（${resolved.first.displayName.ifBlank { resolved.first.modelId }}）"
             else -> "识图模型：${resolved.first.displayName.ifBlank { resolved.first.modelId }}"
         }
@@ -752,6 +753,8 @@ private fun ImageHubVisionModelSheet(
         }
         Text(
             text = when {
+                resolved == null && settings.imageHubVisionModelId != null ->
+                    "独立识图模型或服务商不可用。请重新选择模型，或清除选择后复用 OCR 模型。"
                 resolved == null -> "当前未配置可用识图模型（也可在模型设置里配置 OCR 模型）"
                 resolved.second -> "当前复用 OCR 模型：${resolved.first.displayName.ifBlank { resolved.first.modelId }}"
                 else -> "当前独立识图模型：${resolved.first.displayName.ifBlank { resolved.first.modelId }}"
