@@ -152,7 +152,11 @@ class S3Sync(
                         val snapshot = databaseBackupCoordinator.createConsistentSnapshot()
                         try {
                             addFileToZip(zipOut, snapshot, "rikka_hub.db")
-                            zipOut.addSharedGeneratedImages(context.filesDir, snapshot)
+                            zipOut.addSharedGeneratedImages(
+                                context.filesDir,
+                                snapshot,
+                                context.applicationInfo.nativeLibraryDir,
+                            )
                         } finally {
                             snapshot.delete()
                         }

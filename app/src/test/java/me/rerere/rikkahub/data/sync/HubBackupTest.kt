@@ -204,4 +204,64 @@ class HubBackupTest {
         val mismatch = runCatching { stageBackupArchive(altered, empty, true, true, false) }.exceptionOrNull()
         assertTrue(mismatch is IllegalArgumentException)
     }
+
+    @Test fun deferredSharedImageValidationSucceedsAfterWalPreflight() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val dbFile = temporary.newFile("wal_source.db")
+        val png = Base64.decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+            Base64.DEFAULT,
+        )
+        val images = File(context.filesDir, "images").apply { mkdirs() }
+        File(images, "wal_shared.png").writeBytes(png)
+        val scope = AppScope()
+        val db = Room.databaseBuilder(context, AppDatabase::class.java, dbFile.absolutePath)
+            .setJournalMode(androidx.room.RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
+            .allowMainThreadQueries()
+            .build()
+        val archive = temporary.newFile("wal_backup.zip")
+        try {
+            val files = FilesManager(context, FilesRepository(db.managedFileDao()), scope)
+            val hub = ImageHubService(context, files, db.imageHubDao())
+            // Keep the new shared row in WAL before closing so rikka_hub.db alone does not hold it.
+            val shared = hub.publishFromGeneratedFile("wal_shared.png")
+            assertTrue(shared.code > 0)
+            val walFile = File(dbFile.path + "-wal")
+            ZipOutputStream(archive.outputStream()).use { output ->
+                output.putNextEntry(ZipEntry("rikka_hub.db"))
+                output.write(dbFile.readBytes())
+                output.closeEntry()
+                if (walFile.isFile && walFile.length() > 0L) {
+                    output.putNextEntry(ZipEntry("rikka_hub-wal"))
+                    output.write(walFile.readBytes())
+                    output.closeEntry()
+                }
+                output.putNextEntry(ZipEntry("images/wal_shared.png"))
+                output.write(png)
+                output.closeEntry()
+            }
+        } finally {
+            scope.cancel()
+            db.close()
+        }
+
+        val root = temporary.newFolder()
+        val tx = BackupRestoreTransaction(root).apply { begin() }
+        val staged = stageBackupArchive(
+            archive = archive,
+            transaction = tx,
+            restoreFiles = true,
+            restoreDatabase = true,
+            includePlugins = false,
+            validateSharedImages = false,
+        )
+        val stagedDb = tx.stagePath("databases/rikka_hub")
+        preflightBackupDatabase(context, stagedDb, androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory())
+        validateSharedGeneratedImages(
+            snapshot = stagedDb,
+            transaction = tx,
+            paths = staged.files.filter { it.startsWith("files/images/") },
+        )
+        tx.discardUnprepared()
+    }
 }

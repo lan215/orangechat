@@ -22,7 +22,7 @@ internal fun UIMessagePart.Image.pairedStickerName(next: UIMessagePart?): String
     val name = next.text.removePrefix(STICKER_HIDDEN_TEXT_PREFIX)
     if (name != cleanStickerName(name)) return null
     val file = localAttachmentFile(url) ?: return null
-    if (file.extension.lowercase() !in setOf("gif", "png", "jpg", "webp")) return null
+    if (file.extension.lowercase() !in GENERATED_IMAGE_EXTENSIONS) return null
     return name.takeIf {
         file.nameWithoutExtension == name ||
             (file.parentFile?.name == FileFolders.UPLOAD && Uuid.parseOrNull(file.nameWithoutExtension) != null)

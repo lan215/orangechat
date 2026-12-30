@@ -134,4 +134,21 @@ class GifContactSheetTest {
             db.close()
         }
     }
+
+    @Test
+    fun truncatedGifThrowsIllegalArgumentOnDirectEncode() {
+        val truncated = File.createTempFile("tiny", ".gif").apply {
+            // 12 bytes passes MIME sniffing as GIF89a, then hits validateGifDirectPayload's 13-byte minimum.
+            writeBytes("GIF89a\u0001\u0000\u0001\u0000\u0000\u0000".toByteArray(Charsets.ISO_8859_1))
+            deleteOnExit()
+        }
+        try {
+            val failure = UIMessagePart.Image(truncated.toURI().toString())
+                .encodeBase64(withPrefix = true, allowDirectGif = true)
+                .exceptionOrNull()
+            assertTrue("Expected IllegalArgumentException, got: $failure", failure is IllegalArgumentException)
+        } finally {
+            truncated.delete()
+        }
+    }
 }

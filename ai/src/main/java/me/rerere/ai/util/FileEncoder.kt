@@ -170,9 +170,11 @@ private fun File.compressAndEncode(
 }
 
 private fun File.validateGifDirectPayload() {
+    val byteSize = length()
+    require(byteSize in 13L..GifContactSheet.MAX_INPUT_BYTES.toLong()) { "Invalid or oversized GIF" }
     val header = ByteArray(10)
     java.io.DataInputStream(inputStream()).use { it.readFully(header) }
-    GifContactSheet.validateHeader(header, length())
+    GifContactSheet.validateHeader(header, byteSize)
 }
 
 private fun File.compressForRequest(mimeType: String, output: OutputStream) {

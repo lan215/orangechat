@@ -42,6 +42,8 @@ internal suspend fun stageBackupArchive(
     restoreDatabase: Boolean,
     includePlugins: Boolean,
     databaseDirectory: String = "databases",
+    validateSharedImages: Boolean = true,
+    nativeLibraryDir: String? = null,
 ): StagedBackup {
     require(archive.isFile && archive.length() <= MAX_BACKUP_ARCHIVE_BYTES) {
         "Backup archive exceeds maximum compressed size"
@@ -142,7 +144,14 @@ internal suspend fun stageBackupArchive(
     val databases = if (restoreDatabase) {
         val snapshot = transaction.stagePath("$databaseDirectory/rikka_hub")
         require(snapshot.isFile) { "Backup has no database" }
-        validateSharedGeneratedImages(snapshot, transaction, files.filter { it.startsWith("files/images/") })
+        if (validateSharedImages) {
+            validateSharedGeneratedImages(
+                snapshot = snapshot,
+                transaction = transaction,
+                paths = files.filter { it.startsWith("files/images/") },
+                nativeLibraryDir = nativeLibraryDir,
+            )
+        }
         // Missing sidecars mean remove old live sidecars, never replay them against the restored DB.
         listOf("rikka_hub", "rikka_hub-wal", "rikka_hub-shm").map { "$databaseDirectory/$it" }
     } else emptyList()

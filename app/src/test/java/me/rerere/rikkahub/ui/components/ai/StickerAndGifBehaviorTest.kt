@@ -98,6 +98,11 @@ class StickerAndGifBehaviorTest {
         val rewritten = current.dropLast(1) + (current.last() as UIMessagePart.Text).copy(text = "猫咪")
         val legacy = listOf(UIMessagePart.Image("file:///tmp/dog.gif"), UIMessagePart.Text("[表情包]dog"))
         val keep = UIMessagePart.Image("file:///tmp/keep.gif").withStickerName("keep").expandSticker()
+        val legacyJpeg = listOf(
+            UIMessagePart.Image("file:///tmp/upload/11111111-2222-3333-4444-555555555555.jpeg"),
+            UIMessagePart.Text("[表情包]老图"),
+        )
+        assertEquals(1, legacyJpeg.collapseOriginalStickers(me.rerere.ai.core.MessageRole.USER).size)
         val ordinary = UIMessagePart.Text("[表情包]这个标签怎么用？")
         val user = UIMessage.user("").copy(
             parts = rewritten + legacy + UIMessagePart.Image("file:///tmp/photo.jpg") + ordinary + keep,

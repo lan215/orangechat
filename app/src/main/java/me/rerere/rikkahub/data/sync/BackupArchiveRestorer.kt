@@ -38,7 +38,15 @@ internal class BackupArchiveRestorer(
                 val databaseDirectory = context.getDatabasePath("rikka_hub").parentFile!!
                     .relativeTo(context.dataDir).invariantSeparatorsPath
                 val staged = stageBackupArchive(
-                    archive, transaction, restoreFiles, restoreDatabase, includePlugins, databaseDirectory,
+                    archive = archive,
+                    transaction = transaction,
+                    restoreFiles = restoreFiles,
+                    restoreDatabase = restoreDatabase,
+                    includePlugins = includePlugins,
+                    databaseDirectory = databaseDirectory,
+                    // Defer shared-image digest checks until after validateStagedRestore migrates
+                    // the staged DB and truncates any incoming WAL sidecar into it.
+                    validateSharedImages = false,
                 ).let { it.copy(files = it.files + stalePluginFiles(context.dataDir, it.files)) }
                 // Validate every per-plugin archive (including a sandbox localdata restore) before
                 // settings, files or any live plugin namespace is changed.
@@ -58,7 +66,14 @@ internal class BackupArchiveRestorer(
                 }
                 val plugins = staged.pluginSettings?.let { json.decodeFromString<PluginSettingsExport>(it) }
                 if (restoreDatabase) {
-                    database.validateStagedRestore(transaction.stagePath("$databaseDirectory/rikka_hub"))
+                    val stagedDb = transaction.stagePath("$databaseDirectory/rikka_hub")
+                    database.validateStagedRestore(stagedDb)
+                    validateSharedGeneratedImages(
+                        snapshot = stagedDb,
+                        transaction = transaction,
+                        paths = staged.files.filter { it.startsWith("files/images/") },
+                        nativeLibraryDir = context.applicationInfo.nativeLibraryDir,
+                    )
                 }
                 // localtasks settings may only name assistants that exist after this restore; it
                 // never adds a participant and never touches the native localdata grant.

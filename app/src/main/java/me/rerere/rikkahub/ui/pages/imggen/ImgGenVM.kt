@@ -431,8 +431,9 @@ class ImgGenVM(
 
                 _currentGeneratedImages.value = newImages
                 result.partialFailure?.let { reason ->
-                    val remaining = requestedCount - newImages.size
-                    _error.value = "已保存 ${newImages.size}/$requestedCount 张。如需补齐，请再生成 $remaining 张。\n${reason.take(180)}"
+                    val remaining = (requestedCount - newImages.size).coerceAtLeast(0)
+                    val guidance = if (remaining > 0) "如需补齐，请再生成 $remaining 张。" else ""
+                    _error.value = "已保存 ${newImages.size}/$requestedCount 张。$guidance\n${reason.take(180)}"
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) return@launch
