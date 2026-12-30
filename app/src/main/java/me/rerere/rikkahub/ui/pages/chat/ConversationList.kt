@@ -121,6 +121,9 @@ fun ColumnScope.ConversationList(
     conversationJobs: Collection<Uuid>,
     listState: LazyListState,
     assistantNames: Map<Uuid, String>? = null,
+    groupRows: List<Pair<String, String>> = emptyList(),
+    activeGroupId: String? = null,
+    onGroupClick: (String) -> Unit = {},
     modifier: Modifier = Modifier,
     drawerItemAlpha: Float = 1f,
     materialMode: DisplayMaterialMode = DisplayMaterialMode.FLAT,
@@ -148,7 +151,7 @@ fun ColumnScope.ConversationList(
             showCompressedHistory = showCompressedHistory,
             onToggleHistory = onToggleHistory,
             onOpenSummary = onOpenSummary,
-            selected = chat.id == current.id,
+            selected = activeGroupId == null && chat.id == current.id,
             loading = chat.id in conversationJobs,
             onClick = onClick,
             onDelete = onDelete,
@@ -165,7 +168,7 @@ fun ColumnScope.ConversationList(
 
     LaunchedEffect(current.id, conversations.itemCount, hasScrolledToCurrent) {
         // Do not jump past the directory when opening a loose chat.
-        if (hasScrolledToCurrent || folders.isNotEmpty()) return@LaunchedEffect
+        if (hasScrolledToCurrent || groupRows.isNotEmpty() || folders.isNotEmpty()) return@LaunchedEffect
         val currentIndex = conversations.itemSnapshotList.items.indexOfFirst {
             (it as? ConversationListItem.Item)?.conversation?.id == current.id
         }
@@ -207,7 +210,23 @@ fun ColumnScope.ConversationList(
                 if (chat != null) chatRow(chat, Modifier.padding(start = 28.dp).animateItem())
             }
         }
-        if (folders.isEmpty() && conversations.itemCount == 0) {
+        items(count = groupRows.size, key = { "group:${groupRows[it].first}" }) { index ->
+            val (thread, title) = groupRows[index]
+            val active = activeGroupId == thread
+            Surface(
+                onClick = { onGroupClick(thread) }, modifier = Modifier.fillMaxWidth(),
+                shape = ConversationRowShape,
+                color = if (active) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+            ) {
+                Row(Modifier.heightIn(min = 36.dp).padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("群聊", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal)
+                }
+            }
+        }
+        if (folders.isEmpty() && groupRows.isEmpty() && conversations.itemCount == 0) {
             item {
                 ConversationListMaterialContainer(
                     modifier = Modifier

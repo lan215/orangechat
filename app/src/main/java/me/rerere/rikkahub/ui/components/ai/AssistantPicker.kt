@@ -62,6 +62,7 @@ fun AssistantPicker(
     settings: Settings,
     onUpdateSettings: (Settings) -> Unit,
     modifier: Modifier = Modifier,
+    onGroups: (() -> Unit)? = null,
     onClickSetting: () -> Unit,
 ) {
     val state = rememberAssistantState(settings, onUpdateSettings)
@@ -102,6 +103,7 @@ fun AssistantPicker(
         AssistantPickerSheet(
             settings = settings,
             currentAssistant = state.currentAssistant,
+            onGroups = onGroups,
             onAssistantSelected = { assistant ->
                 showPicker = false
                 state.setSelectAssistant(assistant)
@@ -118,6 +120,7 @@ private fun AssistantPickerSheet(
     settings: Settings,
     currentAssistant: Assistant,
     onAssistantSelected: (Assistant) -> Unit,
+    onGroups: (() -> Unit)?,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -149,11 +152,14 @@ private fun AssistantPickerSheet(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(
-                text = stringResource(R.string.assistant_page_title),
-                style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.padding(bottom = 8.dp)
-            )
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.assistant_page_title), style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.weight(1f))
+                if (onGroups != null) androidx.compose.material3.TextButton(onClick = {
+                    onDismiss()
+                    onGroups()
+                }) { Text("群聊卡") }
+            }
 
             // 标签过滤器
             if (settings.assistantTags.isNotEmpty()) {

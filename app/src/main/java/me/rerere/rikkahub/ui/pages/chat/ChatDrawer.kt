@@ -140,6 +140,10 @@ fun ChatDrawerContent(
     settings: Settings,
     current: Conversation,
     onCloseDrawer: () -> Unit = {},
+    groupRows: List<Pair<String, String>> = emptyList(),
+    activeGroupId: String? = null,
+    onGroupClick: (String?) -> Unit = {},
+    onGroups: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -384,6 +388,9 @@ fun ChatDrawerContent(
 
             if (drawerSection == DrawerSection.CHATS) {
                 ConversationList(
+                    groupRows = groupRows,
+                    activeGroupId = activeGroupId,
+                    onGroupClick = { assistantSwitchJob?.cancel(); onGroupClick(it); onCloseDrawer() },
                     folders = folders,
                     expandedIds = expandedIds,
                     folderPages = drawerVm::folderPages,
@@ -410,6 +417,7 @@ fun ChatDrawerContent(
                         .weight(1f),
                     onClick = {
                         assistantSwitchJob?.cancel()
+                        onGroupClick(null)
                         if (it.id == current.id) {
                             onCloseDrawer()
                         } else {
@@ -456,7 +464,9 @@ fun ChatDrawerContent(
             // 助手选择器
             AssistantPicker(
                 settings = settings,
+                onGroups = onGroups,
                 onUpdateSettings = {
+                    onGroupClick(null)
                     val assistantId = it.assistantId
                     assistantSwitchJob?.cancel()
                     assistantSwitchJob = scope.launch {

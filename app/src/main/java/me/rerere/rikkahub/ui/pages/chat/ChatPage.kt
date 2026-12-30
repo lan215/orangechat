@@ -192,8 +192,22 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null, au
         }
     }
 
+    val groupVm = koinViewModel<me.rerere.rikkahub.ui.pages.chat.groups.GroupVM>()
+    val groupBook by groupVm.book.collectAsStateWithLifecycle()
+    val groupRows = remember(groupBook) {
+        val names = groupBook.cards.associate { it.id to it.name }
+        groupBook.threads.map { it.id to "${names[it.groupId].orEmpty()} · ${it.name}" }
+    }
+    me.rerere.rikkahub.ui.pages.chat.groups.GroupChooser(groupVm, enter = true)
     val drawerContent: @Composable () -> Unit = {
         ChatDrawerContent(
+            groupRows = groupRows,
+            activeGroupId = groupVm.roomId,
+            onGroupClick = groupVm::open,
+            onGroups = {
+                groupVm.showCards = true
+                scope.launch { drawerState.close() }
+            },
             navController = navController,
             current = conversation,
             onCloseDrawer = { scope.launch { drawerState.close() } },
@@ -203,7 +217,14 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null, au
     }
 
     val pageBody: @Composable (Boolean) -> Unit = { bigScreen ->
-        ChatPageContent(
+        if (groupVm.roomId != null) {
+            key(groupVm.roomId) {
+                me.rerere.rikkahub.ui.pages.chat.groups.GroupChat(
+                    vm = groupVm, drawerOpen = !bigScreen && drawerState.isOpen,
+                    onDrawer = { if (bigScreen) groupVm.showCards = true else scope.launch { drawerState.open() } },
+                )
+            }
+        } else ChatPageContent(
             inputState = inputState,
             loadingJob = loadingJob,
             processingStatus = processingStatus,

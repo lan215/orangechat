@@ -92,9 +92,23 @@ import androidx.compose.foundation.lazy.items as lazyItems
 @Composable
 fun AssistantPage(vm: AssistantVM = koinViewModel()) {
     val settings by vm.settings.collectAsStateWithLifecycle()
+    val groups = koinViewModel<me.rerere.rikkahub.ui.pages.chat.groups.GroupVM>()
+    var chooseKind by remember { mutableStateOf(false) }
+    me.rerere.rikkahub.ui.pages.chat.groups.GroupChooser(groups, enter = false)
     val createState = useEditState<Assistant> {
         vm.addAssistant(it)
     }
+    if (chooseKind) AlertDialog(
+        onDismissRequest = { chooseKind = false },
+        title = { Text("新建") },
+        text = {
+            Column {
+                TextButton(onClick = { chooseKind = false; createState.open(Assistant()) }) { Text("创建单人角色卡") }
+                TextButton(onClick = { chooseKind = false; groups.creating = true }) { Text("创建群聊") }
+            }
+        },
+        confirmButton = { TextButton(onClick = { chooseKind = false }) { Text("取消") } },
+    )
     val navController = LocalNavController.current
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
@@ -126,9 +140,10 @@ fun AssistantPage(vm: AssistantVM = koinViewModel()) {
                     BackButton()
                 },
                 actions = {
+                    TextButton(onClick = { groups.showCards = true }) { Text("群聊卡") }
                     IconButton(
                         onClick = {
-                            createState.open(Assistant())
+                            chooseKind = true
                         }) {
                         Icon(HugeIcons.Add01, stringResource(R.string.assistant_page_add))
                     }
