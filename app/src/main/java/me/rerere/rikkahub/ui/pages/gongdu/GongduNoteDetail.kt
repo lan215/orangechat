@@ -101,7 +101,7 @@ internal fun GongduNoteDetail(
             if (busy) {
                 LinearProgressIndicator(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
-                    color = p.stampRed,
+                    color = p.burgundy,
                     trackColor = p.rule.copy(alpha = 0.35f),
                 )
             }
@@ -131,21 +131,25 @@ internal fun GongduNoteDetail(
                     }
                 }
                 item {
-                    // Stationery letter sheet with opaque archival paper so body contrast stays crisp.
-                    Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(top = 6.dp)) {
+                    // Ruled vintage letter sheet with opaque archival paper so body contrast stays crisp.
+                    Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(top = 8.dp)) {
                         Column(
                             Modifier
                                 .fillMaxWidth()
-                                .gongduGlass(RoundedCornerShape(4.dp), paperColor = p.paperCream)
+                                .gongduGlass(
+                                    RoundedCornerShape(4.dp),
+                                    paperColor = p.paperCream,
+                                    pattern = CollagePaperPattern.RULED,
+                                )
                                 .padding(horizontal = 18.dp, vertical = 20.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Text(
-                                "NOTE CLIPPING",
+                                "NOTE CLIPPING · ♡",
                                 fontFamily = GongduBook,
                                 fontSize = 9.sp,
                                 letterSpacing = 1.6.sp,
-                                color = p.inkMuted,
+                                color = p.burgundy.copy(alpha = 0.8f),
                             )
                             Text(
                                 note.feed.title.replace("[话题]", ""),
@@ -155,7 +159,7 @@ internal fun GongduNoteDetail(
                                 color = p.ink,
                                 lineHeight = 30.sp,
                             )
-                            GongduCelestialRule(p.rule)
+                            TicketRuleDivider(ornament = "✦")
                             Text(
                                 note.content.ifBlank { "这篇笔记没有文字正文" }.replace("[话题]", ""),
                                 style = MaterialTheme.typography.bodyLarge,
@@ -170,7 +174,7 @@ internal fun GongduNoteDetail(
                             ).filter { !it.second.isNullOrBlank() }
                                 .joinToString("   ·   ") { "${it.second} ${it.first}" }
                             if (counts.isNotBlank()) {
-                                TicketRuleDivider()
+                                TicketRuleDivider(ornament = "♡")
                                 Text(
                                     counts,
                                     style = MaterialTheme.typography.labelMedium,
@@ -180,11 +184,15 @@ internal fun GongduNoteDetail(
                             videoActions()
                         }
                         WashiTapeStrip(
-                            tint = p.tapeGold,
+                            tint = p.tapeKraft,
                             rotationDegrees = -2.0f,
                             width = 62.dp,
                             height = 14.dp,
                             modifier = Modifier.align(Alignment.TopCenter).offset(y = (-6).dp),
+                        )
+                        WirePaperclip(
+                            rotationDegrees = 11f,
+                            modifier = Modifier.align(Alignment.TopEnd).offset(x = (-14).dp, y = (-8).dp),
                         )
                     }
                 }
@@ -196,7 +204,11 @@ internal fun GongduNoteDetail(
                             Column(
                                 Modifier
                                     .fillMaxWidth()
-                                    .gongduGlass(RoundedCornerShape(4.dp), paperColor = p.paperKraft)
+                                    .gongduGlass(
+                                        RoundedCornerShape(4.dp),
+                                        paperColor = p.paperGrid,
+                                        pattern = CollagePaperPattern.GRID,
+                                    )
                                     .padding(18.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
@@ -231,7 +243,7 @@ internal fun GongduNoteDetail(
                                 TextButton(onClick = onOriginal) { Text("去原文查看完整互动") }
                             }
                             WashiTapeStrip(
-                                tint = p.tapeSage,
+                                tint = p.tapeWine,
                                 rotationDegrees = 3.0f,
                                 width = 54.dp,
                                 height = 13.dp,
@@ -246,7 +258,7 @@ internal fun GongduNoteDetail(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                message?.let { Text(it, color = p.stampRed, style = MaterialTheme.typography.bodySmall) }
+                message?.let { Text(it, color = p.burgundy, style = MaterialTheme.typography.bodySmall) }
                 GongduButton(
                     onClick = onShare,
                     enabled = !busy,
@@ -351,7 +363,7 @@ internal fun GongduNoteGallery(images: List<GongduImage>, onImageClick: (String)
                         Modifier
                             .size(width = if (index == pager.currentPage) 14.dp else 5.dp, height = 5.dp)
                             .clip(RoundedCornerShape(2.dp))
-                            .background(if (index == pager.currentPage) p.stampRed else p.rule),
+                            .background(if (index == pager.currentPage) p.burgundy else p.rule),
                     )
                 }
             }

@@ -558,20 +558,27 @@ private fun ChatListNormal(
         val viewportTop = fixedTopInset?.coerceAtMost(topInset) ?: topInset
         val viewportBottom = innerPadding.calculateBottomPadding()
         val captureProgress = LocalScrollCaptureInProgress.current
-        // Keep hazeSource completely off the LazyColumn subtree and constrain the list cleanly
-        // above the bottom input bar so Android and OEM (MIUI/HyperOS) scrolling screenshots
-        // discover, scroll, and stitch both Glass and Flat chats without stalling or overlapping.
+        val materialMode = LocalMaterialMode.current
+        val useChatListHazeSource = me.rerere.rikkahub.ui.theme.currentGlassRenderPolicy(
+            settings.displaySetting,
+            materialMode,
+        ).inputAndBarHazeEnabled
+        // During normal chat browsing, extend the LazyColumn behind the bottom input bar and feed it
+        // into hazeState (zIndex = 0f, above AssistantBackground at -2f) so frosted-glass ChatInput
+        // visibly blurs scrolling chat bubbles/stickers underneath. During OEM/Android scroll capture,
+        // optionalHazeSource disables itself and we restore bottom layout padding for clean stitching.
         LazyColumn(
             state = state,
             contentPadding = PaddingValues(16.dp) + PaddingValues(
                 top = topInset - viewportTop,
-                bottom = 16.dp,
+                bottom = if (captureProgress) 16.dp else viewportBottom + 16.dp,
             ),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = viewportTop, bottom = viewportBottom),
+                .padding(top = viewportTop, bottom = if (captureProgress) viewportBottom else 0.dp)
+                .optionalHazeSource(state = hazeState, enabled = useChatListHazeSource, zIndex = 0f),
         ) {
             itemsIndexed(
                 items = displayNodes,

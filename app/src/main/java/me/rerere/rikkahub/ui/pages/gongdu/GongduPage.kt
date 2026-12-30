@@ -219,7 +219,7 @@ internal fun GongduLookRoom(conversationId: String, onNavigateBack: () -> Unit) 
                 if (busy) {
                     LinearProgressIndicator(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                        color = gongduCollagePalette().stampRed,
+                        color = gongduCollagePalette().burgundy,
                         trackColor = gongduCollagePalette().rule.copy(alpha = 0.35f),
                     )
                 }
@@ -228,12 +228,12 @@ internal fun GongduLookRoom(conversationId: String, onNavigateBack: () -> Unit) 
                         Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 6.dp)
-                            .gongduGlass(RoundedCornerShape(3.dp), raised = true, paperColor = gongduCollagePalette().paperRose)
+                            .gongduGlass(RoundedCornerShape(3.dp), raised = true, paperColor = gongduCollagePalette().paperBlush)
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                     ) {
                         Text(
                             notice,
-                            color = gongduCollagePalette().stampRed,
+                            color = gongduCollagePalette().burgundy,
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
@@ -458,7 +458,7 @@ internal fun RoomHeader(title: String, subtitle: String, connected: Boolean, onB
 @Composable
 internal fun ConnectionChip(connected: Boolean, modifier: Modifier = Modifier) {
     val p = gongduCollagePalette()
-    val accent = if (connected) p.stampGreen else p.stampRed
+    val accent = if (connected) p.oliveStamp else p.burgundy
     PostageStampBadge(
         text = if (connected) "已连接" else "未连接",
         accent = accent,
@@ -493,8 +493,8 @@ internal fun RoomTabs(tabs: List<String>, selected: Int, onSelect: (Int) -> Unit
                             } else {
                                 Modifier
                                     .clip(tabShape)
-                                    .background(p.paperKraft.copy(alpha = 0.55f), tabShape)
-                                    .border(0.7.dp, p.rule.copy(alpha = 0.55f), tabShape)
+                                    .background(p.paperKraft.copy(alpha = 0.94f), tabShape)
+                                    .border(0.75.dp, p.rule.copy(alpha = 0.78f), tabShape)
                             }
                         )
                         .selectable(selected = active, role = Role.Tab, onClick = { onSelect(index) })
@@ -508,19 +508,19 @@ internal fun RoomTabs(tabs: List<String>, selected: Int, onSelect: (Int) -> Unit
                         fontFamily = if (active) GongduBook else GongduSans,
                         maxLines = 1,
                         letterSpacing = if (active) 0.6.sp else 0.sp,
-                        color = if (active) p.ink else p.inkSoft,
+                        color = if (active) p.burgundy else p.inkSoft,
                     )
                     Spacer(Modifier.height(3.dp))
                     Box(
                         Modifier
                             .width(if (active) 18.dp else 0.dp)
-                            .height(1.8.dp)
-                            .background(if (active) p.stampRed else Color.Transparent),
+                            .height(2.dp)
+                            .background(if (active) p.burgundy else Color.Transparent),
                     )
                 }
             }
         }
-        HorizontalDivider(thickness = 0.9.dp, color = p.rule.copy(alpha = 0.85f))
+        HorizontalDivider(thickness = 0.9.dp, color = p.rule.copy(alpha = 0.9f))
     }
 }
 
@@ -565,12 +565,18 @@ internal fun FeedGrid(
     }
 }
 
-/** Polaroid / paper-clipping feed card pinned with a subtle translucent washi tape strip. */
+/** Mixed-stationery collage feed card: polaroid mat + alternating grid/ruled/cream paper + tape or wire paperclip. */
 @Composable
 internal fun FeedCard(feed: GongduFeed, enabled: Boolean, onClick: () -> Unit) {
     val p = gongduCollagePalette()
     val seed = remember(feed.id) { feed.id.hashCode().absoluteValue }
-    val paperColor = p.cardPapers[seed % 2] // Subtle cream & warm kraft alternation keeps collage cohesive.
+    val paperColor = p.cardPapers[seed % 3]
+    val pattern = when (seed % 3) {
+        1 -> CollagePaperPattern.GRID
+        2 -> CollagePaperPattern.RULED
+        else -> CollagePaperPattern.PLAIN
+    }
+    val usePaperclip = seed % 3 == 1
     val tapeColor = p.tapeColors[seed % p.tapeColors.size]
     val tapeAngle = TapeRotations[seed % TapeRotations.size]
     val shape = RoundedCornerShape(3.dp)
@@ -578,7 +584,7 @@ internal fun FeedCard(feed: GongduFeed, enabled: Boolean, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 6.dp),
+            .padding(top = 8.dp),
     ) {
         Card(
             onClick = onClick,
@@ -590,7 +596,7 @@ internal fun FeedCard(feed: GongduFeed, enabled: Boolean, onClick: () -> Unit) {
             ),
             modifier = Modifier
                 .fillMaxWidth()
-                .gongduGlass(shape, paperColor = paperColor),
+                .gongduGlass(shape, paperColor = paperColor, pattern = pattern),
         ) {
             Column(Modifier.fillMaxWidth()) {
                 // Mounted print border around cover image (polaroid / scrapbook clipping mat).
@@ -598,7 +604,7 @@ internal fun FeedCard(feed: GongduFeed, enabled: Boolean, onClick: () -> Unit) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(start = 7.dp, end = 7.dp, top = 11.dp)
-                        .border(0.6.dp, p.rule.copy(alpha = 0.75f), RoundedCornerShape(2.dp))
+                        .border(0.7.dp, p.rule.copy(alpha = 0.8f), RoundedCornerShape(2.dp))
                         .clip(RoundedCornerShape(2.dp)),
                 ) {
                     if (feed.cover.isNotBlank()) {
@@ -634,7 +640,7 @@ internal fun FeedCard(feed: GongduFeed, enabled: Boolean, onClick: () -> Unit) {
                         overflow = TextOverflow.Ellipsis,
                     )
                     if (feed.author.isNotBlank()) {
-                        TicketRuleDivider(color = p.rule.copy(alpha = 0.6f))
+                        TicketRuleDivider(color = p.rule.copy(alpha = 0.65f))
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -648,21 +654,34 @@ internal fun FeedCard(feed: GongduFeed, enabled: Boolean, onClick: () -> Unit) {
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
-                            Text("✦", fontSize = 9.sp, color = p.inkMuted.copy(alpha = 0.65f))
+                            Text(
+                                if (seed % 2 == 0) "♡" else "✦",
+                                fontSize = 9.5.sp,
+                                color = p.burgundy.copy(alpha = 0.7f),
+                            )
                         }
                     }
                 }
             }
         }
-        WashiTapeStrip(
-            tint = tapeColor,
-            rotationDegrees = tapeAngle,
-            width = 48.dp,
-            height = 13.dp,
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .offset(y = (-5).dp),
-        )
+        if (usePaperclip) {
+            WirePaperclip(
+                rotationDegrees = if (seed % 2 == 0) 11f else -9f,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = (-10).dp, y = (-8).dp),
+            )
+        } else {
+            WashiTapeStrip(
+                tint = tapeColor,
+                rotationDegrees = tapeAngle,
+                width = 48.dp,
+                height = 13.dp,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .offset(y = (-5).dp),
+            )
+        }
     }
 }
 
@@ -708,7 +727,7 @@ internal fun SearchHeader(keyword: String, onKeywordChange: (String) -> Unit, bu
                 keyboardActions = KeyboardActions(onSearch = { if (!busy && keyword.isNotBlank()) onSearch(keyword.trim()) }),
                 colors = OutlinedTextFieldDefaults.colors(
                     unfocusedBorderColor = Color.Transparent,
-                    focusedBorderColor = p.stampRed.copy(alpha = 0.65f),
+                    focusedBorderColor = p.burgundy.copy(alpha = 0.65f),
                     focusedContainerColor = Color.Transparent,
                     unfocusedContainerColor = Color.Transparent,
                 ),
@@ -725,11 +744,11 @@ internal fun SearchHeader(keyword: String, onKeywordChange: (String) -> Unit, bu
                 GongduButton(
                     onClick = { onSearch(word) },
                     enabled = !busy,
-                    shape = RoundedCornerShape(3.dp),
-                    contentPadding = PaddingValues(horizontal = 11.dp, vertical = 4.dp),
+                    ticket = true,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
                 ) {
-                    Box(Modifier.size(4.dp).clip(CircleShape).background(p.stampRed.copy(alpha = 0.65f)))
-                    Spacer(Modifier.width(6.dp))
+                    Text("♡", fontSize = 10.sp, color = p.burgundy.copy(alpha = 0.8f))
+                    Spacer(Modifier.width(5.dp))
                     Text(word, style = MaterialTheme.typography.labelMedium, maxLines = 1)
                 }
             }
@@ -844,7 +863,7 @@ internal fun InboxTab(
                     }
                 }
                 WashiTapeStrip(
-                    tint = p.tapeSage,
+                    tint = p.tapeWine,
                     rotationDegrees = -2.2f,
                     width = 56.dp,
                     height = 13.dp,
@@ -912,7 +931,7 @@ internal fun InboxTab(
                         ) {
                             Text(
                                 "删除 (${selectedIds.size})",
-                                color = if (selectedIds.isNotEmpty()) p.stampRed else p.inkMuted,
+                                color = if (selectedIds.isNotEmpty()) p.burgundy else p.inkMuted,
                             )
                         }
                     }
@@ -946,7 +965,11 @@ internal fun InboxTab(
             Card(
                 shape = RoundedCornerShape(4.dp),
                 colors = roomCardColors(),
-                modifier = Modifier.fillMaxWidth().gongduGlass(RoundedCornerShape(4.dp), paperColor = p.paperCream),
+                modifier = Modifier.fillMaxWidth().gongduGlass(
+                    RoundedCornerShape(4.dp),
+                    paperColor = p.paperCream,
+                    pattern = CollagePaperPattern.RULED,
+                ),
             ) {
                 when {
                     !configured -> InboxNote("配置小红书服务后可以接收互动消息。")
@@ -1036,7 +1059,7 @@ internal fun InboxRow(
         }
         if (!event.acknowledged) {
             Box(
-                Modifier.padding(start = 8.dp, top = 6.dp).size(8.dp).clip(CircleShape).background(p.stampRed)
+                Modifier.padding(start = 8.dp, top = 6.dp).size(8.dp).clip(CircleShape).background(p.burgundy)
             )
         } else {
             Text(
@@ -1053,9 +1076,9 @@ internal fun InboxRow(
 private fun KindBadge(kind: InboxKind, modifier: Modifier) {
     val p = gongduCollagePalette()
     val (color, icon) = when (kind) {
-        InboxKind.Follow -> p.stampGreen to HugeIcons.Add01
-        InboxKind.Like -> p.stampRed to HugeIcons.Favourite
-        InboxKind.Comment -> Color(0xFFC57B32) to HugeIcons.Message01
+        InboxKind.Follow -> p.oliveStamp to HugeIcons.Add01
+        InboxKind.Like -> p.burgundy to HugeIcons.Favourite
+        InboxKind.Comment -> Color(0xFFB3702D) to HugeIcons.Message01
         InboxKind.Other -> return
     }
     Box(
@@ -1072,19 +1095,19 @@ internal fun GongduEmptyService(onConfigure: () -> Unit) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .gongduGlass(RoundedCornerShape(4.dp), paperColor = p.paperCream)
+                .gongduGlass(RoundedCornerShape(4.dp), paperColor = p.paperCream, pattern = CollagePaperPattern.RULED)
                 .padding(horizontal = 20.dp, vertical = 22.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                "ARCHIVE · SETUP",
+                "ROMANCE · SCRAPBOOK",
                 fontFamily = GongduBook,
                 fontSize = 9.5.sp,
                 letterSpacing = 1.4.sp,
                 color = p.inkMuted,
             )
             Text("一起逛小红书", style = MaterialTheme.typography.titleLarge, fontFamily = GongduBook, color = p.ink)
-            GongduCelestialRule(p.rule)
+            TicketRuleDivider(ornament = "♡")
             Text(
                 "小红书服务还没有配置。先连接你自己的服务，之后就能扫码登录、浏览笔记和接收互动。",
                 style = MaterialTheme.typography.bodyMedium,
@@ -1124,7 +1147,11 @@ internal fun GongduSetup(
             Card(
                 shape = RoundedCornerShape(4.dp),
                 colors = roomCardColors(),
-                modifier = Modifier.fillMaxWidth().gongduGlass(RoundedCornerShape(4.dp), paperColor = p.paperCream),
+                modifier = Modifier.fillMaxWidth().gongduGlass(
+                    RoundedCornerShape(4.dp),
+                    paperColor = p.paperCream,
+                    pattern = CollagePaperPattern.RULED,
+                ),
             ) {
                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -1147,7 +1174,11 @@ internal fun GongduSetup(
             Card(
                 shape = RoundedCornerShape(4.dp),
                 colors = roomCardColors(),
-                modifier = Modifier.fillMaxWidth().gongduGlass(RoundedCornerShape(4.dp), paperColor = p.paperCream),
+                modifier = Modifier.fillMaxWidth().gongduGlass(
+                    RoundedCornerShape(4.dp),
+                    paperColor = p.paperCream,
+                    pattern = CollagePaperPattern.RULED,
+                ),
             ) {
                 Column {
                     Row(
@@ -1230,16 +1261,16 @@ private fun AccountCard(connected: Boolean, login: String, busy: Boolean, onQr: 
         ) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    // Vintage cinnabar circular seal monogram.
+                    // Vintage burgundy wax-seal monogram.
                     Box(
                         modifier = Modifier
                             .size(42.dp)
                             .clip(CircleShape)
-                            .background(p.stampRed.copy(alpha = 0.12f))
-                            .border(1.2.dp, p.stampRed.copy(alpha = 0.65f), CircleShape),
+                            .background(p.burgundy.copy(alpha = 0.14f))
+                            .border(1.2.dp, p.burgundy.copy(alpha = 0.7f), CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text("红", color = p.stampRed, fontFamily = GongduBook, fontSize = 18.sp)
+                        Text("红", color = p.burgundy, fontFamily = GongduBook, fontSize = 18.sp)
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
@@ -1261,7 +1292,7 @@ private fun AccountCard(connected: Boolean, login: String, busy: Boolean, onQr: 
             }
         }
         WashiTapeStrip(
-            tint = p.tapeRose,
+            tint = p.tapeBlush,
             rotationDegrees = 2.5f,
             width = 58.dp,
             height = 13.dp,
@@ -1342,10 +1373,10 @@ internal fun RecommendationHeader(busy: Boolean, onRefresh: () -> Unit) {
         GongduButton(
             enabled = !busy,
             onClick = onRefresh,
-            shape = RoundedCornerShape(3.dp),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+            ticket = true,
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
         ) {
-            Icon(HugeIcons.Refresh, null, Modifier.size(15.dp))
+            Icon(HugeIcons.Refresh, null, Modifier.size(14.dp))
             Spacer(Modifier.width(5.dp))
             Text("换一批", style = MaterialTheme.typography.labelMedium)
         }

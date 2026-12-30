@@ -105,6 +105,8 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.dokar.sonner.ToastType
 import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.materials.HazeMaterials
 import me.rerere.ai.provider.Model
@@ -697,6 +699,14 @@ fun ChatInput(
         Modifier
     }
 
+    val inputGlassStyle = HazeStyle(
+        backgroundColor = hazeTintColor,
+        tint = HazeTint(hazeTintColor.copy(alpha = 0.34f)),
+        fallbackTint = HazeTint(hazeTintColor.copy(alpha = 0.56f)),
+        blurRadius = glassPolicy.blurRadiusDp.coerceAtLeast(10f).dp,
+        noiseFactor = 0f,
+    )
+
     Surface(
         color = Color.Transparent,
     ) {
@@ -708,8 +718,8 @@ fun ChatInput(
                     .clip(MaterialTheme.shapes.largeIncreased)
                     .optionalHazeEffect(
                         state = hazeState,
-                        style = HazeMaterials.ultraThin(containerColor = hazeTintColor),
-                        enabled = useRealtimeBlur,
+                        style = inputGlassStyle,
+                        enabled = useRealtimeBlur && !inputBgLoaded,
                     ),
                 shape = MaterialTheme.shapes.largeIncreased,
                 tonalElevation = 0.dp,

@@ -127,6 +127,31 @@ class BubbleFrameUiTest {
         }
     }
 
+    @Test fun shortTextInsideImageBubbleStaysCompactWithoutExcessiveSidePadding() {
+        val image = BubbleDecorationSetting(enabled = true, imagePath = makeFrame().absolutePath)
+        compose.setContent {
+            MaterialTheme {
+                Box(Modifier.fillMaxSize().background(Color.White).padding(30.dp)) {
+                    BubbleDecorationSurface(
+                        decoration = image,
+                        fallbackColor = Color.White,
+                        fallbackCornerRadius = 16.dp,
+                        fallbackAlpha = 1f,
+                        modifier = Modifier.testTag("short-image-bubble"),
+                    ) {
+                        androidx.compose.material3.Text("你猜")
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        val widthDp = with(compose.density) {
+            compose.onNodeWithTag("short-image-bubble").fetchSemanticsNode().boundsInRoot.width.toDp()
+        }
+        assertTrue("Short text image bubble should stay compact (< 92dp), was $widthDp", widthDp < 92.dp)
+        assertTrue("Short text image bubble should retain minimum frame width (>= 56dp), was $widthDp", widthDp >= 56.dp)
+    }
+
     @Test fun stickerStaysAboveCornerWithoutStretchingWithBubble() {
         val file = makeFrame()
         var width by mutableStateOf(96.dp)

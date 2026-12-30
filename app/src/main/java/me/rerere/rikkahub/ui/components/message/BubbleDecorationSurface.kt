@@ -182,22 +182,22 @@ internal fun BubbleDecorationSurface(
             setting.contentPaddingTopDp == 10f &&
             setting.contentPaddingEndDp == 14f &&
             setting.contentPaddingBottomDp == 10f
-    // CSS-only bubbles stay compact like native bubbles; nine-slice image frames reserve enough
-    // room so short text doesn't collide with decorative corners (default 15dp vertical, 18dp horizontal).
+    // CSS-only bubbles stay compact like native bubbles; nine-slice image frames reserve moderate
+    // room so short text clears decorative borders without leaving bloated side gaps.
     val rawSettingStart = if (mirrorHorizontally) setting.contentPaddingEndDp else setting.contentPaddingStartDp
     val rawSettingEnd = if (mirrorHorizontally) setting.contentPaddingStartDp else setting.contentPaddingEndDp
     val defaultStart = when {
-        hasFrame && hasDefaultPadding -> 18f
+        hasFrame && hasDefaultPadding -> 14f
         !hasFrame && hasDefaultPadding -> 10f
         else -> rawSettingStart
     }
     val defaultEnd = when {
-        hasFrame && hasDefaultPadding -> 18f
+        hasFrame && hasDefaultPadding -> 14f
         !hasFrame && hasDefaultPadding -> 10f
         else -> rawSettingEnd
     }
     val defaultV = when {
-        hasFrame && hasDefaultPadding -> 15f
+        hasFrame && hasDefaultPadding -> 11f
         !hasFrame && hasDefaultPadding -> 7f
         else -> setting.contentPaddingTopDp
     }
@@ -235,7 +235,7 @@ internal fun BubbleDecorationSurface(
         onClick != null -> Modifier.clickable(onClick = onClick)
         else -> Modifier
     }
-    val sizeModifier = if (hasFrame) modifier.defaultMinSize(minWidth = 104.dp) else modifier
+    val sizeModifier = if (hasFrame) modifier.defaultMinSize(minWidth = 56.dp) else modifier
     Box(sizeModifier.drawWithCache {
         if (size.width <= 0f || size.height <= 0f) return@drawWithCache onDrawBehind { }
         val outsetXPx = outsetX.roundToPx().toFloat()
