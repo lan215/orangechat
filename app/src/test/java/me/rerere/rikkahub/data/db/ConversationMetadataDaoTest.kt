@@ -144,6 +144,33 @@ class ConversationMetadataDaoTest {
         }
     }
 
+    @Test
+    fun sharedFolderHidesOnlyItsChildrenAndKeepsOrphansVisible() = runBlocking {
+        withDatabase { db ->
+            val dao = db.conversationDao()
+            val folders = db.folderDao()
+            suspend fun ids(source: androidx.paging.PagingSource<Int, me.rerere.rikkahub.data.repository.LightConversationEntity>): List<String> {
+                val result = source.load(androidx.paging.PagingSource.LoadParams.Refresh<Int>(null, 20, false))
+                return (result as androidx.paging.PagingSource.LoadResult.Page<Int, me.rerere.rikkahub.data.repository.LightConversationEntity>).data.map { it.id }
+            }
+            dao.insert(conversation().copy(id = "a", updateAt = 3))
+            dao.insert(conversation().copy(id = "b", assistantId = "other", updateAt = 2))
+            dao.insert(conversation().copy(id = "c", folderId = "", updateAt = 1))
+            assertEquals(listOf("a", "b", "c"), ids(dao.getDrawerRootPaging()))
+            folders.insert(me.rerere.rikkahub.data.db.entity.FolderEntity(
+                id = "folder", assistantId = "assistant", name = "Test", createAt = 1L,
+            ))
+            assertEquals(listOf("c"), ids(dao.getDrawerRootPaging()))
+            assertEquals(listOf("a", "b"), ids(dao.getConversationsOfFolderPaging("folder")))
+            dao.updateFolderId("a", "")
+            assertEquals(listOf("a", "c"), ids(dao.getDrawerRootPaging()))
+            dao.clearFolder("folder")
+            folders.deleteById("folder")
+            assertEquals(listOf("a", "b", "c"), ids(dao.getDrawerRootPaging()))
+            assertEquals("other", dao.getConversationById("b")?.assistantId)
+        }
+    }
+
     private fun conversation() = ConversationEntity(
         id = "conversation", assistantId = "assistant", title = "original", nodes = "legacy nodes",
         createAt = 10, updateAt = 20, chatSuggestions = "[]", isPinned = true,

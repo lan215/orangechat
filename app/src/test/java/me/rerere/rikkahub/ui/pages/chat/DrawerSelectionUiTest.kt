@@ -8,6 +8,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
+import androidx.paging.compose.collectAsLazyPagingItems
+import androidx.paging.PagingData
+import kotlinx.coroutines.flow.flowOf
+import me.rerere.rikkahub.data.model.Folder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -35,6 +39,50 @@ import kotlin.uuid.Uuid
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class DrawerSelectionUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun twoFoldersToggleIndependentlyAndLeaveRootChatVisible() {
+        val owner = Uuid.random()
+        val folders = listOf("Folder A", "Folder B").map { Folder(assistantId = owner, name = it) }
+        val loose = Conversation(assistantId = owner, title = "Loose", messageNodes = emptyList())
+        val root = flowOf(PagingData.from<ConversationListItem>(listOf(ConversationListItem.Item(loose))))
+        compose.setContent {
+            var open by remember { mutableStateOf(listOf<String>()) }
+            MaterialTheme {
+                Column(Modifier.fillMaxSize()) {
+                    ConversationList(
+                        current = loose, conversations = root.collectAsLazyPagingItems(),
+                        folders = folders, expandedIds = open,
+                        folderPages = { id -> flowOf(PagingData.from(listOf(loose.copy(
+                            id = Uuid.random(), folderId = id,
+                            title = if (id == folders.first().id) "Child A" else "Child B",
+                        )))) },
+                        onToggleFolder = { id ->
+                            val key = id.toString()
+                            open = if (key in open) open - key else open + key
+                        },
+                        onRenameFolder = {}, onDeleteFolder = {}, conversationJobs = emptyList(),
+                        listState = androidx.compose.foundation.lazy.rememberLazyListState(),
+                    )
+                }
+            }
+        }
+        fun waitForRow(label: String, visible: Boolean) {
+            compose.waitUntil(timeoutMillis = 5000) {
+                compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() == visible
+            }
+        }
+        waitForRow("Loose", true)
+        compose.onNodeWithText("Child A").assertDoesNotExist()
+        compose.onNodeWithText("Folder A").performClick()
+        compose.onNodeWithText("Folder B").performClick()
+        waitForRow("Child A", true)
+        waitForRow("Child B", true)
+        compose.onNodeWithText("Child B").assertExists()
+        compose.onNodeWithText("Folder A").performClick()
+        waitForRow("Child A", false)
+        compose.onNodeWithText("Child B").assertExists()
+        compose.onNodeWithText("Loose").assertExists()
+    }
 
     @Test fun selectionMovesOnClickWithImageBackdrop() {
         val chats = listOf("考公学习交流", "宝宝有话要说").map {

@@ -19,6 +19,10 @@ class FolderRepository(
     private val folderDAO: FolderDAO,
     private val conversationDAO: ConversationDAO,
 ) {
+    // The legacy assistantId records the creator, not a membership restriction.
+    fun observeDrawerFolders(): Flow<List<Folder>> = folderDAO.observeDrawerFolders()
+        .map { rows -> rows.map { it.toFolder() } }
+
     fun getFoldersOfAssistant(assistantId: Uuid): Flow<List<Folder>> {
         return folderDAO.getFoldersOfAssistant(assistantId.toString())
             .map { list -> list.map { it.toFolder() } }

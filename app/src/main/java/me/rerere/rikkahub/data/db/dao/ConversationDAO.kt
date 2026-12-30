@@ -30,13 +30,24 @@ interface ConversationDAO {
     @Query("SELECT id, assistant_id as assistantId, title, is_pinned as isPinned, create_at as createAt, update_at as updateAt, folder_id as folderId FROM conversationentity ORDER BY is_pinned DESC, update_at DESC, id DESC")
     fun getAllConversationSummariesPaging(): PagingSource<Int, LightConversationEntity>
 
+    // Missing folder (e.g. partial restore) must never hide a conversation.
+    @Query("""
+        SELECT c.id, c.assistant_id AS assistantId, c.title, c.is_pinned AS isPinned,
+               c.create_at AS createAt, c.update_at AS updateAt, c.folder_id AS folderId
+          FROM conversationentity AS c
+          LEFT JOIN conversation_folder AS f ON f.id = c.folder_id
+         WHERE f.id IS NULL
+         ORDER BY c.is_pinned DESC, c.update_at DESC, c.id DESC
+    """)
+    fun getDrawerRootPaging(): PagingSource<Int, LightConversationEntity>
+
     @Query("SELECT id, assistant_id as assistantId, title, is_pinned as isPinned, create_at as createAt, update_at as updateAt, folder_id as folderId FROM conversationentity WHERE assistant_id = :assistantId ORDER BY is_pinned DESC, update_at DESC")
     fun getConversationsOfAssistantPaging(assistantId: String): PagingSource<Int, LightConversationEntity>
 
     @Query("SELECT id, assistant_id as assistantId, title, is_pinned as isPinned, create_at as createAt, update_at as updateAt, folder_id as folderId FROM conversationentity WHERE assistant_id = :assistantId AND folder_id = '' ORDER BY is_pinned DESC, update_at DESC")
     fun getUnfiledConversationsOfAssistantPaging(assistantId: String): PagingSource<Int, LightConversationEntity>
 
-    @Query("SELECT id, assistant_id as assistantId, title, is_pinned as isPinned, create_at as createAt, update_at as updateAt, folder_id as folderId FROM conversationentity WHERE folder_id = :folderId ORDER BY is_pinned DESC, update_at DESC")
+    @Query("SELECT id, assistant_id as assistantId, title, is_pinned as isPinned, create_at as createAt, update_at as updateAt, folder_id as folderId FROM conversationentity WHERE folder_id = :folderId ORDER BY is_pinned DESC, update_at DESC, id DESC")
     fun getConversationsOfFolderPaging(folderId: String): PagingSource<Int, LightConversationEntity>
 
     @Query("SELECT * FROM conversationentity WHERE assistant_id = :assistantId ORDER BY is_pinned DESC, update_at DESC LIMIT :limit")

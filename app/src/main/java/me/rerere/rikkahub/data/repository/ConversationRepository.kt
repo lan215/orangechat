@@ -176,13 +176,13 @@ class ConversationRepository(
             }
     }
 
-    fun getAllConversationSummariesPaging(): Flow<PagingData<Conversation>> = Pager(
+    fun getDrawerRootPaging(): Flow<PagingData<Conversation>> = Pager(
         config = PagingConfig(
             pageSize = PAGE_SIZE,
             initialLoadSize = INITIAL_LOAD_SIZE,
             enablePlaceholders = false
         ),
-        pagingSourceFactory = { conversationDAO.getAllConversationSummariesPaging() }
+        pagingSourceFactory = { conversationDAO.getDrawerRootPaging() }
     ).flow.map { pagingData ->
         pagingData.map { entity ->
             conversationSummaryToConversation(entity)
@@ -463,7 +463,7 @@ class ConversationRepository(
             }
             val folder = restored.folderId?.let { database.folderDao().getFolderById(it.toString()) }
             val entity = conversationToConversationEntity(restored.copy(folderId = restored.folderId.takeIf {
-                folder?.assistantId == restored.assistantId.toString()
+                folder != null
             }))
             if (existingEntity == null) conversationDAO.insert(entity) else conversationDAO.update(entity)
             messageNodeDAO.deleteByConversation(restored.id.toString())

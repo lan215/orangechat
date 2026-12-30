@@ -70,6 +70,12 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.key
+import androidx.paging.LoadState
+import androidx.paging.PagingData
+import androidx.paging.compose.collectAsLazyPagingItems
+import kotlinx.coroutines.flow.Flow
+import me.rerere.rikkahub.data.model.Folder
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.itemKey
 import me.rerere.rikkahub.R
@@ -106,6 +112,12 @@ fun ColumnScope.ConversationList(
     onToggleHistory: (Uuid) -> Unit = {},
     onOpenSummary: (Uuid) -> Unit = {},
     conversations: LazyPagingItems<ConversationListItem>,
+    folders: List<Folder>,
+    expandedIds: List<String>,
+    folderPages: (Uuid) -> Flow<PagingData<Conversation>>,
+    onToggleFolder: (Uuid) -> Unit,
+    onRenameFolder: (Folder) -> Unit,
+    onDeleteFolder: (Folder) -> Unit,
     conversationJobs: Collection<Uuid>,
     listState: LazyListState,
     assistantNames: Map<Uuid, String>? = null,
@@ -119,10 +131,41 @@ fun ColumnScope.ConversationList(
     onMoveToAssistant: (Conversation) -> Unit = {},
     onMoveToFolder: (Conversation) -> Unit = {}
 ) {
+    val expanded = remember(expandedIds) { expandedIds.toSet() }
+    val openPages = mutableMapOf<Uuid, LazyPagingItems<Conversation>>()
+    for (folder in folders) {
+        if (folder.id.toString() in expanded) {
+            key(folder.id.toString()) {
+                val flow = remember(folder.id) { folderPages(folder.id) }
+                openPages[folder.id] = flow.collectAsLazyPagingItems()
+            }
+        }
+    }
+    val chatRow: @Composable (Conversation, Modifier) -> Unit = { chat, rowModifier ->
+        ConversationItem(
+            assistantLabel = assistantNames?.get(chat.assistantId),
+            conversation = if (chat.id == current.id) current else chat,
+            showCompressedHistory = showCompressedHistory,
+            onToggleHistory = onToggleHistory,
+            onOpenSummary = onOpenSummary,
+            selected = chat.id == current.id,
+            loading = chat.id in conversationJobs,
+            onClick = onClick,
+            onDelete = onDelete,
+            onRegenerateTitle = onRegenerateTitle,
+            onPin = onPin,
+            onMoveToAssistant = onMoveToAssistant,
+            onMoveToFolder = onMoveToFolder,
+            drawerItemAlpha = drawerItemAlpha,
+            materialMode = materialMode,
+            modifier = rowModifier,
+        )
+    }
     var hasScrolledToCurrent by remember(current.id) { mutableStateOf(false) }
 
     LaunchedEffect(current.id, conversations.itemCount, hasScrolledToCurrent) {
-        if (hasScrolledToCurrent) return@LaunchedEffect
+        // Do not jump past the directory when opening a loose chat.
+        if (hasScrolledToCurrent || folders.isNotEmpty()) return@LaunchedEffect
         val currentIndex = conversations.itemSnapshotList.items.indexOfFirst {
             (it as? ConversationListItem.Item)?.conversation?.id == current.id
         }
@@ -140,7 +183,31 @@ fun ColumnScope.ConversationList(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (conversations.itemCount == 0) {
+        // One LazyColumn: folder titles and their children scroll together with loose chats.
+        for (folder in folders) {
+            val pages = openPages[folder.id]
+            item(key = "folder:${folder.id}") {
+                DrawerFolderRow(folder, pages != null, { onToggleFolder(folder.id) }, onRenameFolder, onDeleteFolder)
+            }
+            if (pages == null) continue
+            if (pages.itemCount == 0) {
+                item(key = "empty:${folder.id}") {
+                    val state = pages.loadState.refresh
+                    if (state is LoadState.Error) {
+                        androidx.compose.material3.TextButton(onClick = { pages.retry() }) { Text("↻") }
+                    } else {
+                        Text(if (state is LoadState.Loading) "…" else stringResource(R.string.chat_page_no_conversations),
+                            modifier = Modifier.padding(start = 40.dp, bottom = 6.dp),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            items(count = pages.itemCount, key = pages.itemKey { "child:${folder.id}:${it.id}" }) { index ->
+                val chat = pages[index]
+                if (chat != null) chatRow(chat, Modifier.padding(start = 28.dp).animateItem())
+            }
+        }
+        if (folders.isEmpty() && conversations.itemCount == 0) {
             item {
                 ConversationListMaterialContainer(
                     modifier = Modifier
@@ -190,24 +257,7 @@ fun ColumnScope.ConversationList(
                 }
 
                 is ConversationListItem.Item -> {
-                    ConversationItem(
-                        assistantLabel = assistantNames?.get(item.conversation.assistantId),
-                        conversation = if (item.conversation.id == current.id) current else item.conversation,
-                        showCompressedHistory = showCompressedHistory,
-                        onToggleHistory = onToggleHistory,
-                        onOpenSummary = onOpenSummary,
-                        selected = item.conversation.id == current.id,
-                        loading = item.conversation.id in conversationJobs,
-                        onClick = onClick,
-                        onDelete = onDelete,
-                        onRegenerateTitle = onRegenerateTitle,
-                        onPin = onPin,
-                        onMoveToAssistant = onMoveToAssistant,
-                        onMoveToFolder = onMoveToFolder,
-                        drawerItemAlpha = drawerItemAlpha,
-                        materialMode = materialMode,
-                        modifier = Modifier.animateItem()
-                    )
+                    chatRow(item.conversation, Modifier.animateItem())
                 }
 
                 null -> {

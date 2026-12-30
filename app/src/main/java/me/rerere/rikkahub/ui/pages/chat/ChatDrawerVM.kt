@@ -18,10 +18,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -39,37 +36,29 @@ import kotlin.uuid.Uuid
 class ChatDrawerVM(
     private val context: Application,
     private val settingsStore: SettingsStore,
-    conversationRepo: ConversationRepository,
+    private val conversationRepo: ConversationRepository,
     private val folderRepo: FolderRepository,
     private val chatService: ChatService,
     private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
-    private val assistantIdFlow = settingsStore.settingsFlow
-        .map { it.assistantId }
-        .distinctUntilChanged()
-
-    // null = all conversations. A scoped filter belongs to exactly one assistant.
-    data class LocalFilter(val owner: Uuid, val folderId: Uuid?)
-    private val _filter = MutableStateFlow<LocalFilter?>(null)
-    val filter = _filter.asStateFlow()
-
-    fun foldersFor(owner: Uuid) = folderRepo.getFoldersOfAssistant(owner)
-
-    // 当前助手的文件夹列表（Room Flow，增删改自动刷新）
-    val folders: StateFlow<List<Folder>> = assistantIdFlow
-        .flatMapLatest { folderRepo.getFoldersOfAssistant(it) }
+    val folders: StateFlow<List<Folder>> = folderRepo.observeDrawerFolders()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    // Only expanded folders collect pages. Store IDs as strings for SavedStateHandle.
+    val expandedIds = savedStateHandle.getStateFlow("expandedDrawerFolders", arrayListOf<String>())
+
+    fun toggleFolder(id: Uuid) {
+        val key = id.toString()
+        val next = ArrayList(expandedIds.value)
+        if (!next.remove(key)) next.add(key)
+        savedStateHandle["expandedDrawerFolders"] = next
+    }
+
+    fun folderPages(id: Uuid) = conversationRepo.getConversationsOfFolderPaging(id)
+
     val conversations: Flow<PagingData<ConversationListItem>> =
-        _filter
-            .flatMapLatest { local ->
-                when {
-                    local == null -> conversationRepo.getAllConversationSummariesPaging()
-                    local.folderId == null -> conversationRepo.getUnfiledConversationsOfAssistantPaging(local.owner)
-                    else -> conversationRepo.getConversationsOfFolderPaging(local.folderId)
-                }
-            }
+        conversationRepo.getDrawerRootPaging()
             .map { pagingData ->
                 pagingData
                     .map { ConversationListItem.Item(it) }
@@ -128,32 +117,19 @@ class ChatDrawerVM(
     val scrollIndex: Int get() = savedStateHandle["scrollIndex"] ?: 0
     val scrollOffset: Int get() = savedStateHandle["scrollOffset"] ?: 0
 
-    init {
-        viewModelScope.launch {
-            assistantIdFlow.collect { owner ->
-                val local = _filter.value
-                if (local != null && local.owner != owner) _filter.value = null
-            }
-        }
-    }
-
     fun saveScrollPosition(index: Int, offset: Int) {
         savedStateHandle["scrollIndex"] = index
         savedStateHandle["scrollOffset"] = offset
     }
 
-    fun selectAll() { _filter.value = null }
-
-    fun selectFolder(owner: Uuid, folderId: Uuid?) {
-        _filter.value = LocalFilter(owner, folderId)
-    }
+    val newFolder = MutableStateFlow<Uuid?>(null)
 
     fun createFolder(name: String) {
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return
         viewModelScope.launch {
-            val assistantId = assistantIdFlow.first()
-            folderRepo.createFolder(assistantId, trimmed)
+            val assistantId = settingsStore.settingsFlow.first().assistantId
+            newFolder.value = folderRepo.createFolder(assistantId, trimmed).id
         }
     }
 
@@ -175,9 +151,7 @@ class ChatDrawerVM(
         viewModelScope.launch {
             // 经 ChatService 删除：会同步清空活跃 session 内存态的 folderId，避免整对象保存写回已删文件夹
             chatService.deleteFolder(folderId)
-            if (_filter.value?.folderId == folderId) {
-                selectAll()
-            }
+            if (folderId.toString() in expandedIds.value) toggleFolder(folderId)
         }
         return true
     }

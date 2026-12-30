@@ -17,8 +17,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import me.rerere.rikkahub.ui.theme.DropdownMenu
@@ -38,7 +36,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -63,7 +60,6 @@ import me.rerere.rikkahub.ui.theme.cardBorderStrokeColor
 import me.rerere.rikkahub.ui.theme.materialModeBorderStroke
 import me.rerere.rikkahub.ui.theme.packageCardBackground
 import me.rerere.rikkahub.ui.theme.packageSelectedColor
-import kotlin.uuid.Uuid
 
 internal enum class DrawerSection {
     CHATS,
@@ -238,121 +234,38 @@ internal fun DrawerAction(
 }
 
 @Composable
-internal fun FolderBar(
-    folders: List<Folder>,
-    selectedFolderId: Uuid?,
-    showAll: Boolean,
-    onSelectAll: () -> Unit,
-    onSelect: (Uuid?) -> Unit,
-    onCreate: () -> Unit,
+internal fun DrawerFolderRow(
+    folder: Folder,
+    expanded: Boolean,
+    onToggle: () -> Unit,
     onRename: (Folder) -> Unit,
     onDelete: (Folder) -> Unit,
 ) {
-    LazyRow(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        item {
-            FolderChip(
-                label = stringResource(R.string.chat_page_folder_all),
-                selected = showAll,
-                onClick = onSelectAll,
-                onLongClick = {},
-            )
-        }
-        item {
-            FolderChip(
-                label = stringResource(R.string.chat_page_folder_default),
-                selected = !showAll && selectedFolderId == null,
-                onClick = { onSelect(null) },
-                onLongClick = {},
-            )
-        }
-        items(folders) { folder ->
-            var menuExpanded by remember { mutableStateOf(false) }
-            Box {
-                FolderChip(
-                    label = folder.name,
-                    icon = HugeIcons.Folder01,
-                    selected = selectedFolderId == folder.id,
-                    onClick = { onSelect(folder.id) },
-                    onLongClick = { menuExpanded = true },
-                )
-                DropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false },
-                    border = materialModeBorderStroke(),
-                ) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.chat_page_rename)) },
-                        leadingIcon = { Icon(HugeIcons.PencilEdit01, null) },
-                        onClick = {
-                            onRename(folder)
-                            menuExpanded = false
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.chat_page_delete)) },
-                        leadingIcon = { Icon(HugeIcons.Delete01, null) },
-                        onClick = {
-                            onDelete(folder)
-                            menuExpanded = false
-                        }
-                    )
-                }
-            }
-        }
-        item {
-            FolderChip(
-                label = stringResource(R.string.chat_page_folder_add),
-                icon = HugeIcons.FolderAdd,
-                selected = false,
-                onClick = onCreate,
-                onLongClick = {},
-            )
-        }
-    }
-}
-
-@Composable
-private fun FolderChip(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit,
-    icon: ImageVector? = null,
-) {
-    Surface(
-        shape = CircleShape,
-        color = if (selected) {
-            packageSelectedColor(MaterialTheme.colorScheme.secondaryContainer)
-        } else {
-            packageCardBackground(MaterialTheme.colorScheme.surfaceContainerLow)
-        },
-        modifier = Modifier
-            .clip(CircleShape)
-            .combinedClickable(
-                onClick = onClick,
-                onLongClick = onLongClick,
-            )
-    ) {
+    var menu by remember(folder.id) { mutableStateOf(false) }
+    Box(Modifier.fillMaxWidth()) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                .combinedClickable(
+                    onClickLabel = stringResource(if (expanded) R.string.code_block_collapse else R.string.code_block_expand),
+                    onClick = onToggle, onLongClick = { menu = true },
+                )
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (icon != null) {
-                Icon(icon, null, modifier = Modifier.size(14.dp))
-            }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Text(if (expanded) "▾" else "▸", color = MaterialTheme.colorScheme.primary)
+            Icon(HugeIcons.Folder01, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+            Text(folder.name, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false },
+            border = materialModeBorderStroke()) {
+            DropdownMenuItem(text = { Text(stringResource(R.string.chat_page_rename)) },
+                leadingIcon = { Icon(HugeIcons.PencilEdit01, null) },
+                onClick = { menu = false; onRename(folder) })
+            DropdownMenuItem(text = { Text(stringResource(R.string.chat_page_delete)) },
+                leadingIcon = { Icon(HugeIcons.Delete01, null) },
+                onClick = { menu = false; onDelete(folder) })
         }
     }
 }
@@ -413,6 +326,7 @@ internal fun DrawerSectionSwitcher(
     selected: DrawerSection,
     onSelected: (DrawerSection) -> Unit,
     onManagePlugins: () -> Unit,
+    onCreateFolder: () -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -432,7 +346,13 @@ internal fun DrawerSectionSwitcher(
             onClick = { onSelected(DrawerSection.PLUGINS) },
         )
         Spacer(Modifier.weight(1f))
-        if (selected == DrawerSection.PLUGINS) {
+        if (selected == DrawerSection.CHATS) {
+            TextButton(onClick = onCreateFolder) {
+                Icon(HugeIcons.FolderAdd, null, Modifier.size(17.dp))
+                Spacer(Modifier.size(4.dp))
+                Text(stringResource(R.string.chat_page_folder_add), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        } else {
             TextButton(onClick = onManagePlugins) {
                 Text("管理")
             }
