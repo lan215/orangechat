@@ -34,36 +34,19 @@ jobs:
           -Pkotlin.compiler.execution.strategy=in-process
           '-Dorg.gradle.jvmargs=-Xmx6g -Dfile.encoding=UTF-8'
           -PorangechatAbis=arm64-v8a -PorangechatUniversalApk=false
-      - name: Verify app identity and sign lab APK
+          -PlabVersionCode=$((10000+GITHUB_RUN_NUMBER))
+      - name: Verify isolated migration build for offline signing
         shell: bash
-        env:
-          LAB_SIGNING_P12: ${{ secrets.LAB_SIGNING_P12 }}
-          LAB_SIGNING_PASSWORD: ${{ secrets.LAB_SIGNING_PASSWORD }}
         run: |
           set -euo pipefail
-          umask 077
           sdk=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
           input=(app/build/outputs/apk/lab/*arm64-v8a*unsigned.apk)
           test "${#input[@]}" = 1 && test -f "${input[0]}" || exit 1
           "$sdk/aapt" dump badging "${input[0]}" > "$RUNNER_TEMP/lab-badging.txt"
-          grep -F "package: name='me.rerere.orangechat.lan215lab'" "$RUNNER_TEMP/lab-badging.txt"
-          grep -F "application-label:'西瓜瓣（测试）'" "$RUNNER_TEMP/lab-badging.txt"
-          ks="$RUNNER_TEMP/preview.p12"
-          trap 'rm -f "$ks"' EXIT
-          if [[ -n "$LAB_SIGNING_P12" || -n "$LAB_SIGNING_PASSWORD" ]]; then
-            test -n "$LAB_SIGNING_P12" && test -n "$LAB_SIGNING_PASSWORD" || exit 1
-            printf '%s' "$LAB_SIGNING_P12" | base64 --decode > "$ks"
-            export PREVIEW_PASS="$LAB_SIGNING_PASSWORD"
-            echo 'Persistent lab signing' >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo 'Disposable signature: do not import any real data' >> "$GITHUB_STEP_SUMMARY"
-            export PREVIEW_PASS=$(openssl rand -hex 32)
-            keytool -genkeypair -alias lab -keyalg RSA -keysize 3072 -validity 3650 -dname 'CN=Disposable Lab Preview' -keystore "$ks" -storetype PKCS12 -storepass:env PREVIEW_PASS -keypass:env PREVIEW_PASS
-          fi
-          unset LAB_SIGNING_P12 LAB_SIGNING_PASSWORD
-          "$sdk/apksigner" sign --ks "$ks" --ks-pass env:PREVIEW_PASS --out Sidebar-Lab.apk "${input[0]}"
-          "$sdk/apksigner" verify --print-certs Sidebar-Lab.apk
-          sha256sum Sidebar-Lab.apk
+          grep -F "package: name='me.rerere.orangechat.lan215fixed' versionCode='$((10000+GITHUB_RUN_NUMBER))'" "$RUNNER_TEMP/lab-badging.txt"
+          grep -F "application-label:'西瓜瓣（更新版）'" "$RUNNER_TEMP/lab-badging.txt"
+          cp "${input[0]}" lab-unsigned.apk
+          sha256sum lab-unsigned.apk
       - name: Check drawer selection, assistant switching and database paging
         run: >-
           bash gradlew -I .github/gradle/robolectric-ci.gradle :app:testDebugUnitTest
@@ -73,7 +56,8 @@ jobs:
           '-Dorg.gradle.jvmargs=-Xmx5g -Dfile.encoding=UTF-8'
       - uses: actions/upload-artifact@v4
         with:
-          name: Sidebar-Lab-arm64-preview
-          path: Sidebar-Lab.apk
+          name: Lab-UNSIGNED-for-signing
+          path: lab-unsigned.apk
           if-no-files-found: error
+          compression-level: 0
           retention-days: 7

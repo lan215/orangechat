@@ -26,7 +26,7 @@ android {
         applicationId = "me.rerere.orangechat"
         minSdk = 26
         targetSdk = 37
-        versionCode = 168
+        versionCode = providers.gradleProperty("labVersionCode").orNull?.toInt() ?: 168
         versionName = "2.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -121,8 +121,8 @@ android {
         create("lab") {
             initWith(getByName("release"))
             matchingFallbacks.add("release")
-            applicationIdSuffix = ".lan215lab"
-            versionNameSuffix = "-lab"
+            applicationIdSuffix = ".lan215fixed"
+            versionNameSuffix = "-lab." + android.defaultConfig.versionCode
             signingConfig = null
             isDebuggable = false
             isMinifyEnabled = false
