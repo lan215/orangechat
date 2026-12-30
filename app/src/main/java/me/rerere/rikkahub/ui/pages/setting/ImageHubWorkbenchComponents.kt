@@ -563,15 +563,13 @@ internal fun SharedImages(
 
     // 识图模型状态展示条（仅在注入了 SettingsStore 时显示）
     if (settings != null && settingsStore != null) {
-        val resolved = remember(settings.imageHubVisionModelId, settings.ocrModelId, settings.providers) {
+        val resolved = remember(settings.imageHubVisionModelId, settings.providers) {
             settings.resolveImageHubVisionModel()
         }
         val visionLabel = when {
-            !settings.imageHubAutoNamingEnabled -> "自动识图：已关闭"
-            resolved == null && settings.imageHubVisionModelId != null -> "独立识图模型不可用"
-            resolved == null -> "未配置可用的识图模型"
-            resolved.second -> "识图模型：复用 OCR（${resolved.first.displayName.ifBlank { resolved.first.modelId }}）"
-            else -> "识图模型：${resolved.first.displayName.ifBlank { resolved.first.modelId }}"
+            settings.imageHubVisionModelId == null -> "自动识图：已关闭（选择模型即开启）"
+            resolved == null -> "识图模型不可用"
+            else -> "识图模型：${resolved.displayName.ifBlank { resolved.modelId }}"
         }
         Surface(
             onClick = { showVisionModelSheet = true },
@@ -594,7 +592,7 @@ internal fun SharedImages(
                     imageVector = HugeIcons.View,
                     contentDescription = null,
                     modifier = Modifier.size(16.dp),
-                    tint = if (settings.imageHubAutoNamingEnabled && resolved != null) {
+                    tint = if (resolved != null) {
                         MaterialTheme.colorScheme.primary
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
@@ -726,38 +724,21 @@ private fun ImageHubVisionModelSheet(
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val resolved = remember(settings.imageHubVisionModelId, settings.ocrModelId, settings.providers) {
+    val resolved = remember(settings.imageHubVisionModelId, settings.providers) {
         settings.resolveImageHubVisionModel()
     }
     ImageSheet(onDismiss) {
         Text("共享图池识图模型", style = MaterialTheme.typography.titleLarge)
         Text(
-            "新图进入共享图池后会在后台自动起名并生成简短描述，不影响正常聊天和图片使用；已有名称和描述或手动编辑过的图片不会重复识图。",
+            "选择视觉模型后，新图进入共享图池会在后台自动起名并生成描述；清除所选模型即关闭自动识图。已有名称和描述或手动编辑过的图片不会重复识图。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text("开启自动识图", style = MaterialTheme.typography.titleSmall)
-            Switch(
-                checked = settings.imageHubAutoNamingEnabled,
-                onCheckedChange = { enabled ->
-                    scope.launch {
-                        settingsStore.update { it.copy(imageHubAutoNamingEnabled = enabled) }
-                    }
-                },
-            )
-        }
         Text(
             text = when {
-                resolved == null && settings.imageHubVisionModelId != null ->
-                    "独立识图模型或服务商不可用。请重新选择模型，或清除选择后复用 OCR 模型。"
-                resolved == null -> "当前未配置可用识图模型（也可在模型设置里配置 OCR 模型）"
-                resolved.second -> "当前复用 OCR 模型：${resolved.first.displayName.ifBlank { resolved.first.modelId }}"
-                else -> "当前独立识图模型：${resolved.first.displayName.ifBlank { resolved.first.modelId }}"
+                settings.imageHubVisionModelId == null -> "当前未选择模型，自动识图已关闭"
+                resolved == null -> "所选识图模型或服务商不可用，请重新选择或清除模型以关闭"
+                else -> "当前识图模型：${resolved.displayName.ifBlank { resolved.modelId }}"
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -767,10 +748,18 @@ private fun ImageHubVisionModelSheet(
             type = ModelType.CHAT,
             allowClear = true,
             onClear = {
-                scope.launch { settingsStore.update { it.copy(imageHubVisionModelId = null) } }
+                scope.launch {
+                    settingsStore.update {
+                        it.copy(imageHubVisionModelId = null, imageHubAutoNamingEnabled = false)
+                    }
+                }
             },
             onSelect = { model ->
-                scope.launch { settingsStore.update { it.copy(imageHubVisionModelId = model.id) } }
+                scope.launch {
+                    settingsStore.update {
+                        it.copy(imageHubVisionModelId = model.id, imageHubAutoNamingEnabled = true)
+                    }
+                }
             },
             providers = settings.providers,
             modifier = Modifier.wrapContentWidth(),

@@ -90,6 +90,7 @@ data class Settings(
     val s3Config: S3Config = S3Config(),
     val ttsProviders: List<TTSProviderSetting> = DEFAULT_TTS_PROVIDERS,
     val selectedTTSProviderId: Uuid = DEFAULT_SYSTEM_TTS_ID,
+    val aiVoiceSwitchSetting: AiVoiceSwitchSetting = AiVoiceSwitchSetting(),
     val asrProviders: List<ASRProviderSetting> = emptyList(),
     val selectedASRProviderId: Uuid? = null,
     val voiceCallKeepListeningDuringReply: Boolean = true,
@@ -120,6 +121,24 @@ data class Settings(
         fun dummy() = Settings(init = true)
     }
 }
+
+@Serializable
+data class AiVoiceSwitchEntry(
+    val providerId: Uuid,
+    val enabled: Boolean = true,
+    val usageNote: String = "",
+)
+
+@Serializable
+data class AiVoiceSwitchSetting(
+    val enabled: Boolean = false,
+    val voices: List<AiVoiceSwitchEntry> = emptyList(),
+)
+
+data class ResolvedAiVoice(
+    val provider: TTSProviderSetting,
+    val usageNote: String = "",
+)
 
 @Serializable
 data class ImagePersonaReference(
@@ -302,15 +321,15 @@ fun Settings.findModelById(uuid: Uuid): Model? {
 
 /**
  * 解析共享图池后台识图所使用的视觉模型。
- * 返回 Pair(model, isReusingOcrModel)；未配置任何可用模型时返回 null。
+ * 未选择模型（null）即关闭自动识图，不再复用 OCR 模型。
  */
-fun Settings.resolveImageHubVisionModel(): Pair<Model, Boolean>? {
-    // A missing explicit model must not silently redirect thumbnails to a different service.
-    val model = findModelById(imageHubVisionModelId ?: ocrModelId) ?: return null
+fun Settings.resolveImageHubVisionModel(): Model? {
+    val id = imageHubVisionModelId ?: return null
+    val model = findModelById(id) ?: return null
     if (model.findProvider(providers, checkOverwrite = false)?.enabled != true ||
         model.providerOverwrite?.enabled == false
     ) return null
-    return model to (imageHubVisionModelId == null)
+    return model
 }
 
 fun List<ProviderSetting>.findModelById(uuid: Uuid): Model? {
@@ -349,6 +368,19 @@ fun Settings.getSelectedTTSProvider(): TTSProviderSetting? {
     return selectedTTSProviderId?.let { id ->
         ttsProviders.find { it.id == id }
     } ?: ttsProviders.firstOrNull()
+}
+
+fun Settings.getEnabledAiSwitchVoices(): List<ResolvedAiVoice> {
+    if (!aiVoiceSwitchSetting.enabled) return emptyList()
+    val byId = aiVoiceSwitchSetting.voices.associateBy { it.providerId }
+    return ttsProviders.mapNotNull { provider ->
+        val entry = byId[provider.id]
+        if (entry?.enabled == true) {
+            ResolvedAiVoice(provider = provider, usageNote = entry.usageNote.trim())
+        } else {
+            null
+        }
+    }
 }
 
 fun Settings.getSelectedASRProvider(): ASRProviderSetting? {

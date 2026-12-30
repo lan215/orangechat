@@ -51,6 +51,7 @@ import java.security.MessageDigest
 import me.rerere.rikkahub.service.VoiceCallService
 import me.rerere.rikkahub.utils.readClipboardText
 import me.rerere.rikkahub.utils.writeClipboardText
+import me.rerere.rikkahub.data.datastore.getEnabledAiSwitchVoices
 import me.rerere.rikkahub.data.datastore.getSelectedTTSProvider
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.datastore.findProvider
@@ -843,6 +844,7 @@ class LocalTools(
         get() = speechMessageTool(
             selectedProvider = { settingsStore.settingsFlow.value.getSelectedTTSProvider() },
             generate = savedSpeechGenerator::generate,
+            switchableVoices = { settingsStore.settingsFlow.value.getEnabledAiSwitchVoices() },
         )
 
     val askUserTool by lazy {

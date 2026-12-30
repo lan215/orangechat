@@ -342,13 +342,13 @@ private fun BubbleQuoteCard(author: String, text: String) {
     Column(
         modifier = Modifier.background(
             if (LocalDarkMode.current) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
-            else Color.White.copy(alpha = 0.5f), RoundedCornerShape(12.dp)
+            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.055f), RoundedCornerShape(12.dp)
         ).padding(horizontal = 10.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(author, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f))
         Text(text, style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f))
     }
 }

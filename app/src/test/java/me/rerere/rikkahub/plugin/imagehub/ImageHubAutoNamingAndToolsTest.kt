@@ -113,13 +113,21 @@ class ImageHubAutoNamingAndToolsTest {
     }
 
     @Test
-    fun missingExplicitVisionModelDoesNotRedirectImagesToOcr() {
+    fun missingOrClearedVisionModelDisablesAutoNamingWithoutReusingOcr() {
         val ocr = Model(modelId = "ocr")
-        val provider = ProviderSetting.OpenAI(enabled = true, models = listOf(ocr))
-        val settings = Settings(providers = listOf(provider), ocrModelId = ocr.id)
-        assertEquals(ocr to true, settings.resolveImageHubVisionModel())
+        val vision = Model(modelId = "vision")
+        val provider = ProviderSetting.OpenAI(enabled = true, models = listOf(ocr, vision))
+        val settings = Settings(providers = listOf(provider), ocrModelId = ocr.id, imageHubVisionModelId = null)
+        // Clearing/unsetting imageHubVisionModelId turns auto-naming off and never falls back to OCR.
+        assertNull(settings.resolveImageHubVisionModel())
+        assertEquals(vision, settings.copy(imageHubVisionModelId = vision.id).resolveImageHubVisionModel())
         assertNull(settings.copy(imageHubVisionModelId = Model(modelId = "removed").id).resolveImageHubVisionModel())
-        assertNull(settings.copy(providers = listOf(provider.copy(enabled = false))).resolveImageHubVisionModel())
+        assertNull(
+            settings.copy(
+                providers = listOf(provider.copy(enabled = false)),
+                imageHubVisionModelId = vision.id,
+            ).resolveImageHubVisionModel()
+        )
     }
 
     @Test
@@ -159,13 +167,15 @@ class ImageHubAutoNamingAndToolsTest {
                 while (calls.get() < 2 || items.any { hub.getSharedItem(it.id)?.namingStatus != ImageHubNamingStatus.PENDING }) {
                     delay(10)
                 }
-                store.update { it.copy(imageHubAutoNamingEnabled = false) }
+                store.update { it.copy(imageHubVisionModelId = null) }
                 release.complete(Unit)
                 workers.children.toList().joinAll()
                 assertEquals(2, calls.get())
                 val statuses = items.map { hub.getSharedItem(it.id)?.namingStatus }
                 assertFalse(ImageHubNamingStatus.PENDING in statuses)
                 assertEquals(1, statuses.count { it == ImageHubNamingStatus.DONE })
+                // Re-selecting a model re-enables manual reanalysis.
+                store.update { it.copy(imageHubVisionModelId = model.id) }
                 namer.reanalyze(orphan.id)
                 workers.children.toList().joinAll()
                 assertEquals(3, calls.get())

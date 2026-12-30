@@ -44,4 +44,64 @@ class ChatBubbleSegmentsTest {
         assertEquals(null, "正文里 > 大于号".bubbleQuote())
         assertEquals(null, "> **我**\n\n没有原话".bubbleQuote())
     }
+
+    @Test fun assistantMidMessageQuoteStaysUnifiedWithAuthorMultilineQuoteAndReply() {
+        val message = """
+            哦——原来是这样
+
+            > **严谨**
+            > 噗，比如表情包啊
+            > 你之前是看不见图的
+
+            懂了，带名字的这种。我以后再引用你说话，就照这个格式来 (๑•̀ㅂ•́)✧
+        """.trimIndent()
+
+        val expectedQuoteSegment = """
+            > **严谨**
+            > 噗，比如表情包啊
+            > 你之前是看不见图的
+
+            懂了，带名字的这种。我以后再引用你说话，就照这个格式来 (๑•̀ㅂ•́)✧
+        """.trimIndent()
+
+        assertEquals(
+            listOf("哦——原来是这样", expectedQuoteSegment),
+            message.chatBubbleSegments(ChatDisplayMode.STANDARD, splitByLine = true),
+        )
+        assertEquals(
+            listOf("哦——原来是这样", expectedQuoteSegment),
+            message.chatBubbleSegments(ChatDisplayMode.EVERYDAY, splitByLine = false),
+        )
+        assertEquals(
+            BubbleQuote(
+                author = "严谨",
+                text = "噗，比如表情包啊\n你之前是看不见图的",
+                reply = "懂了，带名字的这种。我以后再引用你说话，就照这个格式来 (๑•̀ㅂ•́)✧",
+            ),
+            expectedQuoteSegment.bubbleQuote(),
+        )
+    }
+
+    @Test fun multipleQuotesInSingleAssistantMessageSplitIntoDistinctQuoteBubbles() {
+        val message = """
+            > **严谨**
+            > 第一句
+
+            回第一句
+
+            > **严谨**：
+            > 第二句
+            > 补充一句
+
+            回第二句
+
+            顺便再说一句
+        """.trimIndent()
+
+        val segments = message.chatBubbleSegments(ChatDisplayMode.EVERYDAY, splitByLine = false)
+        assertEquals(3, segments.size)
+        assertEquals(BubbleQuote("严谨", "第一句", "回第一句"), segments[0].bubbleQuote())
+        assertEquals(BubbleQuote("严谨", "第二句\n补充一句", "回第二句"), segments[1].bubbleQuote())
+        assertEquals("顺便再说一句", segments[2])
+    }
 }

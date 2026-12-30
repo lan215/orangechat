@@ -123,7 +123,7 @@ private fun String.cleanHubText(maxLen: Int): String = this
  * - 仅处理共享图池图片，绝不扫描普通聊天图片；
  * - 已有完整名称与描述、或用户手动编辑过的图片绝不重复识图或覆盖；
  * - 后台有界并发执行，不影响图片入库与正常聊天；
- * - 默认复用 OCR 模型，也支持单独配置或关闭自动识图。
+ * - 仅使用用户选择的共享图池识图模型；清除所选模型即关闭自动识图。
  */
 class ImageHubAutoNamer(
     private val imageHubService: ImageHubService,
@@ -140,7 +140,7 @@ class ImageHubAutoNamer(
     }
 
     private fun Settings.namingTarget(): Pair<Model, ProviderSetting>? {
-        val model = resolveImageHubVisionModel()?.first ?: return null
+        val model = resolveImageHubVisionModel() ?: return null
         val provider = model.findProvider(providers) ?: return null
         return model to provider.copyProvider(models = emptyList())
     }
@@ -169,12 +169,16 @@ class ImageHubAutoNamer(
                 val current = imageHubService.getSharedItem(hubImageId) ?: return@launch
                 if (!current.isAvailable) return@launch
                 val settings = settingsStore.settingsFlowRaw.first()
-                if (!manualTrigger && !settings.imageHubAutoNamingEnabled) return@launch
+                if (!manualTrigger && settings.imageHubVisionModelId == null) return@launch
                 val target = settings.namingTarget()
-                if (target == null && !manualTrigger && settings.imageHubVisionModelId == null) return@launch
                 if (!imageHubService.markNamingPending(hubImageId, manualTrigger, current.updatedAt)) return@launch
                 if (target == null) {
-                    imageHubService.markNamingFailed(hubImageId, "识图模型或服务商不可用，请检查模型设置")
+                    val failureMessage = if (settings.imageHubVisionModelId == null) {
+                        "未选择共享图池识图模型，请先在模型设置中选择"
+                    } else {
+                        "识图模型或服务商不可用，请检查模型设置"
+                    }
+                    imageHubService.markNamingFailed(hubImageId, failureMessage)
                     return@launch
                 }
 
@@ -182,12 +186,10 @@ class ImageHubAutoNamer(
                     val thumbFile = imageHubService.thumbnailFile(hubImageId, maxEdge = 768)
                     val latest = imageHubService.getSharedItem(hubImageId) ?: return@withPermit
                     if (latest.namingStatus != ImageHubNamingStatus.PENDING) return@withPermit
-                    // Check both committed settings and a switch change still being saved.
+                    // Check both committed settings and a model change still being saved.
                     val saved = settingsStore.settingsFlowRaw.first()
                     val live = settingsStore.settingsFlow.value.takeUnless { it.init } ?: saved
-                    if ((!manualTrigger && (!saved.imageHubAutoNamingEnabled || !live.imageHubAutoNamingEnabled)) ||
-                        saved.namingTarget() != target || live.namingTarget() != target
-                    ) {
+                    if (saved.namingTarget() != target || live.namingTarget() != target) {
                         imageHubService.markNamingFailed(hubImageId, "识图设置已更改，未发送图片，请按需重试")
                         return@withPermit
                     }

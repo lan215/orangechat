@@ -12,6 +12,7 @@ import android.content.Intent
 import android.net.Uri
 import android.util.Log
 import android.view.HapticFeedbackConstants
+import android.view.ViewGroup
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -20,8 +21,10 @@ import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import me.rerere.rikkahub.ui.theme.AlertDialog
 import androidx.compose.material3.Button
@@ -166,6 +169,8 @@ fun MiniAppPage(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
+                .imePadding()
         ) {
             Box(
                 modifier = Modifier
@@ -176,12 +181,21 @@ fun MiniAppPage(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
                         WebView(ctx).apply {
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                            )
                             settings.apply {
                                 @SuppressLint("SetJavaScriptEnabled")
                                 javaScriptEnabled = true
                                 domStorageEnabled = true
                                 databaseEnabled = true
                                 allowContentAccess = true
+                                useWideViewPort = true
+                                loadWithOverviewMode = true
+                                builtInZoomControls = false
+                                displayZoomControls = false
+                                textZoom = 100
                                 mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                                 cacheMode = WebSettings.LOAD_DEFAULT
                             }
@@ -328,6 +342,11 @@ private class MiniAppWebViewClient(
     override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
         super.onPageStarted(view, url, favicon)
         onLoadingChange(true)
+    }
+
+    override fun onPageCommitVisible(view: WebView?, url: String?) {
+        super.onPageCommitVisible(view, url)
+        view?.evaluateJavascript(bridgeScript, null)
     }
 
     override fun onPageFinished(view: WebView?, url: String?) {
@@ -658,5 +677,16 @@ private val TELEGRAM_BRIDGE_JAVASCRIPT = """
         }
     };
     window.TelegramGameProxy = window.Telegram.WebApp;
+    function syncViewportHeight() {
+        var h = window.innerHeight || document.documentElement.clientHeight || 0;
+        if (h <= 0) return;
+        window.Telegram.WebApp.viewportHeight = h;
+        window.Telegram.WebApp.viewportStableHeight = h;
+        document.documentElement.style.setProperty('--tg-viewport-height', h + 'px');
+        document.documentElement.style.setProperty('--tg-viewport-stable-height', h + 'px');
+        window.__bridgeFireEvent('viewportChanged');
+    }
+    syncViewportHeight();
+    window.addEventListener('resize', syncViewportHeight);
 })();
 """.trimIndent()

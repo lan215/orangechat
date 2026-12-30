@@ -150,6 +150,7 @@ class SettingsStore(
         // TTS
         val TTS_PROVIDERS = stringPreferencesKey("tts_providers")
         val SELECTED_TTS_PROVIDER = stringPreferencesKey("selected_tts_provider")
+        val AI_VOICE_SWITCH_SETTING = stringPreferencesKey("ai_voice_switch_setting")
 
         // ASR
         val ASR_PROVIDERS = stringPreferencesKey("asr_providers")
@@ -348,6 +349,9 @@ class SettingsStore(
                 ttsProviders = preferences.readPlaintextOrMigrate(TTS_PROVIDERS, emptyList()) { JsonInstant.decodeFromString(it) },
                 selectedTTSProviderId = preferences[SELECTED_TTS_PROVIDER]?.let { Uuid.parse(it) }
                     ?: DEFAULT_SYSTEM_TTS_ID,
+                aiVoiceSwitchSetting = preferences.readCachedJson(AI_VOICE_SWITCH_SETTING, AiVoiceSwitchSetting()) {
+                    JsonInstant.decodeFromString(it)
+                },
                 asrProviders = preferences.readPlaintextOrMigrate(ASR_PROVIDERS, emptyList()) { JsonInstant.decodeFromString(it) },
                 selectedASRProviderId = preferences[SELECTED_ASR_PROVIDER]?.let { Uuid.parse(it) },
                 voiceCallKeepListeningDuringReply = preferences[VOICE_CALL_KEEP_LISTENING_DURING_REPLY] ?: true,
@@ -794,6 +798,10 @@ class SettingsStore(
                     preferences[SELECTED_TTS_PROVIDER] = it.toString()
                 } ?: preferences.remove(SELECTED_TTS_PROVIDER)
             }
+            preferences.putJsonIfChanged(
+                AI_VOICE_SWITCH_SETTING,
+                settings.aiVoiceSwitchSetting != previous.aiVoiceSwitchSetting,
+            ) { JsonInstant.encodeToString(settings.aiVoiceSwitchSetting) }
             if (canWriteProtected(ASR_PROVIDERS, settings.asrProviders, loadedSettings.asrProviders)) {
                 preferences.putSecretIfChanged(
                     ASR_PROVIDERS,

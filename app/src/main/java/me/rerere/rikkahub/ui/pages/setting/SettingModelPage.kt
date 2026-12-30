@@ -568,32 +568,17 @@ private fun DefaultImageHubVisionModelSetting(
     settings: Settings,
     vm: SettingVM,
 ) {
-    val resolved = remember(settings.imageHubVisionModelId, settings.ocrModelId, settings.providers) {
+    val resolved = remember(settings.imageHubVisionModelId, settings.providers) {
         settings.resolveImageHubVisionModel()
     }
     val statusHint = when {
-        !settings.imageHubAutoNamingEnabled -> "已关闭自动识图，新入库图片不调用视觉模型，仍可手动重新识图"
-        resolved == null && settings.imageHubVisionModelId != null ->
-            "独立识图模型或服务商不可用。请重新选择模型，或清除选择后复用 OCR 模型。"
-        resolved == null -> "当前没有可用的 OCR 模型，请选择一个视觉模型"
-        resolved.second -> "当前默认复用 OCR 模型：${resolved.first.displayName.ifBlank { resolved.first.modelId }}"
-        else -> "当前使用独立模型：${resolved.first.displayName.ifBlank { resolved.first.modelId }}（清除可恢复复用 OCR 模型）"
+        settings.imageHubVisionModelId == null -> "用于共享图池新入库图片自动起名与生成描述，未选择模型即关闭自动识图"
+        resolved == null -> "所选识图模型或服务商不可用，请重新选择模型，或清除选择以关闭自动识图"
+        else -> "用于共享图池新入库图片自动起名与生成描述，清除所选模型即可关闭自动识图"
     }
     ModelFeatureCard(
         title = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text("共享图池识图模型", maxLines = 1)
-                Switch(
-                    checked = settings.imageHubAutoNamingEnabled,
-                    onCheckedChange = { enabled ->
-                        vm.updateSettings(settings.copy(imageHubAutoNamingEnabled = enabled))
-                    },
-                )
-            }
+            Text("共享图池识图模型", maxLines = 1)
         },
         description = {
             Text(statusHint)
@@ -608,10 +593,20 @@ private fun DefaultImageHubVisionModelSetting(
                     type = ModelType.CHAT,
                     allowClear = true,
                     onClear = {
-                        vm.updateSettings(settings.copy(imageHubVisionModelId = null))
+                        vm.updateSettings(
+                            settings.copy(
+                                imageHubVisionModelId = null,
+                                imageHubAutoNamingEnabled = false,
+                            )
+                        )
                     },
                     onSelect = {
-                        vm.updateSettings(settings.copy(imageHubVisionModelId = it.id))
+                        vm.updateSettings(
+                            settings.copy(
+                                imageHubVisionModelId = it.id,
+                                imageHubAutoNamingEnabled = true,
+                            )
+                        )
                     },
                     providers = settings.providers,
                     modifier = Modifier.wrapContentWidth(),
