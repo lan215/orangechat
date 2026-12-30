@@ -117,6 +117,17 @@ android {
             buildConfigField("String", "GIT_COMMIT", "\"$gitCommit\"")
             buildConfigField("String", "BUILD_TIME", "\"$buildTime\"")
         }
+        // Isolated preview. Sign externally, never with production or shared debug keys.
+        create("lab") {
+            initWith(getByName("release"))
+            matchingFallbacks.add("release")
+            applicationIdSuffix = ".lan215lab"
+            versionNameSuffix = "-lab"
+            signingConfig = null
+            isDebuggable = false
+            isMinifyEnabled = false
+            isShrinkResources = false
+        }
         // Local performance comparison / liquidglass channel: release optimizations with the
         // shared debug identity, so existing .liquidglass installs keep upgrading smoothly.
         create("performance") {

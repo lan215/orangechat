@@ -1,0 +1,67 @@
+name: Sidebar Lab APK
+on:
+  push:
+    branches: [lab/standalone]
+permissions:
+  contents: read
+concurrency:
+  group: sidebar-lab-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  preview:
+    if: github.repository == 'lan215/orangechat' && github.ref == 'refs/heads/lab/standalone'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: git submodule update --init --depth 1 material3/material-color-utilities
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: pnpm --dir web-ui install --frozen-lockfile
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Assemble unsigned lab variant only
+        run: >-
+          bash gradlew :app:assembleLab --no-daemon --max-workers=2
+          -Pkotlin.compiler.execution.strategy=in-process
+          '-Dorg.gradle.jvmargs=-Xmx6g -Dfile.encoding=UTF-8'
+          -PorangechatAbis=arm64-v8a -PorangechatUniversalApk=false
+      - name: Verify app identity and sign a disposable smoke-test build
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          sdk=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          input=(app/build/outputs/apk/lab/*arm64-v8a*unsigned.apk)
+          test "${#input[@]}" = 1 && test -f "${input[0]}" || exit 1
+          "$sdk/aapt" dump badging "${input[0]}" > "$RUNNER_TEMP/lab-badging.txt"
+          grep -F "package: name='me.rerere.orangechat.lan215lab'" "$RUNNER_TEMP/lab-badging.txt"
+          grep -F "application-label:'西瓜瓣（测试）'" "$RUNNER_TEMP/lab-badging.txt"
+          ks="$RUNNER_TEMP/preview.p12"
+          trap 'rm -f "$ks"' EXIT
+          export PREVIEW_PASS=$(openssl rand -hex 32)
+          keytool -genkeypair -alias lab -keyalg RSA -keysize 3072 -validity 3650 -dname 'CN=Disposable Lab Preview' -keystore "$ks" -storetype PKCS12 -storepass:env PREVIEW_PASS -keypass:env PREVIEW_PASS
+          "$sdk/apksigner" sign --ks "$ks" --ks-pass env:PREVIEW_PASS --out Sidebar-Lab.apk "${input[0]}"
+          "$sdk/apksigner" verify --print-certs Sidebar-Lab.apk
+          sha256sum Sidebar-Lab.apk
+      - name: Check drawer selection, assistant switching and database paging
+        run: >-
+          bash gradlew -I .github/gradle/robolectric-ci.gradle :app:testDebugUnitTest
+          --tests '*ConversationMetadataDaoTest' --tests '*DrawerSelectionUiTest'
+          --tests '*AssistantConversationSwitchTest' --no-daemon --max-workers=2
+          -Pkotlin.compiler.execution.strategy=in-process
+          '-Dorg.gradle.jvmargs=-Xmx5g -Dfile.encoding=UTF-8'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Sidebar-Lab-arm64-preview
+          path: Sidebar-Lab.apk
+          if-no-files-found: error
+          retention-days: 7
