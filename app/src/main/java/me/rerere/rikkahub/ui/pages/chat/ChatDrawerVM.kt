@@ -19,7 +19,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
@@ -50,9 +49,12 @@ class ChatDrawerVM(
         .map { it.assistantId }
         .distinctUntilChanged()
 
-    // 当前选中的文件夹筛选，null 表示「未归类」视图
-    private val _selectedFolderId = MutableStateFlow<Uuid?>(null)
-    val selectedFolderId: StateFlow<Uuid?> = _selectedFolderId.asStateFlow()
+    // null = all conversations. A scoped filter belongs to exactly one assistant.
+    data class LocalFilter(val owner: Uuid, val folderId: Uuid?)
+    private val _filter = MutableStateFlow<LocalFilter?>(null)
+    val filter = _filter.asStateFlow()
+
+    fun foldersFor(owner: Uuid) = folderRepo.getFoldersOfAssistant(owner)
 
     // 当前助手的文件夹列表（Room Flow，增删改自动刷新）
     val folders: StateFlow<List<Folder>> = assistantIdFlow
@@ -60,14 +62,12 @@ class ChatDrawerVM(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val conversations: Flow<PagingData<ConversationListItem>> =
-        combine(assistantIdFlow, _selectedFolderId) { assistantId, folderId ->
-            assistantId to folderId
-        }
-            .flatMapLatest { (assistantId, folderId) ->
-                if (folderId == null) {
-                    conversationRepo.getUnfiledConversationsOfAssistantPaging(assistantId)
-                } else {
-                    conversationRepo.getConversationsOfFolderPaging(folderId)
+        _filter
+            .flatMapLatest { local ->
+                when {
+                    local == null -> conversationRepo.getAllConversationSummariesPaging()
+                    local.folderId == null -> conversationRepo.getUnfiledConversationsOfAssistantPaging(local.owner)
+                    else -> conversationRepo.getConversationsOfFolderPaging(local.folderId)
                 }
             }
             .map { pagingData ->
@@ -129,11 +129,10 @@ class ChatDrawerVM(
     val scrollOffset: Int get() = savedStateHandle["scrollOffset"] ?: 0
 
     init {
-        // 助手切换时重置文件夹筛选，回到「未归类」视图，
-        // 避免继续显示上一个助手文件夹内的会话（文件夹是助手内分组）
         viewModelScope.launch {
-            assistantIdFlow.collect {
-                _selectedFolderId.value = null
+            assistantIdFlow.collect { owner ->
+                val local = _filter.value
+                if (local != null && local.owner != owner) _filter.value = null
             }
         }
     }
@@ -143,8 +142,10 @@ class ChatDrawerVM(
         savedStateHandle["scrollOffset"] = offset
     }
 
-    fun selectFolder(folderId: Uuid?) {
-        _selectedFolderId.value = folderId
+    fun selectAll() { _filter.value = null }
+
+    fun selectFolder(owner: Uuid, folderId: Uuid?) {
+        _filter.value = LocalFilter(owner, folderId)
     }
 
     fun createFolder(name: String) {
@@ -174,8 +175,8 @@ class ChatDrawerVM(
         viewModelScope.launch {
             // 经 ChatService 删除：会同步清空活跃 session 内存态的 folderId，避免整对象保存写回已删文件夹
             chatService.deleteFolder(folderId)
-            if (_selectedFolderId.value == folderId) {
-                _selectedFolderId.value = null
+            if (_filter.value?.folderId == folderId) {
+                selectAll()
             }
         }
         return true

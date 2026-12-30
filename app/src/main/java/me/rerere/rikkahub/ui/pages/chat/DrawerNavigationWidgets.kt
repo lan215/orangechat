@@ -241,6 +241,8 @@ internal fun DrawerAction(
 internal fun FolderBar(
     folders: List<Folder>,
     selectedFolderId: Uuid?,
+    showAll: Boolean,
+    onSelectAll: () -> Unit,
     onSelect: (Uuid?) -> Unit,
     onCreate: () -> Unit,
     onRename: (Folder) -> Unit,
@@ -255,8 +257,16 @@ internal fun FolderBar(
     ) {
         item {
             FolderChip(
+                label = stringResource(R.string.chat_page_folder_all),
+                selected = showAll,
+                onClick = onSelectAll,
+                onLongClick = {},
+            )
+        }
+        item {
+            FolderChip(
                 label = stringResource(R.string.chat_page_folder_default),
-                selected = selectedFolderId == null,
+                selected = !showAll && selectedFolderId == null,
                 onClick = { onSelect(null) },
                 onLongClick = {},
             )

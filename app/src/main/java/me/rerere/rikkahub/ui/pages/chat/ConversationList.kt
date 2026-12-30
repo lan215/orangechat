@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -107,6 +108,7 @@ fun ColumnScope.ConversationList(
     conversations: LazyPagingItems<ConversationListItem>,
     conversationJobs: Collection<Uuid>,
     listState: LazyListState,
+    assistantNames: Map<Uuid, String>? = null,
     modifier: Modifier = Modifier,
     drawerItemAlpha: Float = 1f,
     materialMode: DisplayMaterialMode = DisplayMaterialMode.FLAT,
@@ -189,6 +191,7 @@ fun ColumnScope.ConversationList(
 
                 is ConversationListItem.Item -> {
                     ConversationItem(
+                        assistantLabel = assistantNames?.get(item.conversation.assistantId),
                         conversation = if (item.conversation.id == current.id) current else item.conversation,
                         showCompressedHistory = showCompressedHistory,
                         onToggleHistory = onToggleHistory,
@@ -293,6 +296,7 @@ private fun PinnedHeader(
 @Composable
 internal fun ConversationItem(
     conversation: Conversation,
+    assistantLabel: String? = null,
     showCompressedHistory: Boolean = false,
     onToggleHistory: (Uuid) -> Unit = {},
     onOpenSummary: (Uuid) -> Unit = {},
@@ -352,6 +356,16 @@ internal fun ConversationItem(
                 .padding(start = 12.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            if (assistantLabel != null) {
+                Text(
+                    text = assistantLabel.ifBlank { stringResource(R.string.assistant_page_default_assistant) },
+                    modifier = Modifier.widthIn(max = 74.dp).padding(end = 7.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Text(
                 text = conversation.title.ifBlank { stringResource(id = R.string.chat_page_new_message) },
                 modifier = Modifier.weight(1f),

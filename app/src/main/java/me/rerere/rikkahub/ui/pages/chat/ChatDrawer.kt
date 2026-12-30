@@ -157,7 +157,10 @@ fun ChatDrawerContent(
 
     val conversations = drawerVm.conversations.collectAsLazyPagingItems()
     val folders by drawerVm.folders.collectAsStateWithLifecycle()
-    val selectedFolderId by drawerVm.selectedFolderId.collectAsStateWithLifecycle()
+    val localFilter by drawerVm.filter.collectAsStateWithLifecycle()
+    val assistantNames = remember(settings.assistants) {
+        settings.assistants.associate { it.id to it.name.trim() }
+    }
     val conversationListState = rememberLazyListState(
         initialFirstVisibleItemIndex = drawerVm.scrollIndex,
         initialFirstVisibleItemScrollOffset = drawerVm.scrollOffset,
@@ -369,9 +372,11 @@ fun ChatDrawerContent(
 
             if (drawerSection == DrawerSection.CHATS) {
                 FolderBar(
-                    folders = folders,
-                    selectedFolderId = selectedFolderId,
-                    onSelect = { drawerVm.selectFolder(it) },
+                    folders = folders.filter { it.assistantId == settings.assistantId },
+                    selectedFolderId = localFilter?.folderId,
+                    showAll = localFilter == null,
+                    onSelectAll = drawerVm::selectAll,
+                    onSelect = { drawerVm.selectFolder(settings.assistantId, it) },
                     onCreate = { showCreateFolderDialog = true },
                     onRename = { folderToRename = it },
                     onDelete = { folderToDelete = it },
@@ -388,6 +393,7 @@ fun ChatDrawerContent(
                     },
                     onOpenSummary = { conversationId -> vm.openSummary(conversationId) },
                     conversations = conversations,
+                    assistantNames = if (localFilter == null) assistantNames else null,
                     conversationJobs = conversationJobs.keys,
                     listState = conversationListState,
                     drawerItemAlpha = drawerItemAlpha,
@@ -396,6 +402,7 @@ fun ChatDrawerContent(
                         .fillMaxWidth()
                         .weight(1f),
                     onClick = {
+                        assistantSwitchJob?.cancel()
                         if (it.id == current.id) {
                             onCloseDrawer()
                         } else {
@@ -639,6 +646,11 @@ fun ChatDrawerContent(
 
     // 移动到文件夹 Bottom Sheet
     if (showMoveToFolderSheet) {
+        // A long press in All need not belong to the active assistant.
+        val owner = conversationToMoveFolder?.assistantId ?: return
+        val moveFolders by remember(drawerVm, owner) {
+            drawerVm.foldersFor(owner)
+        }.collectAsStateWithLifecycle(initialValue = emptyList())
         val doMove: (Uuid?) -> Unit = { folderId ->
             conversationToMoveFolder?.let { conversation ->
                 drawerVm.moveConversationToFolder(conversation.id, folderId)
@@ -699,7 +711,7 @@ fun ChatDrawerContent(
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(folders) { folder ->
+                    items(moveFolders.filter { it.assistantId == owner }) { folder ->
                         val isCurrent = folder.id == conversationToMoveFolder?.folderId
                         Surface(
                             onClick = { doMove(folder.id) },

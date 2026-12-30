@@ -1074,6 +1074,7 @@
   <string name="chat_page_rename_folder">Переименовать папку</string>
   <string name="chat_page_delete_folder">Удалить папку</string>
   <string name="chat_page_rename">Переименовать</string>
+  <string name="chat_page_folder_all">Все</string>
   <string name="chat_page_folder_default">Чат</string>
   <string name="chat_page_folder_add">Новая</string>
   <string name="chat_page_delete_folder_confirm">Удалить папку "%1$s"? Беседы внутри не будут удалены, только исключены из папки.</string>

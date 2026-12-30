@@ -124,6 +124,26 @@ class ConversationMetadataDaoTest {
         }
     }
 
+    @Test
+    fun allDrawerIncludesFiledAndUnfiledChatsWithoutChangingOwners() = runBlocking {
+        withDatabase { db ->
+            val dao = db.conversationDao()
+            val filed = conversation().copy(id = "old", updateAt = 1)
+            val recent = conversation().copy(id = "new", assistantId = "second", folderId = "", isPinned = false)
+            dao.insert(filed)
+            dao.insert(recent)
+            val page = dao.getAllConversationSummariesPaging().load(
+                androidx.paging.PagingSource.LoadParams.Refresh<Int>(null, 20, false)
+            )
+            val rows = (page as? androidx.paging.PagingSource.LoadResult.Page<Int, me.rerere.rikkahub.data.repository.LightConversationEntity>)?.data ?: error("No page: $page")
+            assertEquals(listOf("old", "new"), rows.map { it.id })
+            assertEquals(listOf("assistant", "second"), rows.map { it.assistantId })
+            assertEquals(listOf("folder", ""), rows.map { it.folderId })
+            assertEquals(filed, dao.getConversationById(filed.id))
+            assertEquals(recent, dao.getConversationById(recent.id))
+        }
+    }
+
     private fun conversation() = ConversationEntity(
         id = "conversation", assistantId = "assistant", title = "original", nodes = "legacy nodes",
         createAt = 10, updateAt = 20, chatSuggestions = "[]", isPinned = true,
