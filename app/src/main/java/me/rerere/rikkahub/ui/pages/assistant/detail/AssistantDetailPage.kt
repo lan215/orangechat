@@ -31,6 +31,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import me.rerere.rikkahub.ui.pages.assistant.GroupMembersDialog
+import me.rerere.rikkahub.ui.pages.assistant.GroupPromptDialog
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -60,6 +65,18 @@ fun AssistantDetailPage(id: String) {
         }
     )
     val assistant by vm.assistant.collectAsStateWithLifecycle()
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    var panel by remember(id) { mutableStateOf("") }
+    if (assistant.groupMembers != null) {
+        when (panel) {
+            "members" -> GroupMembersDialog(settings.assistants, assistant, { panel = "" }) {
+                vm.update(assistant, it); panel = ""
+            }
+            "prompt" -> GroupPromptDialog(assistant, { panel = "" }) {
+                vm.update(assistant, it); panel = ""
+            }
+        }
+    }
     val navController = LocalNavController.current
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
@@ -96,7 +113,35 @@ fun AssistantDetailPage(id: String) {
                 )
             }
 
-            item {
+            if (assistant.groupMembers != null) {
+                item {
+                    CardGroup(modifier = Modifier.padding(horizontal = 8.dp)) {
+                        item(
+                            onClick = { navController.navigate(Screen.AssistantBasic(id)) },
+                            leadingContent = { Icon(HugeIcons.Settings03, null) },
+                            headlineContent = { Text("基础设定") },
+                            supportingContent = { Text("群名称、头像和标签") },
+                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+                        )
+                        item(
+                            onClick = { panel = "members" },
+                            leadingContent = { Icon(HugeIcons.Puzzle, null) },
+                            headlineContent = { Text("群成员与发言顺序") },
+                            supportingContent = { Text(assistant.groupMembers.orEmpty().joinToString(" → ") { member ->
+                                settings.assistants.find { it.id == member }?.name?.ifBlank { "默认助手" } ?: "已移除"
+                            }, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+                        )
+                        item(
+                            onClick = { panel = "prompt" },
+                            leadingContent = { Icon(HugeIcons.Message02, null) },
+                            headlineContent = { Text("群聊提示词") },
+                            supportingContent = { Text("共同场景与规则，不改动成员人设") },
+                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+                        )
+                    }
+                }
+            } else item {
                 CardGroup(
                     modifier = Modifier.padding(horizontal = 8.dp),
                 ) {

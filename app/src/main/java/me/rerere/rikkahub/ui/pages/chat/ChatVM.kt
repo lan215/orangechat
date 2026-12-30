@@ -440,6 +440,10 @@ class ChatVM(
     fun moveConversationToAssistant(conversation: Conversation, targetAssistantId: Uuid) {
         viewModelScope.launch {
             val conversationFull = conversationRepo.getConversationById(conversation.id) ?: return@launch
+            val cards = settingsStore.settingsFlow.value.assistants
+            val old = cards.find { it.id == conversationFull.assistantId } ?: return@launch
+            val target = cards.find { it.id == targetAssistantId } ?: return@launch
+            if (old.groupMembers != null || target.groupMembers != null) return@launch
             // Changing the speaker does not move the thread out of a shared folder.
             val updatedConversation = conversationFull.copy(assistantId = targetAssistantId)
             if (conversation.id == _conversationId) {

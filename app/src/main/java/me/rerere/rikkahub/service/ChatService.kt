@@ -1150,21 +1150,31 @@ class ChatService(
         /** 这一轮仅本次请求可用的录音（视频通话直传）；历史里永远不存 audio part。 */
         transientAudioUrl: String? = null,
         transientAudioAnchorMessageId: String? = null,
-    ): Boolean = completionRunner.handleMessageComplete(
-        conversationId = conversationId,
-        messageRange = messageRange,
-        transientSystemPrompt = transientSystemPrompt,
-        enableTools = enableTools,
-        diagnosticTrace = diagnosticTrace,
-        retryFailedRecall = retryFailedRecall,
-        transientImageUrls = transientImageUrls,
-        transientImageScope = transientImageScope,
-        transientImageAnchorMessageId = transientImageAnchorMessageId,
-        requestToken = requestToken,
-        videoCallUserMessageId = videoCallUserMessageId,
-        transientAudioUrl = transientAudioUrl,
-        transientAudioAnchorMessageId = transientAudioAnchorMessageId,
-    )
+    ): Boolean {
+        val active = getOrCreateSession(conversationId)
+        val owner = settingsStore.settingsFlow.value.getAssistantById(active.state.value.assistantId)
+        if (owner?.groupMembers != null) {
+            return completeGroupTurn(active, owner, messageRange, settingsStore, providerManager, usageRecorder)
+        }
+        check(owner != null || active.state.value.currentMessages.none { it.groupAudience != null }) {
+            "未找到原群聊卡，已停止发送。"
+        }
+        return completionRunner.handleMessageComplete(
+            conversationId = conversationId,
+            messageRange = messageRange,
+            transientSystemPrompt = transientSystemPrompt,
+            enableTools = enableTools,
+            diagnosticTrace = diagnosticTrace,
+            retryFailedRecall = retryFailedRecall,
+            transientImageUrls = transientImageUrls,
+            transientImageScope = transientImageScope,
+            transientImageAnchorMessageId = transientImageAnchorMessageId,
+            requestToken = requestToken,
+            videoCallUserMessageId = videoCallUserMessageId,
+            transientAudioUrl = transientAudioUrl,
+            transientAudioAnchorMessageId = transientAudioAnchorMessageId,
+        )
+    }
 
     internal fun buildProactiveWakeupTools(
         settings: me.rerere.rikkahub.data.datastore.Settings,

@@ -68,7 +68,7 @@ jobs:
         run: >-
           bash gradlew -I .github/gradle/robolectric-ci.gradle :app:testDebugUnitTest
           --tests '*ConversationMetadataDaoTest' --tests '*DrawerSelectionUiTest'
-          --tests '*GroupBookTest' --tests '*AssistantConversationSwitchTest' --no-daemon --max-workers=2
+          --tests '*GroupTurnTest' --tests '*AssistantConversationSwitchTest' --no-daemon --max-workers=2
           -Pkotlin.compiler.execution.strategy=in-process
           '-Dorg.gradle.jvmargs=-Xmx5g -Dfile.encoding=UTF-8'
       - uses: actions/upload-artifact@v4

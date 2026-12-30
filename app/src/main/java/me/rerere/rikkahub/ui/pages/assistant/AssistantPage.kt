@@ -92,9 +92,13 @@ import androidx.compose.foundation.lazy.items as lazyItems
 @Composable
 fun AssistantPage(vm: AssistantVM = koinViewModel()) {
     val settings by vm.settings.collectAsStateWithLifecycle()
-    val groups = koinViewModel<me.rerere.rikkahub.ui.pages.chat.groups.GroupVM>()
     var chooseKind by remember { mutableStateOf(false) }
-    me.rerere.rikkahub.ui.pages.chat.groups.GroupChooser(groups, enter = false)
+    var creatingGroup by remember { mutableStateOf(false) }
+    if (creatingGroup) GroupMembersDialog(
+        available = settings.assistants, original = null,
+        dismiss = { creatingGroup = false },
+        save = { vm.addAssistant(it); creatingGroup = false },
+    )
     val createState = useEditState<Assistant> {
         vm.addAssistant(it)
     }
@@ -104,7 +108,7 @@ fun AssistantPage(vm: AssistantVM = koinViewModel()) {
         text = {
             Column {
                 TextButton(onClick = { chooseKind = false; createState.open(Assistant()) }) { Text("创建单人角色卡") }
-                TextButton(onClick = { chooseKind = false; groups.creating = true }) { Text("创建群聊") }
+                TextButton(onClick = { chooseKind = false; creatingGroup = true }) { Text("创建群聊") }
             }
         },
         confirmButton = { TextButton(onClick = { chooseKind = false }) { Text("取消") } },
@@ -140,7 +144,6 @@ fun AssistantPage(vm: AssistantVM = koinViewModel()) {
                     BackButton()
                 },
                 actions = {
-                    TextButton(onClick = { groups.showCards = true }) { Text("群聊卡") }
                     IconButton(
                         onClick = {
                             chooseKind = true
@@ -457,6 +460,7 @@ private fun AssistantItem(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    assistant.groupMembers?.let { Text("群聊 · ${it.size} 位角色", style = MaterialTheme.typography.labelSmall) }
                     if (assistant.enableMemory) {
                         Tag(type = TagType.SUCCESS) {
                             Text(stringResource(R.string.assistant_page_memory_count, memories.size))

@@ -42,6 +42,10 @@ data class UIMessage(
     val usage: TokenUsage? = null,
     val translation: String? = null,
     val modelTimings: List<ModelTurnTiming> = emptyList(),
+    // Local routing metadata, never copied into provider message objects.
+    val groupSpeaker: Uuid? = null,
+    val groupSpeakerName: String? = null,
+    val groupAudience: List<Uuid>? = null,
 ) {
     private fun appendChunk(chunk: MessageChunk): UIMessage {
         val choice = chunk.choices.getOrNull(0)

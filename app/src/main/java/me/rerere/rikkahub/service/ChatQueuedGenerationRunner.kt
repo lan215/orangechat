@@ -141,6 +141,11 @@ internal class ChatQueuedGenerationRunner(
                     val (assistant, processedContent) = session.withStateLock {
                         val latestConversation = session.state.value
                         val assistant = settings.getAssistantOf(latestConversation)
+                        if (assistant.groupMembers != null) {
+                            require(content.isNotEmpty() && content.all { it is UIMessagePart.Text } && interaction == null) {
+                                "群聊目前仅支持文字"
+                            }
+                        }
                         val processedContent = if (interaction == null) {
                             preprocessUserInputParts(content, assistant)
                         } else {
@@ -150,6 +155,7 @@ internal class ChatQueuedGenerationRunner(
                         val newConversation = latestConversation.copy(
                             messageNodes = latestConversation.messageNodes + UIMessage(
                                 id = queued.id,
+                                groupAudience = assistant.audience(),
                                 role = MessageRole.USER,
                                 parts = processedContent,
                                 annotations = listOfNotNull(interaction),
@@ -176,7 +182,7 @@ internal class ChatQueuedGenerationRunner(
                     // 改为 fire-and-forget 提交到 AppScope (SupervisorJob) 上, 不挂在当前 sendMessage
                     // 的 job 下 —— 这样用户连续发消息触发 session.getJob()?.cancel() 取消上一条消息 job 时,
                     // 不会把这次插件同步也连累取消掉 (Supabase 记录保持完整)。
-                    runCatching {
+                    if (assistant.groupMembers == null) runCatching {
                         val eventData = JsonObject(
                             mapOf(
                                 "assistant_id" to JsonPrimitive(assistant.id.toString()),

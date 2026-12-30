@@ -140,10 +140,6 @@ fun ChatDrawerContent(
     settings: Settings,
     current: Conversation,
     onCloseDrawer: () -> Unit = {},
-    groupRows: List<Pair<String, String>> = emptyList(),
-    activeGroupId: String? = null,
-    onGroupClick: (String?) -> Unit = {},
-    onGroups: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -388,9 +384,6 @@ fun ChatDrawerContent(
 
             if (drawerSection == DrawerSection.CHATS) {
                 ConversationList(
-                    groupRows = groupRows,
-                    activeGroupId = activeGroupId,
-                    onGroupClick = { assistantSwitchJob?.cancel(); onGroupClick(it); onCloseDrawer() },
                     folders = folders,
                     expandedIds = expandedIds,
                     folderPages = drawerVm::folderPages,
@@ -417,7 +410,6 @@ fun ChatDrawerContent(
                         .weight(1f),
                     onClick = {
                         assistantSwitchJob?.cancel()
-                        onGroupClick(null)
                         if (it.id == current.id) {
                             onCloseDrawer()
                         } else {
@@ -441,8 +433,12 @@ fun ChatDrawerContent(
                         vm.updatePinnedStatus(it)
                     },
                     onMoveToAssistant = {
-                        conversationToMove = it
-                        showMoveToAssistantSheet = true
+                        if (settings.assistants.find { a -> a.id == it.assistantId }?.groupMembers != null) {
+                            toaster.show("群会话不能改绑为私聊，请在角色卡中调整成员", type = ToastType.Warning)
+                        } else {
+                            conversationToMove = it
+                            showMoveToAssistantSheet = true
+                        }
                     },
                     onMoveToFolder = {
                         conversationToMoveFolder = it
@@ -464,9 +460,7 @@ fun ChatDrawerContent(
             // 助手选择器
             AssistantPicker(
                 settings = settings,
-                onGroups = onGroups,
                 onUpdateSettings = {
-                    onGroupClick(null)
                     val assistantId = it.assistantId
                     assistantSwitchJob?.cancel()
                     assistantSwitchJob = scope.launch {
@@ -872,7 +866,11 @@ fun ChatDrawerContent(
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(settings.assistants) { assistant ->
+                    // Moving a private transcript to a group would silently disclose it.
+                    items(settings.assistants.filter { candidate ->
+                        val source = settings.assistants.find { it.id == conversationToMove?.assistantId }
+                        source != null && source.groupMembers == null && candidate.groupMembers == null
+                    }) { assistant ->
                         AssistantItem(
                             assistant = assistant,
                             isCurrentAssistant = assistant.id == conversationToMove?.assistantId,

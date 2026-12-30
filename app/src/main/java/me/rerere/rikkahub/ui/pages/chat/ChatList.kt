@@ -623,7 +623,13 @@ private fun ChatListNormal(
                                 },
                                 readOnly = node.id in compressedNodeIds,
                                 model = node.currentMessage.modelId?.let { settings.findModelById(it) },
-                                assistant = interactionAssistant,
+                                assistant = node.currentMessage.groupSpeaker?.let { speaker ->
+                                    settings.getAssistantById(speaker)?.copy(useAssistantAvatar = true)
+                                        ?: me.rerere.rikkahub.data.model.Assistant(
+                                            id = speaker, name = node.currentMessage.groupSpeakerName ?: "已移除成员",
+                                            useAssistantAvatar = true,
+                                        )
+                                } ?: interactionAssistant,
                                 loading = loading && index == displayNodes.lastIndex,
                                 onRegenerate = {
                                     onRegenerate(node.currentMessage)

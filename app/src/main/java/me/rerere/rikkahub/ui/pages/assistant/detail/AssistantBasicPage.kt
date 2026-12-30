@@ -196,6 +196,7 @@ internal fun AssistantBasicContent(
                 )
             }
  
+            if (assistant.groupMembers != null) return@Card
             HorizontalDivider()
  
             FormItem(
@@ -302,6 +303,7 @@ internal fun AssistantBasicContent(
                 }
             )
         }
+        if (assistant.groupMembers != null) return@Column
  
         Card(
             colors = CustomColors.cardColorsOnSurfaceContainer

@@ -56,6 +56,7 @@ import me.rerere.ai.provider.Model
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.getAssistantById
+import me.rerere.rikkahub.data.datastore.getChatModelForAssistant
 import me.rerere.rikkahub.data.datastore.getCurrentAssistant
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.interaction.effectiveChatReactionPresets
@@ -192,22 +193,8 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null, au
         }
     }
 
-    val groupVm = koinViewModel<me.rerere.rikkahub.ui.pages.chat.groups.GroupVM>()
-    val groupBook by groupVm.book.collectAsStateWithLifecycle()
-    val groupRows = remember(groupBook) {
-        val names = groupBook.cards.associate { it.id to it.name }
-        groupBook.threads.map { it.id to "${names[it.groupId].orEmpty()} · ${it.name}" }
-    }
-    me.rerere.rikkahub.ui.pages.chat.groups.GroupChooser(groupVm, enter = true)
     val drawerContent: @Composable () -> Unit = {
         ChatDrawerContent(
-            groupRows = groupRows,
-            activeGroupId = groupVm.roomId,
-            onGroupClick = groupVm::open,
-            onGroups = {
-                groupVm.showCards = true
-                scope.launch { drawerState.close() }
-            },
             navController = navController,
             current = conversation,
             onCloseDrawer = { scope.launch { drawerState.close() } },
@@ -217,14 +204,7 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null, au
     }
 
     val pageBody: @Composable (Boolean) -> Unit = { bigScreen ->
-        if (groupVm.roomId != null) {
-            key(groupVm.roomId) {
-                me.rerere.rikkahub.ui.pages.chat.groups.GroupChat(
-                    vm = groupVm, drawerOpen = !bigScreen && drawerState.isOpen,
-                    onDrawer = { if (bigScreen) groupVm.showCards = true else scope.launch { drawerState.open() } },
-                )
-            }
-        } else ChatPageContent(
+        ChatPageContent(
             inputState = inputState,
             loadingJob = loadingJob,
             processingStatus = processingStatus,
@@ -431,6 +411,7 @@ private fun ChatPageContent(
                                     onResume = vm::resumeMessageQueue,
                                 )
                             }
+                            val group = setting.getAssistantById(conversation.assistantId)?.groupMembers
                             ChatInput(
                                 state = inputState,
                                 loading = loadingJob != null,
@@ -445,7 +426,23 @@ private fun ChatPageContent(
                                     vm.updateSettings(setting, setting.copy(enableWebSearch = it))
                                 },
                                 onSendClick = {
-                                    if (currentChatModel == null) {
+                                    if (group != null && inputState.getContents().any { it !is UIMessagePart.Text }) {
+                                        toaster.show("群聊目前仅支持文字", type = ToastType.Warning)
+                                        return@ChatInput
+                                    }
+                                    if (group != null && !inputState.isEditing()) {
+                                        val unavailable = group.mapNotNull { member ->
+                                            val actor = setting.getAssistantById(member)
+                                            if (actor == null || actor.groupMembers != null) "已失效角色"
+                                            else if (setting.getChatModelForAssistant(member) == null)
+                                                actor.name.ifBlank { "默认助手" } else null
+                                        }
+                                        if (unavailable.isNotEmpty() || group.size < 2) {
+                                            toaster.show("请检查群成员及模型：${unavailable.joinToString()} ", type = ToastType.Error)
+                                            return@ChatInput
+                                        }
+                                    }
+                                    if (group == null && currentChatModel == null) {
                                         toaster.show("请先选择模型", type = ToastType.Error)
                                         return@ChatInput
                                     }
@@ -470,6 +467,10 @@ private fun ChatPageContent(
                                     inputState.clearInput()
                                 },
                                 onStickerSend = { imageUri ->
+                                    if (group != null) {
+                                        toaster.show("群聊目前仅支持文字", type = ToastType.Warning)
+                                        return@ChatInput
+                                    }
                                     if (currentChatModel == null) {
                                         toaster.show("请先选择模型", type = ToastType.Error)
                                         return@ChatInput
@@ -483,6 +484,10 @@ private fun ChatPageContent(
                                     }
                                 },
                                 onVoiceMessage = { url, duration, transcript, sendAudio ->
+                                    if (group != null) {
+                                        toaster.show("群聊目前仅支持文字", type = ToastType.Warning)
+                                        return@ChatInput
+                                    }
                                     if (currentChatModel == null) {
                                         toaster.show("请先选择模型", type = ToastType.Error)
                                         return@ChatInput

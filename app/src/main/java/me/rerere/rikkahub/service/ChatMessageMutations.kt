@@ -66,6 +66,9 @@ internal class ChatMessageMutations(
                         messages = node.messages + UIMessage(
                             role = node.role,
                             parts = processedParts,
+                            groupSpeaker = node.currentMessage.groupSpeaker,
+                            groupSpeakerName = node.currentMessage.groupSpeakerName,
+                            groupAudience = node.currentMessage.groupAudience,
                         ),
                         selectIndex = node.messages.size,
                     )
