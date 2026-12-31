@@ -17,13 +17,12 @@ import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.Assistant
 import org.junit.Assert.*
 import org.junit.Test
-import java.time.Instant
-import java.time.ZoneId
 import kotlin.uuid.Uuid
 
 class ProactiveMcpToolsTest {
     private val serverId = Uuid.random()
     private val otherId = Uuid.random()
+    private val unassignedId = Uuid.random()
     private val assistant = Assistant(mcpServers = setOf(serverId, otherId))
     private val tool = McpTool(name = "travel_status")
     private val server = McpServerConfig.StreamableHTTPServer(
@@ -31,83 +30,92 @@ class ProactiveMcpToolsTest {
         commonOptions = McpCommonOptions(name = "乌有乡", tools = listOf(tool)),
         url = "https://example.invalid/mcp",
     )
-    private val settings = Settings(
-        forceConfirmToolCalls = false,
-        assistants = listOf(assistant),
-        mcpServers = listOf(server, server.copy(id = otherId)),
-        proactiveMessageSetting = ProactiveMessageSetting(enabled = true, backgroundMcpServerId = serverId.toString()),
+    private val otherServer = server.copy(
+        id = otherId,
+        commonOptions = McpCommonOptions(name = "桌游馆", tools = listOf(McpTool(name = "roll_dice", needsApproval = true))),
     )
-    private val day = Instant.parse("2026-12-31T04:00:00Z").toEpochMilli()
-    private val zone = ZoneId.of("Asia/Shanghai")
-    private fun permitted(value: Settings = settings, now: Long = day) =
-        authorizedProactiveMcpTool(value, assistant.id, serverId, tool.name, now, zone)
+    private val settings = Settings(
+        forceConfirmToolCalls = true,
+        autoApproveAllTools = false,
+        assistants = listOf(assistant),
+        mcpServers = listOf(server, otherServer, server.copy(id = unassignedId)),
+        proactiveMessageSetting = ProactiveMessageSetting(enabled = true),
+    )
 
-    @Test fun `old settings do not authorize any background service`() {
-        val migrated = Json.decodeFromString<ProactiveMessageSetting>("""{"enabled":true}""")
-        assertNull(migrated.backgroundMcpServerId)
-        assertNull(permitted(settings.copy(proactiveMessageSetting = migrated)))
+    private fun permitted(value: Settings = settings, id: Uuid = serverId, name: String = tool.name) =
+        authorizedProactiveMcpTool(value, assistant.id, id, name)
+
+    @Test fun `all enabled MCP servers assigned to the assistant are authorized without single-server opt-in`() {
+        val decoded = Json.decodeFromString<ProactiveMessageSetting>("""{"enabled":true}""")
+        assertNull(decoded.backgroundMcpServerId)
+        assertNotNull(permitted(settings.copy(proactiveMessageSetting = decoded), serverId, "travel_status"))
+        assertNotNull(permitted(settings.copy(proactiveMessageSetting = decoded), otherId, "roll_dice"))
+        assertNull(permitted(settings, unassignedId, "travel_status"))
     }
 
-    @Test fun `authorization intersects selected service assistant membership enabled tool and quiet hours`() {
-        assertNotNull(permitted())
-        assertNull(authorizedProactiveMcpTool(settings, assistant.id, otherId, tool.name, day, zone))
+    @Test fun `authorization still honors assistant assignment server enable tool enable and proactive switch`() {
         assertNull(permitted(settings.copy(assistants = listOf(assistant.copy(mcpServers = emptySet())))))
         assertNull(permitted(settings.copy(assistants = emptyList())))
         assertNull(permitted(settings.copy(mcpServers = emptyList())))
         assertNull(permitted(settings.copy(mcpServers = listOf(server.copy(commonOptions = server.commonOptions.copy(enable = false))))))
         assertNull(permitted(settings.copy(mcpServers = listOf(server.copy(commonOptions = server.commonOptions.copy(tools = listOf(tool.copy(enable = false))))))))
-        assertNull(permitted(now = Instant.parse("2026-12-31T18:00:00Z").toEpochMilli()))
         assertNull(permitted(settings.copy(proactiveMessageSetting = settings.proactiveMessageSetting.copy(enabled = false))))
         assertNull(permitted(settings.copy(proactiveMessageSetting = settings.proactiveMessageSetting.copy(
             globalPolicy = settings.proactiveMessageSetting.globalPolicy.copy(paused = true),
         ))))
     }
 
-    @Test fun `foreground approval policy remains effective`() {
-        val sensitive = settings.copy(mcpServers = listOf(server.copy(commonOptions = server.commonOptions.copy(
-            tools = listOf(tool.copy(needsApproval = true)),
-        ))))
-        assertNull(permitted(sensitive))
-        assertNull(permitted(settings.copy(forceConfirmToolCalls = true)))
-        assertNotNull(permitted(sensitive.copy(autoApproveAllTools = true)))
+    @Test fun `foreground approval switches do not block background MCP tools`() {
+        // Default settings already have forceConfirmToolCalls=true and roll_dice has needsApproval=true.
+        assertNotNull(permitted(settings, otherId, "roll_dice"))
     }
 
-    @Test fun `selected wrapper calls exact server and preserves result then rejects live revocation`() = runBlocking {
+    @Test fun `wrappers call all assigned servers and reject live revocation`() = runBlocking {
         var latest = settings
-        var calls = 0
-        val result = listOf(UIMessagePart.Text("""{"data":{"travel":{"phase":"transit","transit":{"id":"t1","arrives_at":"2027-01-01T10:00:00+08:00"}}}}"""))
-        val tools = buildProactiveMcpTools(settings, assistant.id, listOf(serverId to tool, otherId to tool),
+        val calledServers = mutableListOf<Pair<Uuid, String>>()
+        val result = listOf(UIMessagePart.Text("""{"ok":true}"""))
+        val otherTool = otherServer.commonOptions.tools.single()
+        val tools = buildProactiveMcpTools(
+            settings = settings,
+            assistantId = assistant.id,
+            availableTools = listOf(serverId to tool, otherId to otherTool, unassignedId to tool),
             currentSettings = { latest },
             call = { id, name, args ->
-                assertEquals(serverId, id)
-                assertEquals("travel_status", name)
                 assertEquals(JsonObject(emptyMap()), args)
-                calls++
+                calledServers += id to name
                 result
-            }, now = { day }, zone = zone,
+            },
         )
-        assertEquals(listOf(ToolNaming.buildMcpToolName(serverId, tool.name)), tools.map { it.name })
-        assertEquals(result, tools.single().execute(JsonObject(emptyMap())))
+        assertEquals(
+            listOf(
+                ToolNaming.buildMcpToolName(serverId, tool.name),
+                ToolNaming.buildMcpToolName(otherId, otherTool.name),
+            ),
+            tools.map { it.name },
+        )
+        assertEquals(result, tools[0].execute(JsonObject(emptyMap())))
+        assertEquals(result, tools[1].execute(JsonObject(emptyMap())))
+        assertEquals(listOf(serverId to "travel_status", otherId to "roll_dice"), calledServers)
+
         val revocations = listOf(
-            settings.copy(proactiveMessageSetting = settings.proactiveMessageSetting.copy(backgroundMcpServerId = null)),
+            settings.copy(proactiveMessageSetting = settings.proactiveMessageSetting.copy(enabled = false)),
             settings.copy(mcpServers = listOf(server.copy(commonOptions = server.commonOptions.copy(tools = listOf(tool.copy(enable = false)))))),
             settings.copy(assistants = listOf(assistant.copy(mcpServers = emptySet()))),
-            settings.copy(forceConfirmToolCalls = true),
         )
         for (revoked in revocations) {
             latest = revoked
             try {
-                tools.single().execute(JsonObject(emptyMap()))
+                tools[0].execute(JsonObject(emptyMap()))
                 fail("Revoked tool must not execute")
             } catch (_: IllegalStateException) { }
         }
-        assertEquals(1, calls)
+        assertEquals(2, calledServers.size)
     }
 
     @Test fun `cancellation prevents call`() = runBlocking {
         var called = false
         val built = buildProactiveMcpTools(settings, assistant.id, listOf(serverId to tool), { settings },
-            { _, _, _ -> called = true; emptyList() }, { day }, zone)
+            { _, _, _ -> called = true; emptyList() })
         try {
             withContext(Job().apply { cancel() }) { built.single().execute(JsonObject(emptyMap())) }
             fail("Expected cancellation")
@@ -115,23 +123,39 @@ class ProactiveMcpToolsTest {
         assertFalse(called)
     }
 
-    @Test fun `full tier cannot leak other MCP or plugin tools and uses guarded selected wrapper`() {
+    @Test fun `selectProactiveTools preserves plugins image tts memory and swaps bare mcp for guarded wrappers while blocking dangerous system tools`() {
         fun fake(name: String) = Tool(name = name, description = "", execute = { emptyList() })
-        val name = ToolNaming.buildMcpToolName(serverId, tool.name)
-        val guarded = fake(name)
-        val selected = selectProactiveTools(listOf(fake(name), fake("mcp_other_walk"), fake("plg_anything"),
-            fake("generate_image"), fake("text_to_speech"), fake("schedule_proactive_wakeup")), listOf(guarded))
-        assertEquals(listOf("schedule_proactive_wakeup", name), selected.map { it.name })
+        val mcpName = ToolNaming.buildMcpToolName(serverId, tool.name)
+        val guarded = fake(mcpName)
+        val selected = selectProactiveTools(
+            candidates = listOf(
+                fake(mcpName),
+                fake("mcp_other_unwrapped"),
+                fake("plg_0123456789abcdef_gacha"),
+                fake("generate_image"),
+                fake("text_to_speech"),
+                fake("memory_tool"),
+                fake("schedule_proactive_wakeup"),
+                fake("ask_user"),
+                fake("request_voice_call"),
+                fake("tap"),
+                fake("ssh_exec"),
+                fake("app_lock"),
+            ),
+            authorizedMcp = listOf(guarded),
+        )
+        assertEquals(
+            listOf(
+                "plg_0123456789abcdef_gacha",
+                "generate_image",
+                "text_to_speech",
+                "memory_tool",
+                "schedule_proactive_wakeup",
+                mcpName,
+            ),
+            selected.map { it.name },
+        )
         assertSame(guarded, selected.last())
-        assertEquals(listOf(guarded), selectProactiveTools(emptyList(), listOf(guarded)))
-    }
-
-    @Test fun `action budget limits batched calls not only rounds`() {
-        val budget = ProactiveToolActionBudget()
-        val executed = (1..20).filter { budget.tryAcquire() }
-        assertEquals((1..8).toList(), executed)
-        assertTrue(budget.exhausted)
-        assertFalse(budget.tryAcquire())
     }
 
     @Test fun `existing silent and contact decisions remain distinct`() {

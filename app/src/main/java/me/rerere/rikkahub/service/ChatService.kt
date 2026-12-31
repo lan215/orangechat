@@ -1175,12 +1175,24 @@ class ChatService(
     internal suspend fun buildProactiveMemoryTools(assistant: Assistant): List<Tool> =
         toolBuilder.buildProactiveMemoryTools(assistant)
 
+    internal suspend fun buildProactivePluginTools(
+        conversation: Conversation,
+        turnImageScope: TurnImageScope? = null,
+    ): List<Tool> = toolBuilder.buildProactivePluginTools(conversation, turnImageScope)
+
+    internal fun buildProactiveLightSearchTools(settings: me.rerere.rikkahub.data.datastore.Settings): List<Tool> =
+        toolBuilder.buildProactiveLightSearchTools(settings)
+
     internal fun buildProactiveActivityTools(assistant: Assistant, conversation: Conversation): List<Tool> =
         me.rerere.rikkahub.data.ai.tools.buildProactiveHistoryTools(context, assistant.id.toString(), conversation.id.toString())
+
+    internal fun buildProactiveMemoTools(assistant: Assistant, conversation: Conversation): List<Tool> =
+        me.rerere.rikkahub.data.ai.tools.buildProactiveMemoTools(context, assistant.id.toString(), conversation.id.toString())
 
     internal fun buildProactiveMcpTools(
         settings: me.rerere.rikkahub.data.datastore.Settings,
         assistant: Assistant,
+        manual: Boolean = false,
     ): List<Tool> = me.rerere.rikkahub.data.service.buildProactiveMcpTools(
         settings = settings,
         assistantId = assistant.id,
@@ -1189,7 +1201,14 @@ class ChatService(
         call = { serverId, toolName, args ->
             mcpManager.callToolForModel(serverId, toolName, args, assistant.id)
         },
+        manual = manual,
     )
+
+    internal fun assembleChatTurnTools(
+        assistant: Assistant,
+        conversationId: String?,
+        tools: List<Tool>,
+    ): List<Tool> = generationHandler.assembleChatTurnTools(assistant, conversationId, tools)
 
     internal suspend fun buildAvailableTools(
         settings: me.rerere.rikkahub.data.datastore.Settings,

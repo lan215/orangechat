@@ -69,4 +69,36 @@ class GongduPageTest {
         compose.onNodeWithTag("gongdu-connection-seal")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "已盖印"))
     }
+
+    @Test fun roomHeaderWaxSealWaitsUntilConnectActionFinishesBeforeStamping() {
+        var repoConnected by mutableStateOf(false)
+        var connecting by mutableStateOf(true)
+        compose.setContent {
+            MaterialTheme {
+                Surface {
+                    RoomHeader(
+                        title = "一起逛",
+                        subtitle = "小红书 · 一起看，也一起聊",
+                        connected = repoConnected && !connecting,
+                        onBack = {},
+                    )
+                }
+            }
+        }
+        // Even after repo.connect() flips connected=true, seal must stay unsealed while login check is still running.
+        repoConnected = true
+        compose.mainClock.advanceTimeBy(500L)
+        compose.waitForIdle()
+        compose.onNodeWithText("未连接").assertIsDisplayed()
+        compose.onNodeWithTag("gongdu-connection-seal")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "未盖印"))
+
+        // Once the whole connect+loginStatus action finishes, the seal stamps down.
+        connecting = false
+        compose.mainClock.advanceTimeBy(1000L)
+        compose.waitForIdle()
+        compose.onNodeWithText("已连接").assertIsDisplayed()
+        compose.onNodeWithTag("gongdu-connection-seal")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "已盖印"))
+    }
 }

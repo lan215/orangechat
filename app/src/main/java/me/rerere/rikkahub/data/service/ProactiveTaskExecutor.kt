@@ -47,9 +47,9 @@ internal class ProactiveTaskExecutor private constructor(
     private val taskTimeoutMillis: Long,
 ) {
     constructor(context: Context, settingsStore: SettingsStore, repository: ConversationRepository, chatService: ChatService) :
-        this(context, settingsStore, repository, chatService, ProactiveTaskStore(context), null, 180_000L)
+        this(context, settingsStore, repository, chatService, ProactiveTaskStore(context), null, 600_000L)
 
-    internal constructor(store: ProactiveTaskStore, ports: ProactiveExecutorPorts, taskTimeoutMillis: Long = 180_000L) :
+    internal constructor(store: ProactiveTaskStore, ports: ProactiveExecutorPorts, taskTimeoutMillis: Long = 600_000L) :
         this(null, null, null, null, store, ports, taskTimeoutMillis)
 
     private val context get() = requireNotNull(androidContext)

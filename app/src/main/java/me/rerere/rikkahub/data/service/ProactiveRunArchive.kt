@@ -222,12 +222,17 @@ internal class ProactiveRunArchive(
                     run.finishedAt?.let { put("finished_at", java.time.Instant.ofEpochMilli(it).toString()) }
                     put("outcome", run.outcome)
                     if (run.note.isNotBlank()) put("note_to_verify_against_receipts", summaryText(run.note, 240))
-                    put("tool_states", JsonArray(run.tools.take(8).map { JsonPrimitive("${it.name.take(80)}[${it.status}]") }))
-                    put("additional_tools", (run.tools.size - 8).coerceAtLeast(0))
+                    put("tool_states", JsonArray(run.tools.take(16).map { JsonPrimitive("${it.name.take(80)}[${it.status}]") }))
+                    put("additional_tools", (run.tools.size - 16).coerceAtLeast(0))
                     put("dropped_tools", run.droppedTools)
+                    // Silent / non-sent runs have no tool cards in chat history, so give a richer
+                    // multi-step summary so the assistant remembers what it played or explored.
+                    val isSilentOrUnsent = run.outcome != "sent"
+                    val maxExcerptTools = if (isSilentOrUnsent) 8 else 4
+                    val maxExcerptChars = if (isSilentOrUnsent) 450 else 200
                     put("receipt_excerpts", JsonArray(run.tools.filter {
                         it.name != "activity_history" && it.status in terminalStates && it.outputOmittedReason.isEmpty()
-                    }.takeLast(2).mapNotNull { tool ->
+                    }.takeLast(maxExcerptTools).mapNotNull { tool ->
                         val output = runCatching { json.parseToJsonElement(tool.output) as? JsonArray }.getOrNull()
                         val text = output?.mapNotNull { part ->
                             val data = part as? JsonObject
@@ -235,10 +240,14 @@ internal class ProactiveRunArchive(
                                 (data["text"] as? JsonPrimitive)?.content
                             } else null
                         }?.joinToString("\n").orEmpty()
-                        if (text.isBlank()) null else buildJsonObject {
+                        val compactInput = if (isSilentOrUnsent) {
+                            summaryText(tool.input, 160).takeUnless { it.isBlank() || it == "{}" }
+                        } else null
+                        if (text.isBlank() && compactInput == null) null else buildJsonObject {
                             put("tool", tool.name.take(80))
                             put("status", tool.status)
-                            put("excerpt", summaryText(text, 120))
+                            if (compactInput != null) put("input", compactInput)
+                            if (text.isNotBlank()) put("excerpt", summaryText(text, maxExcerptChars))
                         }
                     }))
                 }

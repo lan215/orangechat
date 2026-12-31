@@ -32,24 +32,70 @@ class ProactiveActivityTest {
         assertEquals("逛完小镇", limited.activityNote)
     }
 
-    @Test fun `contact publishes only body while details retain bounded tool evidence separately`() {
-        val call = UIMessagePart.Tool("call-1", "walk", "x".repeat(2100),
+    @Test fun `published contact merges multi-step tool cards and reasoning into one chat message without duplicating single tool image`() {
+        val call1 = UIMessagePart.Tool("call-1", "walk", "x".repeat(2100),
             output = listOf(UIMessagePart.Text("y".repeat(4100)), UIMessagePart.Image("file:///postcard.png")))
             .withExecutionCheckpoint("completed")
+        val call2 = UIMessagePart.Tool("call-2", "play_game", """{"move":"A1"}""",
+            output = listOf(UIMessagePart.Text("You won!")))
+            .withExecutionCheckpoint("completed")
+        val danglingCall = UIMessagePart.Tool("call-dangling", "walk", "{}")
         val previous = UIMessage.assistant("unrelated old turn")
-        val toolTurn = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(
-            UIMessagePart.Text("intermediate narration"), UIMessagePart.Reasoning("not an activity record"), call,
+        val turn1 = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(
+            UIMessagePart.Text("intermediate narration"), UIMessagePart.Reasoning("step 1 thinking"), call1, danglingCall,
         ))
-        val final = UIMessage.assistant("[CONTACT] 到了。")
-        val details = proactiveRunToolDetails(listOf(previous, toolTurn, final), setOf(toolTurn.id, final.id))
-        assertEquals(1, details.size)
-        assertEquals(2000, details.single().input.length)
-        assertEquals(4000, details.single().output.length)
-        assertEquals(listOf("file:///postcard.png"), details.single().images)
+        val turn2 = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(
+            UIMessagePart.Reasoning("step 2 thinking"), call2,
+        ))
+        val finalTurn = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(
+            UIMessagePart.Reasoning("final thinking"), UIMessagePart.Text("[CONTACT] 到了。"),
+        ))
+        val runIds = setOf(turn1.id, turn2.id, finalTurn.id)
+        val details = proactiveRunToolDetails(listOf(previous, turn1, turn2, finalTurn), runIds)
+        assertEquals(3, details.size)
+        assertEquals(2000, details.first().input.length)
+        assertEquals(4000, details.first().output.length)
+        assertEquals(listOf("file:///postcard.png"), details.first().images)
         val archived = pending.copy(toolDetails = details)
         assertEquals(archived, Json.decodeFromString<ProactiveActivity>(Json.encodeToString(archived)))
         assertFalse(proactiveActivityText(listOf(archived)).contains("xxx"))
-        assertEquals(listOf(UIMessagePart.Text("到了。")), proactiveContactMessage(toolTurn, "到了。").parts)
+
+        val merged = buildProactivePublishedMessage(
+            finalMessages = listOf(previous, turn1, turn2, finalTurn),
+            runMessageIds = runIds,
+            finalMessage = finalTurn,
+            replyText = "到了。",
+            postcardImages = listOf(UIMessagePart.Image("file:///postcard.png")),
+        )
+        assertEquals(listOf("call-1", "call-2"), merged.getTools().map { it.toolCallId })
+        assertEquals("到了。", merged.toText().trim())
+        assertEquals(3, merged.parts.filterIsInstance<UIMessagePart.Reasoning>().size)
+        // Single-image tool output already displays file:///postcard.png via ChatMessageCot; don't duplicate top-level Image.
+        assertTrue(merged.parts.filterIsInstance<UIMessagePart.Image>().isEmpty())
+    }
+
+    @Test fun `fitProactiveCommitBudget compacts oversized tool outputs without losing tool cards or reply text`() {
+        val hugeTools = (1..6).map { idx ->
+            UIMessagePart.Tool(
+                toolCallId = "huge-$idx",
+                toolName = "play_game",
+                input = """{"turn":$idx}""",
+                output = listOf(UIMessagePart.Text("战报$idx:" + "甲".repeat(8_000))),
+            ).withExecutionCheckpoint("completed")
+        }
+        val oversized = UIMessage(
+            role = MessageRole.ASSISTANT,
+            parts = hugeTools + UIMessagePart.Text("刚打完一场超长的游戏！"),
+        )
+        val fitted = fitProactiveCommitBudget(oversized, archiveRunId = "run-long", maxBytes = 40_000)
+        assertEquals(6, fitted.getTools().size)
+        assertEquals("刚打完一场超长的游戏！", fitted.toText().trim())
+        val encodedSize = me.rerere.rikkahub.utils.JsonInstant.encodeToString(listOf(fitted)).toByteArray(Charsets.UTF_8).size
+        assertTrue("Expected fitted size ($encodedSize) <= 40000", encodedSize <= 40_000)
+        assertTrue(
+            fitted.getTools().first().output.filterIsInstance<UIMessagePart.Text>().single().text
+                .contains("activity_history"),
+        )
     }
 
     @Test fun `note is separate from message and wait protocol`() {

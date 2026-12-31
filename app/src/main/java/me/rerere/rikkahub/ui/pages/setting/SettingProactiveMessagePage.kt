@@ -313,16 +313,6 @@ fun SettingProactiveMessagePage(vm: SettingVM = koinInject()) {
             }
             item { ProactiveParticipantsSettings(settings, vm) }
             item {
-                ProactiveMcpSettingsCard(
-                    selectedServerId = settings.proactiveMessageSetting.backgroundMcpServerId,
-                    servers = settings.mcpServers,
-                    enabled = !settings.init,
-                    onSelect = { serverId ->
-                        vm.updateProactiveSetting(update = { it.copy(backgroundMcpServerId = serverId) })
-                    },
-                )
-            }
-            item {
                 ProactiveWakeupSettingsCard(settings.proactiveMessageSetting, settings.assistants) {
                     ProactiveMessageService.scheduleNext(context, vm.settings.value.proactiveMessageSetting)
                 }
@@ -381,8 +371,8 @@ fun SettingProactiveMessagePage(vm: SettingVM = koinInject()) {
                         )
                     }
                     item(
-                        headlineContent = { Text("每次醒来都可使用已授权工具") },
-                        supportingContent = { Text("工具始终可用，由 AI 按需要决定使用。关闭后恢复按比例抽取完整工具轮次；已选择的后台 MCP 仍固定可用。") },
+                        headlineContent = { Text("每次醒来使用完整工具") },
+                        supportingContent = { Text("默认开启，主动消息可看到与正常聊天一致的工具（含全部已启用 MCP、插件、记忆、语音、生图、朋友圈等，仅屏蔽前台交互与高危系统控制）。关闭后按比例抽取完整轮次，轻量轮次仍保留记忆读写、联网搜索、唤醒、未完事项与全部已启用 MCP/插件。") },
                         trailingContent = {
                             Switch(checked = settings.proactiveMessageSetting.toolsOnEveryWakeup,
                                 onCheckedChange = { value -> vm.updateProactiveSetting(update = { it.copy(toolsOnEveryWakeup = value) }) })
@@ -390,7 +380,7 @@ fun SettingProactiveMessagePage(vm: SettingVM = koinInject()) {
                     )
                     item(
                         headlineContent = { Text("联系达到上限后仍可自己活动") },
-                        supportingContent = { Text("达到连续联系上限后仍可静默活动，遵守时段与预算。过程保存在后台记录，聊天只显示真正发给你的话。") },
+                        supportingContent = { Text("达到连续联系上限后仍可静默活动，遵守时段与预算。静默过程保存在后台记录，并在下次聊天自动同步给助手。") },
                         trailingContent = {
                             Switch(checked = settings.proactiveMessageSetting.allowSilentActivity,
                                 onCheckedChange = { value -> vm.updateProactiveSetting(update = { it.copy(allowSilentActivity = value) }) })
@@ -404,7 +394,7 @@ fun SettingProactiveMessagePage(vm: SettingVM = koinInject()) {
                                 mutableStateOf(current.fullToolChancePercent.toFloat())
                             }
                             Column {
-                                Text("${chance.toInt()}% 完整工具 / ${100 - chance.toInt()}% 轻量")
+                                Text("${chance.toInt()}% 完整工具 / ${100 - chance.toInt()}% 轻量（保留 MCP/插件/记忆/搜索）")
                                 Slider(
                                     value = chance, onValueChange = { chance = it }, valueRange = 0f..100f, steps = 9,
                                     onValueChangeFinished = {

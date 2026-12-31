@@ -385,6 +385,14 @@ internal class ProactiveTaskStore(private val storage: ProactiveSchedulerStorage
         claimed
     }
 
+    /** Returns remaining global model turns for the current budget day (best-effort read). */
+    fun remainingDailyModelTurns(host: ProactiveHostSnapshot, now: Long): Int = synchronized(lock) {
+        val state = read()
+        val day = validDay(state, host, now) ?: return@synchronized 0
+        val used = state.days[day]?.modelTurns ?: 0
+        (host.setting.globalPolicy.dailyModelTurnLimit - used).coerceAtLeast(0)
+    }
+
     /** Atomically charge BEFORE each initial/continuation/finalizer call. Opaque token prevents
      * a late settlement of turn N from refunding turn N+1. One outstanding turn per task. */
     fun reserveTurn(taskId: String, host: ProactiveHostSnapshot, now: Long): String? = synchronized(lock) {
@@ -599,8 +607,8 @@ internal class ProactiveTaskStore(private val storage: ProactiveSchedulerStorage
         private val lock = Any()
         // Bounded R1 storage; explicit audited retention is required before production activation.
         private const val MAX_TASKS = 512
-        internal const val MAX_COMMIT_PAYLOAD_CHARS = 512_000
-        internal const val PROACTIVE_COMMIT_MAX_BYTES = 512_000
+        internal const val MAX_COMMIT_PAYLOAD_CHARS = 2_097_152
+        internal const val PROACTIVE_COMMIT_MAX_BYTES = 2_097_152
     }
 }
 

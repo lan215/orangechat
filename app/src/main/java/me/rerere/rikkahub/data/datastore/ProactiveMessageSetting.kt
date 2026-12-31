@@ -13,7 +13,7 @@ data class ProactiveMessageSetting(
     val enabled: Boolean = false,
     // Separate opt-in for AI-created, conversation-scoped appointments.
     val allowAiScheduledWakeup: Boolean = false,
-    // Explicit opt-in to one configured MCP service. Null keeps all MCP tools foreground-only.
+    // Deprecated compatibility field. Proactive runs now use all enabled MCP servers of the assistant.
     val backgroundMcpServerId: String? = null,
     val minIntervalMinutes: Int = 30,
     val maxIntervalMinutes: Int = 90,
@@ -21,8 +21,10 @@ data class ProactiveMessageSetting(
     val activeStartHour: Int = 8,
     val activeEndHour: Int = 1,
     val fullToolChancePercent: Int = 20,
-    // Keep the user's existing ratio until they explicitly choose tools on every wake.
-    val toolsOnEveryWakeup: Boolean = false,
+    // Default to full tools on every wake so proactive runs match normal chat capabilities.
+    val toolsOnEveryWakeup: Boolean = true,
+    // Internal schema marker for one-time migration of legacy defaults (dailyModelTurnLimit / toolsOnEveryWakeup).
+    val toolPolicyVersion: Int = CURRENT_PROACTIVE_TOOL_POLICY_VERSION,
     val allowSilentActivity: Boolean = true,
     // Separate opt-in for automatic timeline injection, not just on-demand tool access.
     val includeAppTimeline: Boolean = false,
@@ -88,12 +90,40 @@ val AssistantProactiveConfig.effectivePromptOverride: String?
 val AssistantProactiveConfig.effectiveActiveHoursEnabled: Boolean
     get() = customEnabled && activeHoursEnabled == true
 
+internal const val CURRENT_PROACTIVE_TOOL_POLICY_VERSION = 2
+internal const val DEFAULT_PROACTIVE_DAILY_MODEL_TURN_LIMIT = 200
+internal const val LEGACY_PROACTIVE_DAILY_MODEL_TURN_LIMIT = 40
+
 @Serializable
 data class ProactiveGlobalPolicy(
     val paused: Boolean = false,
     // Includes every initial, tool-continuation and finalizer network turn.
-    val dailyModelTurnLimit: Int = 40,
+    val dailyModelTurnLimit: Int = DEFAULT_PROACTIVE_DAILY_MODEL_TURN_LIMIT,
     // Written once during migration. Empty/invalid zones fail closed in the new scheduler.
     // Travel does not reset the ledger; use this pinned zone's calendar days (including DST).
     val budgetZoneId: String = "",
 )
+
+/**
+ * One-time migration for persisted settings saved before toolPolicyVersion=2:
+ * bumps the old unconfigurable 40-turn daily ceiling to 200 and defaults to toolsOnEveryWakeup=true.
+ */
+internal fun migrateLegacyProactiveMessageSetting(
+    rawJson: String,
+    decoded: ProactiveMessageSetting,
+): ProactiveMessageSetting {
+    val hasVersion = rawJson.contains("\"toolPolicyVersion\"")
+    if (hasVersion && decoded.toolPolicyVersion >= CURRENT_PROACTIVE_TOOL_POLICY_VERSION) {
+        return decoded
+    }
+    val upgradedLimit = if (decoded.globalPolicy.dailyModelTurnLimit == LEGACY_PROACTIVE_DAILY_MODEL_TURN_LIMIT) {
+        DEFAULT_PROACTIVE_DAILY_MODEL_TURN_LIMIT
+    } else {
+        decoded.globalPolicy.dailyModelTurnLimit
+    }
+    return decoded.copy(
+        toolsOnEveryWakeup = true,
+        toolPolicyVersion = CURRENT_PROACTIVE_TOOL_POLICY_VERSION,
+        globalPolicy = decoded.globalPolicy.copy(dailyModelTurnLimit = upgradedLimit),
+    )
+}

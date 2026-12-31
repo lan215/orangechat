@@ -170,8 +170,11 @@ internal fun GongduLookRoom(conversationId: String, onNavigateBack: () -> Unit) 
     var qr by remember { mutableStateOf<String?>(null) }
     var login by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var connecting by remember { mutableStateOf(false) }
     var assistantUpdating by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
+    val displayConnected = connected && !connecting
+    val displayStatus = if (connecting && connected) "服务已连接，正在检查登录状态…" else status
     val scope = rememberCoroutineScope()
     fun runAction(showProgress: Boolean = true, action: suspend () -> Unit) {
         if (busy || assistantUpdating) return
@@ -213,7 +216,7 @@ internal fun GongduLookRoom(conversationId: String, onNavigateBack: () -> Unit) 
     GongduWaterBackdrop {
         Scaffold(
             containerColor = Color.Transparent,
-            topBar = { RoomHeader("一起逛", "小红书 · 一起看，也一起聊", connected, onNavigateBack) },
+            topBar = { RoomHeader("一起逛", "小红书 · 一起看，也一起聊", displayConnected, onNavigateBack) },
         ) { padding ->
             Column(Modifier.fillMaxSize().padding(padding)) {
                 RoomTabs(
@@ -303,7 +306,7 @@ internal fun GongduLookRoom(conversationId: String, onNavigateBack: () -> Unit) 
                         },
                     )
                     else -> GongduSetup(
-                        config, status, connected, login, busy,
+                        config, displayStatus, displayConnected, login, busy,
                         assistantEnabled = assistantId?.let { aid ->
                             settings.assistants.any { it.id == aid && setting.serverId in it.mcpServers }
                         } == true,
@@ -319,7 +322,17 @@ internal fun GongduLookRoom(conversationId: String, onNavigateBack: () -> Unit) 
                                 message = "配置已保存，连接后可扫码登录"
                             }
                         },
-                        onConnect = { runAction { repo.connect(); login = repo.loginStatus() } },
+                        onConnect = {
+                            runAction {
+                                connecting = true
+                                try {
+                                    repo.connect()
+                                    login = repo.loginStatus()
+                                } finally {
+                                    connecting = false
+                                }
+                            }
+                        },
                         onQr = { runAction { qr = repo.loginQrCode() } },
                         onLoginStatus = { runAction { login = repo.loginStatus() } },
                     )

@@ -148,31 +148,19 @@ internal class ChatToolBuilder(
                 },
             )
         }
-        // Only configured, named read-only memory retrieval endpoints belong to the light tier.
-        mcpManager.getAllAvailableTools(assistant)
-            .filter { (_, tool) -> tool.name in setOf("breath_search", "search_memory", "search_memories") }
-            .sortedBy { (serverId, tool) -> "$serverId/${tool.name}" }
-            .take(2)
-            .forEach { (serverId, tool) ->
-                add(
-                    Tool(
-                        name = ToolNaming.buildMcpToolName(serverId, tool.name),
-                        description = tool.description ?: "Search configured memories",
-                        legacyNames = ToolNaming.legacyMcpToolNames(serverId, tool.name),
-                        parameters = { tool.inputSchema },
-                        needsApproval = tool.needsApproval,
-                        execute = {
-                            mcpManager.callToolForModel(
-                                serverId,
-                                tool.name,
-                                if (it is JsonObject) it else normalizeMcpArguments(it),
-                                assistant.id,
-                            )
-                        },
-                    ),
-                )
-            }
     }
+
+    suspend fun buildProactivePluginTools(
+        conversation: Conversation,
+        turnImageScope: TurnImageScope? = null,
+    ): List<Tool> = pluginToolProvider.getTools(
+        recentMessages = turnImageScope?.baseMessages ?: conversation.currentMessages,
+        conversationId = conversation.id.toString(),
+        turnImageScope = turnImageScope,
+    )
+
+    fun buildProactiveLightSearchTools(settings: Settings): List<Tool> =
+        if (settings.enableWebSearch) createSearchTools(settings).toList() else emptyList()
 
     suspend fun buildAvailableTools(
         settings: Settings,

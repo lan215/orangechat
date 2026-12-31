@@ -279,6 +279,7 @@ class FilesManager(
     fun deleteProactiveActivities(assistantId: kotlin.uuid.Uuid, conversationId: kotlin.uuid.Uuid) {
         me.rerere.rikkahub.data.service.ProactiveRunArchive(context, assistantId.toString(), conversationId.toString()).deleteScope()
         me.rerere.rikkahub.data.service.ProactiveActivityStore(context, assistantId.toString(), conversationId.toString()).clear()
+        me.rerere.rikkahub.data.service.ProactiveMemoStore(context, assistantId.toString(), conversationId.toString()).clear()
     }
 
     fun deleteChatFiles(uris: List<Uri>) {

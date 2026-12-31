@@ -50,12 +50,165 @@ internal fun proactiveToolDetail(call: UIMessagePart.Tool): ProactiveToolDetail 
 
 internal fun proactiveRunToolDetails(messages: List<UIMessage>, runIds: Set<kotlin.uuid.Uuid>): List<ProactiveToolDetail> =
     messages.filter { it.id in runIds }.flatMap { it.getTools() }
-        .distinctBy { it.toolCallId }.take(MAX_PROACTIVE_TOOL_ACTIONS).map(::proactiveToolDetail)
+        .distinctBy { it.toolCallId }.take(PROACTIVE_MAX_ACTIVITY_DETAILS).map(::proactiveToolDetail)
 
-/** Only the final contact message belongs in chat; intermediate tools remain in activity records. */
-internal fun proactiveContactMessage(message: UIMessage, text: String): UIMessage = message.copy(
-    parts = listOf(UIMessagePart.Text(text)) + message.parts.filterIsInstance<UIMessagePart.Image>(),
-)
+/**
+ * Merge every assistant turn produced during this proactive wake into one chat message,
+ * preserving reasoning and executed tool cards (inputs + outputs) in chronological order so
+ * both the user and future turns retain full memory of what happened (e.g. games played).
+ */
+internal fun buildProactivePublishedMessage(
+    finalMessages: List<UIMessage>,
+    runMessageIds: Set<kotlin.uuid.Uuid>,
+    finalMessage: UIMessage,
+    replyText: String,
+    postcardImages: List<UIMessagePart.Image> = emptyList(),
+): UIMessage {
+    val orderedById = linkedMapOf<kotlin.uuid.Uuid, UIMessage>()
+    finalMessages.forEach { msg ->
+        if (msg.role == MessageRole.ASSISTANT && msg.id in runMessageIds) {
+            orderedById[msg.id] = msg
+        }
+    }
+    orderedById[finalMessage.id] = finalMessage
+    val runTurns = orderedById.values.toList()
+    val lastIndex = runTurns.lastIndex
+
+    val mergedParts = mutableListOf<UIMessagePart>()
+    val seenToolCallIds = hashSetOf<String>()
+
+    fun appendToolIfNew(tool: UIMessagePart.Tool) {
+        if (!tool.isExecuted) return
+        if (tool.toolCallId.isBlank() || seenToolCallIds.add(tool.toolCallId)) {
+            mergedParts += tool
+        }
+    }
+
+    runTurns.forEachIndexed { index, turn ->
+        if (index < lastIndex) {
+            turn.parts.forEach { part ->
+                when (part) {
+                    is UIMessagePart.Reasoning -> if (part.reasoning.isNotBlank()) mergedParts += part
+                    is UIMessagePart.Tool -> appendToolIfNew(part)
+                    is UIMessagePart.Image,
+                    is UIMessagePart.Audio,
+                    is UIMessagePart.VoiceMessage,
+                    is UIMessagePart.Video,
+                    is UIMessagePart.Document -> mergedParts += part
+                    else -> Unit
+                }
+            }
+        } else {
+            var visibleTextWritten = false
+            turn.parts.forEach { part ->
+                when (part) {
+                    is UIMessagePart.Reasoning -> if (part.reasoning.isNotBlank()) mergedParts += part
+                    is UIMessagePart.Tool -> appendToolIfNew(part)
+                    is UIMessagePart.Text -> {
+                        if (!visibleTextWritten && replyText.isNotBlank()) {
+                            visibleTextWritten = true
+                            mergedParts += part.copy(text = replyText)
+                        }
+                    }
+                    is UIMessagePart.Image,
+                    is UIMessagePart.Audio,
+                    is UIMessagePart.VoiceMessage,
+                    is UIMessagePart.Video,
+                    is UIMessagePart.Document -> mergedParts += part
+                    else -> Unit
+                }
+            }
+            if (!visibleTextWritten && replyText.isNotBlank()) {
+                mergedParts += UIMessagePart.Text(replyText)
+            }
+        }
+    }
+
+    // Deduplicate postcard attachments against both top-level images and single-image tool outputs
+    // that ChatMessageCot already renders as a standalone image below the tool bar.
+    val displayedImageUrls = hashSetOf<String>()
+    mergedParts.forEach { part ->
+        when (part) {
+            is UIMessagePart.Image -> if (part.url.isNotBlank()) displayedImageUrls += part.url
+            is UIMessagePart.Tool -> {
+                val toolImages = part.output.filterIsInstance<UIMessagePart.Image>()
+                    .filter { it.url.isNotBlank() && !it.url.startsWith("data:image/") }
+                if (toolImages.size == 1) {
+                    displayedImageUrls += toolImages.single().url
+                }
+            }
+            else -> Unit
+        }
+    }
+    postcardImages.forEach { img ->
+        if (img.url.isNotBlank() && displayedImageUrls.add(img.url)) {
+            mergedParts += img
+        }
+    }
+
+    val mergedAnnotations = runTurns.flatMap { it.annotations }.distinct()
+    return finalMessage.copy(
+        parts = mergedParts,
+        annotations = mergedAnnotations,
+    )
+}
+
+/**
+ * Safeguard against commit-payload overflow on long multi-step runs:
+ * if the serialized message exceeds [maxBytes], compact oversized text outputs inside tool cards
+ * (oldest tools first) while preserving every tool card, media reference, and the full reply text.
+ * Full uncompacted tool outputs remain durable in [ProactiveRunArchive].
+ */
+internal fun fitProactiveCommitBudget(
+    message: UIMessage,
+    archiveRunId: String,
+    maxBytes: Int = ProactiveTaskStore.PROACTIVE_COMMIT_MAX_BYTES,
+): UIMessage {
+    fun encodedBytes(candidate: UIMessage): Int =
+        me.rerere.rikkahub.utils.JsonInstant.encodeToString(listOf(candidate)).toByteArray(Charsets.UTF_8).size
+
+    if (encodedBytes(message) <= maxBytes) return message
+
+    val notice = "\n…（完整工具输出已存入活动档案，可用 activity_history(action=\"detail\", run_id=\"$archiveRunId\") 查看）"
+    fun compactTool(tool: UIMessagePart.Tool, maxTextChars: Int, maxInputChars: Int): UIMessagePart.Tool {
+        val compactedInput = if (tool.input.length > maxInputChars) {
+            tool.input.take(maxInputChars) + "…(truncated)"
+        } else {
+            tool.input
+        }
+        val compactedOutput = tool.output.map { part ->
+            if (part is UIMessagePart.Text && part.text.length > maxTextChars) {
+                part.copy(text = part.text.take(maxTextChars) + notice)
+            } else {
+                part
+            }
+        }
+        return tool.copy(input = compactedInput, output = compactedOutput)
+    }
+
+    // Pass 1: trim oversized tool outputs from oldest tool forward to 1,500 chars.
+    var parts = message.parts.toMutableList()
+    for (i in parts.indices) {
+        val part = parts[i]
+        if (part is UIMessagePart.Tool) {
+            val compacted = compactTool(part, maxTextChars = 1_500, maxInputChars = 4_000)
+            if (compacted != part) {
+                parts[i] = compacted
+                val candidate = message.copy(parts = parts)
+                if (encodedBytes(candidate) <= maxBytes) return candidate
+            }
+        }
+    }
+
+    // Pass 2: aggressive compaction on all tool outputs/inputs if still above maxBytes.
+    for (i in parts.indices) {
+        val part = parts[i]
+        if (part is UIMessagePart.Tool) {
+            parts[i] = compactTool(part, maxTextChars = 400, maxInputChars = 600)
+        }
+    }
+    return message.copy(parts = parts)
+}
 
 internal fun claimProactiveActivities(
     records: List<ProactiveActivity>, ids: Set<String>, userId: String,
@@ -103,7 +256,7 @@ internal fun groupProactiveActivities(records: List<ProactiveActivity>): List<Pr
         group.forEach { record -> record.toolDetails.forEach { details[it.callId] = it } }
         summary.copy(
             note = summary.note.ifBlank { group.lastOrNull { it.note.isNotBlank() }?.note.orEmpty() },
-            toolDetails = details.values.take(MAX_PROACTIVE_TOOL_ACTIONS),
+            toolDetails = details.values.take(PROACTIVE_MAX_ACTIVITY_DETAILS),
         )
     }.sortedBy { it.timestamp }
 

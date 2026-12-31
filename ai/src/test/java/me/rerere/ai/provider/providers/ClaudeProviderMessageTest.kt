@@ -428,6 +428,28 @@ class ClaudeProviderMessageTest {
         assertEquals("medium", effortFor("claude-sonnet-4-6", ReasoningLevel.MEDIUM))
     }
 
+    @Test
+    fun `consecutive assistant messages with proactive tool cards merge so roles strictly alternate`() {
+        val messages = listOf(
+            UIMessage.user("我去睡了"),
+            UIMessage.assistant("晚安"),
+            UIMessage(
+                role = MessageRole.ASSISTANT,
+                parts = listOf(
+                    createExecutedTool("game-1", "play_game", """{"move":"A1"}""", "你赢了"),
+                    UIMessagePart.Text("刚刚玩了一把游戏！"),
+                ),
+            ),
+            UIMessage.user("好玩吗"),
+        )
+        val result = invokeBuildMessages(messages)
+        val roles = result.map { it.jsonObject["role"]!!.jsonPrimitive.content }
+        assertEquals(listOf("user", "assistant", "user", "assistant", "user"), roles)
+        val firstAssistantContent = result[1].jsonObject["content"]!!.jsonArray
+        assertTrue(firstAssistantContent.any { it.jsonObject["text"]?.jsonPrimitive?.content == "晚安" })
+        assertTrue(firstAssistantContent.any { it.jsonObject["type"]?.jsonPrimitive?.content == "tool_use" })
+    }
+
     private fun createExecutedTool(
         callId: String,
         name: String,

@@ -709,9 +709,9 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
         supportsAudio: Boolean,
     ): JsonArray {
         return buildJsonArray {
-            messages
-                .filter { it.role != MessageRole.SYSTEM && it.isValidToUpload() }
-                .forEachIndexed { messageIndex, original ->
+            mergeConsecutiveAssistantMessages(
+                messages.filter { it.role != MessageRole.SYSTEM && it.isValidToUpload() }
+            ).forEachIndexed { messageIndex, original ->
                     // Old/imported records may lack IDs. Give each occurrence a stable,
                     // request-only identity shared by its call and result; never match by name.
                     val message = original.copy(parts = original.parts.mapIndexed { partIndex, part ->

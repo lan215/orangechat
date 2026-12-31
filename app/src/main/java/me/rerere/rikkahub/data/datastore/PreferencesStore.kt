@@ -388,8 +388,8 @@ class SettingsStore(
                 },
                 launchCount = preferences[LAUNCH_COUNT] ?: 0,
                 systemToolsSetting = preferences.readPlaintextOrMigrate(SYSTEM_TOOLS_SETTING, SystemToolsSetting()) { JsonInstant.decodeFromString(it) },
-                proactiveMessageSetting = preferences.readCachedJson(PROACTIVE_MESSAGE_SETTING, ProactiveMessageSetting()) {
-                    JsonInstant.decodeFromString(it)
+                proactiveMessageSetting = preferences.readCachedJson(PROACTIVE_MESSAGE_SETTING, ProactiveMessageSetting()) { raw ->
+                    migrateLegacyProactiveMessageSetting(raw, JsonInstant.decodeFromString(raw))
                 },
                 keepAliveEnabled = preferences[KEEP_ALIVE_ENABLED] == true,
                 externalMemories = emptyList(),

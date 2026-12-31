@@ -47,21 +47,43 @@ class ProactivePolicyTest {
         assertTrue(useFullProactiveTools(setting.copy(fullToolChancePercent = 100), 99))
     }
 
-    @Test fun `default migration does not enable timeline access`() {
-        val old = kotlinx.serialization.json.Json.decodeFromString<ProactiveMessageSetting>("{\"enabled\":true}")
-        assertFalse(old.includeAppTimeline)
-        assertFalse(old.allowProactiveAppUsage)
-        assertEquals(20, old.fullToolChancePercent)
-        assertFalse(old.toolsOnEveryWakeup)
-        assertFalse(useFullProactiveTools(old, 99))
-        assertTrue(useFullProactiveTools(old.copy(toolsOnEveryWakeup = true), 99))
-        assertNull(old.backgroundMcpServerId)
+    @Test fun `default settings enable full tools and keep timeline opt-in`() {
+        val decoded = kotlinx.serialization.json.Json.decodeFromString<ProactiveMessageSetting>("{\"enabled\":true}")
+        assertFalse(decoded.includeAppTimeline)
+        assertFalse(decoded.allowProactiveAppUsage)
+        assertEquals(20, decoded.fullToolChancePercent)
+        assertTrue(decoded.toolsOnEveryWakeup)
+        assertTrue(useFullProactiveTools(decoded, 99))
+        assertFalse(useFullProactiveTools(decoded.copy(toolsOnEveryWakeup = false), 99))
+        assertEquals(200, decoded.globalPolicy.dailyModelTurnLimit)
+        assertNull(decoded.backgroundMcpServerId)
     }
 
-    @Test fun `background execution cannot bypass configured approval`() {
-        assertFalse(canExecuteProactiveTool(needsApproval = true, forceConfirm = false, autoApprove = false))
-        assertFalse(canExecuteProactiveTool(needsApproval = false, forceConfirm = true, autoApprove = false))
-        assertTrue(canExecuteProactiveTool(needsApproval = false, forceConfirm = false, autoApprove = false))
-        assertTrue(canExecuteProactiveTool(needsApproval = true, forceConfirm = true, autoApprove = true))
+    @Test fun `legacy persisted settings migrate once to 200 daily turns and full tools`() {
+        val legacyJson = """{"enabled":true,"toolsOnEveryWakeup":false,"globalPolicy":{"dailyModelTurnLimit":40}}"""
+        val decoded = kotlinx.serialization.json.Json.decodeFromString<ProactiveMessageSetting>(legacyJson)
+        val migrated = me.rerere.rikkahub.data.datastore.migrateLegacyProactiveMessageSetting(legacyJson, decoded)
+        assertTrue(migrated.toolsOnEveryWakeup)
+        assertEquals(200, migrated.globalPolicy.dailyModelTurnLimit)
+        assertEquals(2, migrated.toolPolicyVersion)
+
+        // Once migrated to toolPolicyVersion=2, an explicit user opt-out stays respected.
+        val v2Json = """{"enabled":true,"toolsOnEveryWakeup":false,"toolPolicyVersion":2,"globalPolicy":{"dailyModelTurnLimit":40}}"""
+        val v2Decoded = kotlinx.serialization.json.Json.decodeFromString<ProactiveMessageSetting>(v2Json)
+        val v2Result = me.rerere.rikkahub.data.datastore.migrateLegacyProactiveMessageSetting(v2Json, v2Decoded)
+        assertFalse(v2Result.toolsOnEveryWakeup)
+        assertEquals(40, v2Result.globalPolicy.dailyModelTurnLimit)
+    }
+
+    @Test fun `proactive tool policy blocks foreground HITL and high-risk system control only`() {
+        for (blocked in listOf("ask_user", "request_voice_call", "verify_fingerprint", "tap", "take_screenshot",
+            "ssh_exec", "app_lock", "read_sms", "set_torch", "camera_capture", "share")) {
+            assertFalse(blocked, canExecuteProactiveTool(blocked))
+        }
+        for (allowed in listOf("generate_image", "text_to_speech", "get_app_usage", "memory_tool",
+            "local_moments_list", "schedule_proactive_wakeup", "activity_history",
+            "mcp_0123456789abcdef_share", "plg_0123456789abcdef_tap")) {
+            assertTrue(allowed, canExecuteProactiveTool(allowed))
+        }
     }
 }

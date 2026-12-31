@@ -194,7 +194,7 @@ class ProactiveMessageServiceIntegrationTest {
     private suspend fun awaitBody(target: Target, body: String = "body:${target.model.modelId}") {
         awaitCondition("Room must contain the provider body for ${target.assistant.name}") {
             repository.getConversationById(target.conversation.id)?.currentMessages?.any {
-                it.role == MessageRole.ASSISTANT && it.toText() == body
+                it.role == MessageRole.ASSISTANT && it.toText().trim() == body
             } == true
         }
     }
@@ -218,31 +218,55 @@ class ProactiveMessageServiceIntegrationTest {
         else -> this
     }
 
-    @Test fun batchedToolsPublishOneContactAndArchiveOneRunWithEightActions() = runBlocking {
+    @Test fun batchedToolsRunPastOldEightCapEvenWithForceConfirmAndKeepToolCardsInChat() = runBlocking {
         val target = installTargets(1).single()
         enableWakeupTools(target)
+        // Even with foreground forceConfirmToolCalls=true, proactive runs execute allowed tools directly.
+        settings.update { it.copy(forceConfirmToolCalls = true, autoApproveAllTools = false) }
         var observedResults = emptyList<UIMessagePart.Tool>()
         provider.respond = { messages, params ->
-            if (provider.requests.size == 1) {
-                assertTrue(params.tools.any { it.name == "schedule_proactive_wakeup" })
-                UIMessage(role = MessageRole.ASSISTANT, parts = listOf(UIMessagePart.Text("checking appointments")) +
-                    (1..9).map { UIMessagePart.Tool("call-$it", "schedule_proactive_wakeup", """{"action":"cancel"}""") })
-            } else {
-                observedResults = messages.flatMap { it.getTools() }
-                assertTrue(params.tools.isEmpty())
-                UIMessage.assistant("[NOTE:核对了约定]\n[CONTACT] 我回来啦。")
+            when (provider.requests.size) {
+                1 -> {
+                    val names = params.tools.map { it.name }.toSet()
+                    assertTrue("schedule_proactive_wakeup" in names)
+                    assertTrue("activity_history" in names)
+                    assertTrue("proactive_memo" in names)
+                    assertTrue("generate_image" in names)
+                    assertTrue("write_files" in names)
+                    assertFalse("ask_user" in names)
+                    assertFalse("request_voice_call" in names)
+                    UIMessage(role = MessageRole.ASSISTANT, parts = listOf(UIMessagePart.Text("recording game steps")) +
+                        (1..10).map {
+                            UIMessagePart.Tool("call-$it", "proactive_memo", """{"action":"add","title":"探索任务-$it"}""")
+                        })
+                }
+                2 -> {
+                    assertTrue(params.tools.any { it.name == "schedule_proactive_wakeup" })
+                    UIMessage(role = MessageRole.ASSISTANT, parts = listOf(
+                        UIMessagePart.Tool("call-11", "schedule_proactive_wakeup", """{"action":"cancel"}"""),
+                    ))
+                }
+                else -> {
+                    observedResults = messages.flatMap { it.getTools() }
+                    UIMessage.assistant("[NOTE:玩了11步]\n[TODO:下次继续去森林]\n[CONTACT] 我回来啦。")
+                }
             }
         }
         trigger()
         awaitBody(target, "我回来啦。")
         val saved = repository.getConversationById(target.conversation.id)!!
+        // Merged into ONE single assistant bubble while preserving all 11 executed tool cards!
         assertEquals(target.conversation.currentMessages.size + 1, saved.currentMessages.size)
-        assertTrue(saved.currentMessages.last().getTools().isEmpty())
-        assertEquals(8, observedResults.count { it.output.filterIsInstance<UIMessagePart.Text>().any { p -> p.text.contains("已取消") } })
-        assertTrue(observedResults.any { it.output.filterIsInstance<UIMessagePart.Text>().any { p -> p.text.contains("8次工具行动上限") } })
+        val published = saved.currentMessages.last()
+        assertEquals("我回来啦。", published.toText().trim())
+        assertEquals(11, published.getTools().size)
+        assertTrue(published.getTools().all { it.isExecuted })
+        assertEquals(11, observedResults.size)
         val records = ProactiveActivityStore(app, target.assistant.id.toString(), target.conversation.id.toString()).snapshot()
-        assertEquals(8, records.single { it.outcome == "决定发送主动消息" }.toolDetails.size)
-        assertEquals(2, provider.requests.size)
+        assertEquals(11, records.single { it.outcome == "决定发送主动消息" }.toolDetails.size)
+        val memos = ProactiveMemoStore(app, target.assistant.id.toString(), target.conversation.id.toString()).openMemos()
+        assertTrue(memos.any { it.title == "下次继续去森林" })
+        assertEquals(3, provider.requests.size)
     }
 
     @Test fun silentToolActivityPersistsDetailsWithoutChatMessageOrFollowupIncrement() = runBlocking {
@@ -301,16 +325,20 @@ class ProactiveMessageServiceIntegrationTest {
         assertEquals(1, store.snapshot().single { it.note == "活动完成但联系额度已用完" }.toolDetails.size)
     }
 
-    @Test fun deletingConversationClearsItsArchiveWhileUndoKeepsIt() = runBlocking {
+    @Test fun deletingConversationClearsItsArchiveAndMemosWhileUndoKeepsThem() = runBlocking {
         val target = installTargets(1).single()
         fun archive() = ProactiveRunArchive(app, target.assistant.id.toString(), target.conversation.id.toString())
+        fun memos() = ProactiveMemoStore(app, target.assistant.id.toString(), target.conversation.id.toString())
         archive().finish("remember-this-run", "silent", "在河边散步")
+        memos().add("下次再去河边看海鸥")
         val snapshot = chat.deleteConversation(target.conversation, retainAttachments = true)
         chat.restoreConversation(snapshot)
         repository.releaseDeletedConversationAttachments(snapshot)
         assertTrue(archive().recentSummary().contains("在河边散步"))
+        assertEquals(1, memos().openMemos().size)
         chat.deleteConversation(snapshot)
         assertEquals("", archive().recentSummary())
+        assertTrue(memos().openMemos().isEmpty())
     }
 
     @Test fun legacyStartupPreservesWaitAndFirstAutomaticDrainMigratesItBeforeClaim() = runBlocking {

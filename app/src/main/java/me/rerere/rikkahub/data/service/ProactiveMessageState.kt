@@ -17,15 +17,18 @@ internal data class ProactiveDecision(
     val activityNote: String = "",
     val silentActivity: Boolean = false,
     val sharePostcard: Boolean = false,
+    val pendingTodos: List<String> = emptyList(),
 )
 
 internal fun limitProactiveContact(decision: ProactiveDecision, allowed: Boolean): ProactiveDecision =
     if (allowed) decision else decision.copy(message = "", shouldSend = false, shouldJump = false, sharePostcard = false)
 
 private val proactiveNoteRegex = Regex("(?m)^\\s*\\[NOTE[:：]([^\\r\\n]*?)]\\s*$")
+private val proactiveTodoRegex = Regex("(?m)^\\s*\\[TODO[:：]([^\\r\\n]*?)]\\s*$")
 private val proactivePostcardRegex = Regex("(?im)^[\\t ]*\\[POSTCARD][\\t ]*\\r?$")
 
-internal fun stripProactiveNotes(text: String): String = text.replace(proactiveNoteRegex, "").trim()
+internal fun stripProactiveNotes(text: String): String =
+    text.replace(proactiveNoteRegex, "").replace(proactiveTodoRegex, "").trim()
 
 internal fun parseProactiveDecision(rawText: String, jumpDetectedDuringStreaming: Boolean): ProactiveDecision {
     return parseProactiveDecision(
@@ -42,11 +45,16 @@ internal fun parseProactiveDecision(
     alwaysRespond: Boolean = false,
 ): ProactiveDecision {
     val note = proactiveNoteRegex.find(rawText)?.groupValues?.get(1)?.trim()?.take(240).orEmpty()
+    val pendingTodos = proactiveTodoRegex.findAll(rawText)
+        .mapNotNull { it.groupValues.getOrNull(1)?.trim()?.take(240)?.takeIf(String::isNotBlank) }
+        .distinct()
+        .take(5)
+        .toList()
     val sharePostcard = proactivePostcardRegex.containsMatchIn(rawText)
     val decisionText = stripProactiveNotes(rawText).replace(proactivePostcardRegex, "").trim()
     val explicitContact = Regex("^\\s*\\[CONTACT]", RegexOption.IGNORE_CASE).containsMatchIn(decisionText)
-    if (Regex("(?m)^\\s*\\[NOTE[:：]").containsMatchIn(decisionText)) {
-        return ProactiveDecision(message = "", shouldSend = false, shouldJump = false)
+    if (Regex("(?m)^\\s*\\[(?:NOTE|TODO)[:：]").containsMatchIn(decisionText)) {
+        return ProactiveDecision(message = "", shouldSend = false, shouldJump = false, pendingTodos = pendingTodos)
     }
     val finalLine = decisionText.lineSequence().lastOrNull { it.isNotBlank() }.orEmpty()
     // SILENT is an activity outcome, independent of the legacy "always reply" preference.
@@ -90,6 +98,7 @@ internal fun parseProactiveDecision(
         activityNote = note,
         silentActivity = silent,
         sharePostcard = sharePostcard && explicitContact && !silent && !pass && !stop && waitMatch == null && cleaned.isNotBlank(),
+        pendingTodos = pendingTodos,
     )
 }
 
