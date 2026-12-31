@@ -142,8 +142,18 @@ internal class ChatQueuedGenerationRunner(
                         val latestConversation = session.state.value
                         val assistant = settings.getAssistantOf(latestConversation)
                         if (assistant.groupMembers != null) {
-                            require(content.isNotEmpty() && content.all { it is UIMessagePart.Text } && interaction == null) {
+                            require(content.isNotEmpty() && content.all { it is UIMessagePart.Text }) {
                                 "群聊输入暂时只支持文字消息"
+                            }
+                            if (interaction != null) {
+                                val target = requireNotNull(checkedPatTarget(assistant, latestConversation.currentMessages,
+                                    settings.assistants, interaction)) { "拍一拍对象已经离开或关闭互动" }
+                                val expected = me.rerere.rikkahub.data.interaction.interactionText("你",
+                                    target.name.ifBlank { "AI" }, target.userInteractionAction.ifBlank { "拍了拍" },
+                                    target.userInteractionSuffix)
+                                require((content.singleOrNull() as? UIMessagePart.Text)?.text == expected) {
+                                    "头像互动设置已变化，请重试"
+                                }
                             }
                         }
                         val processedContent = if (interaction == null) {
@@ -156,6 +166,9 @@ internal class ChatQueuedGenerationRunner(
                             messageNodes = latestConversation.messageNodes + UIMessage(
                                 id = queued.id,
                                 groupAudience = assistant.audience(),
+                                groupMentionIds = if (assistant.groupMembers == null || interaction != null) emptyList()
+                                    else mentionedMembers(content.filterIsInstance<UIMessagePart.Text>().firstOrNull()?.text.orEmpty(),
+                                        mentionRoster(assistant, settings)),
                                 role = MessageRole.USER,
                                 parts = processedContent,
                                 annotations = listOfNotNull(interaction),

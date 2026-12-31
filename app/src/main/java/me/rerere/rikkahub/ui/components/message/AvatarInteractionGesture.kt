@@ -14,7 +14,13 @@ import kotlinx.coroutines.withContext
 /** Transform only the avatar drawing; the pulse never remeasures the surrounding chat layout. */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-internal fun avatarInteractionModifier(pulse: String?, onDoubleClick: (() -> Unit)?): Modifier {
+internal fun avatarInteractionModifier(pulse: String?, onDoubleClick: (() -> Unit)?): Modifier =
+    avatarInteractionModifier(pulse, onDoubleClick, null)
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+internal fun avatarInteractionModifier(pulse: String?, onDoubleClick: (() -> Unit)?,
+    onMention: (() -> Unit)?): Modifier {
     val initialPulse = remember { pulse }
     val rotation = remember { Animatable(0f) }
     LaunchedEffect(pulse) {
@@ -27,13 +33,15 @@ internal fun avatarInteractionModifier(pulse: String?, onDoubleClick: (() -> Uni
         }
     }
     val drawing = Modifier.graphicsLayer { rotationZ = rotation.value }
-    return if (onDoubleClick == null) {
+    return if (onDoubleClick == null && onMention == null) {
         drawing
     } else {
         drawing.combinedClickable(
             onClick = {},
             onDoubleClick = onDoubleClick,
-            onClickLabel = "双击头像互动",
+            onLongClick = onMention,
+            onLongClickLabel = if (onMention != null) "@ 这位成员" else null,
+            onClickLabel = if (onDoubleClick != null) "双击头像互动" else null,
         )
     }
 }

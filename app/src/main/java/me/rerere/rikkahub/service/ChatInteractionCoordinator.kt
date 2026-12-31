@@ -46,7 +46,10 @@ internal class ChatInteractionCoordinator(
         val session = getOrCreateSession(conversationId)
         if (session.isGenerating) return
         val settings = settingsStore.settingsFlow.value
-        val assistant = settings.getAssistantById(session.state.value.assistantId) ?: return
+        val owner = settings.getAssistantById(session.state.value.assistantId) ?: return
+        val assistant = if (owner.groupMembers != null) {
+            groupPatMember(owner, targetMessage, settings.assistants) ?: return
+        } else owner
         if (!assistant.enableAvatarInteractions) return
         if (session.state.value.currentMessages.none { it.id == targetMessage.id }) return
         val target = targetMessage.role

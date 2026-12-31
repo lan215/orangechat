@@ -118,6 +118,7 @@ import me.rerere.rikkahub.data.datastore.getAssistantById
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.interaction.MessageReaction
+import me.rerere.rikkahub.service.patNotice
 import me.rerere.rikkahub.data.interaction.avatarInteraction
 import me.rerere.rikkahub.data.interaction.withoutVideoCallCardMessages
 import me.rerere.rikkahub.service.ChatError
@@ -279,6 +280,7 @@ fun ChatList(
     reactionPresets: List<String> = emptyList(),
     onReact: ((UIMessage, String, String) -> Unit)? = null,
     onAvatarInteraction: ((UIMessage) -> Unit)? = null,
+    onMentionMember: ((Uuid) -> Unit)? = null,
     modifier: Modifier = Modifier,
     fixedTopInset: Dp? = null,
 ) {
@@ -327,6 +329,7 @@ fun ChatList(
             reactionPresets = reactionPresets,
             onReact = onReact,
             onAvatarInteraction = onAvatarInteraction,
+            onMentionMember = onMentionMember,
         )
     }
 }
@@ -366,6 +369,7 @@ private fun ChatListNormal(
     reactionPresets: List<String> = emptyList(),
     onReact: ((UIMessage, String, String) -> Unit)? = null,
     onAvatarInteraction: ((UIMessage) -> Unit)? = null,
+    onMentionMember: ((Uuid) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val loadingState by rememberUpdatedState(loading)
@@ -520,13 +524,16 @@ private fun ChatListNormal(
                 it.role == MessageRole.ASSISTANT && it.id.toString() in seenMessageIds
             }.map { it.id }
         }
-        val avatarEvent = conversation.currentMessages.lastOrNull { it.avatarInteraction() != null }
+        val avatarEvent = conversation.currentMessages.lastOrNull { line ->
+            line.avatarInteraction() != null || line.groupReceipts.any { it.patNotice() != null }
+        }
+        val groupAnchor = avatarEvent?.groupReceipts?.lastOrNull { it.patNotice() != null }?.args
         val avatarTargetRole = if (avatarEvent?.avatarInteraction()?.target == "user") {
             MessageRole.USER
         } else {
             MessageRole.ASSISTANT
         }
-        val avatarTargetId = avatarEvent?.avatarInteraction()?.targetMessageId ?: displayNodes.lastOrNull {
+        val avatarTargetId = groupAnchor ?: avatarEvent?.avatarInteraction()?.targetMessageId ?: displayNodes.lastOrNull {
             it.currentMessage.role == avatarTargetRole && it.currentMessage.avatarInteraction() == null
         }?.currentMessage?.id?.toString()
         val interactionAssistant = settings.getAssistantById(conversation.assistantId)
@@ -612,10 +619,18 @@ private fun ChatListNormal(
                                 } else {
                                     null
                                 },
-                                onAvatarInteraction = if (!loading && interactionAssistant?.enableAvatarInteractions == true) {
-                                    onAvatarInteraction
-                                } else {
-                                    null
+                                onMention = node.currentMessage.groupSpeaker?.takeIf {
+                                    it in interactionAssistant?.groupMembers.orEmpty() && !selecting
+                                }?.let { id -> onMentionMember?.let { callback -> { callback(id) } } },
+                                onAvatarInteraction = when {
+                                    loading || selecting -> null
+                                    interactionAssistant == null -> null
+                                    interactionAssistant.groupMembers != null -> if (
+                                        me.rerere.rikkahub.service.groupPatMember(interactionAssistant,
+                                            node.currentMessage, settings.assistants) != null
+                                    ) onAvatarInteraction else null
+                                    interactionAssistant.enableAvatarInteractions -> onAvatarInteraction
+                                    else -> null
                                 },
                                 avatarPulse = if (node.currentMessage.id.toString() == avatarTargetId) {
                                     avatarEvent?.id?.toString()

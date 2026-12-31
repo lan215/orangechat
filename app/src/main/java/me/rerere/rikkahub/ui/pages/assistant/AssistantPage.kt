@@ -95,7 +95,7 @@ fun AssistantPage(vm: AssistantVM = koinViewModel()) {
     var chooseKind by remember { mutableStateOf(false) }
     var creatingGroup by remember { mutableStateOf(false) }
     if (creatingGroup) GroupMembersDialog(
-        available = settings.assistants, original = null,
+        available = settings.assistants, original = null, providers = settings.providers,
         dismiss = { creatingGroup = false },
         save = { vm.addAssistant(it); creatingGroup = false },
     )

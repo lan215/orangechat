@@ -6,6 +6,7 @@
 
 package me.rerere.rikkahub.ui.components.message
 
+import me.rerere.rikkahub.service.patNotice
 import me.rerere.rikkahub.data.interaction.withoutVideoCallTranscriptText
 import me.rerere.rikkahub.data.interaction.withoutJumpControl
 import me.rerere.rikkahub.utils.quotedBubbleSelection
@@ -101,6 +102,7 @@ fun ChatMessage(
     hasUserRead: Boolean? = null,
     hideVideoCallTranscriptText: Boolean = false,
     showGroupRecords: Boolean = false,
+    onMention: (() -> Unit)? = null,
 ) {
     val sourceMessage = node.messages[node.selectIndex]
     val renderedMessage = me.rerere.rikkahub.data.ai.transformers.interactionTranscript(sourceMessage, streaming = loading).withoutJumpControl().let { original ->
@@ -137,6 +139,7 @@ fun ChatMessage(
     val avatarGesture = avatarInteractionModifier(
         avatarPulse,
         onAvatarInteraction?.let { callback -> { callback(message) } },
+        onMention = onMention,
     )
     val settings = LocalDisplaySettings.current
     val everyday = settings.chatDisplayMode == ChatDisplayMode.EVERYDAY
@@ -243,6 +246,12 @@ fun ChatMessage(
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         records.forEachIndexed { index, receipt ->
+            val notice = receipt.patNotice()
+            if (notice != null) {
+                Text(notice, Modifier.fillMaxWidth().padding(vertical = 6.dp), textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.labelMedium, color = colorScheme.onSurfaceVariant)
+                return@forEachIndexed
+            }
             var expanded by remember(sourceMessage.id, index) { mutableStateOf(false) }
             val mode = when (receipt.visibility) {
                 "public" -> "公开"

@@ -8,6 +8,10 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import me.rerere.ai.core.MessageRole
+import me.rerere.ai.core.InputSchema
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import me.rerere.rikkahub.data.interaction.interactionText
 import me.rerere.ai.core.Tool
 import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.Model
@@ -30,6 +34,55 @@ import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.utils.JsonInstant
 import kotlin.uuid.Uuid
 
+internal const val GROUP_PAT = "local:group_avatar"
+private const val PAT_TOOL = "avatar_interaction"
+
+// Actor identity and both halves of the notice come from local settings, not model prose.
+internal fun groupPatText(actor: Assistant, target: Assistant?, userName: String): String {
+    require(actor.groupMembers == null && actor.enableAvatarInteractions)
+    require(target == null || (target.id != actor.id && target.groupMembers == null && target.enableAvatarInteractions))
+    return interactionText(actor.name.ifBlank { "角色 ${actor.id.toString().take(6)}" },
+        target?.name?.ifBlank { "角色 ${target.id.toString().take(6)}" } ?: userName.ifBlank { "用户" },
+        if (target == null) actor.assistantInteractionAction.ifBlank { "拍了拍" }
+        else target.userInteractionAction.ifBlank { "拍了拍" },
+        target?.userInteractionSuffix ?: actor.assistantInteractionSuffix)
+}
+
+internal fun GroupReceipt.patNotice(): String? {
+    if (source != GROUP_PAT || state != "done") return null
+    return (output.singleOrNull() as? UIMessagePart.Text)?.text
+}
+
+private fun ChatService.groupAvatarTool(group: Assistant, actor: Assistant, snapshot: Settings): Tool {
+    val targets = linkedMapOf<String, Assistant?>("user" to null)
+    val names = mutableListOf("user=用户")
+    for ((index, id) in group.groupMembers.orEmpty().withIndex()) {
+        val target = snapshot.getAssistantById(id) ?: continue
+        if (id == actor.id || !target.enableAvatarInteractions || target.groupMembers != null) continue
+        val token = "member_${index + 1}"
+        targets[token] = target
+        names.add("$token=${target.name.ifBlank { "角色 ${id.toString().take(6)}" }}")
+    }
+    return Tool(name = PAT_TOOL,
+        description = "群内公开拍一拍，目标：${names.joinToString("、")}。只传目标代号，每次发言最多一次。动作与后缀由角色卡提供，不要在正文重复。",
+        parameters = { InputSchema.Obj(properties = buildJsonObject {
+            put("target", buildJsonObject {
+                put("type", "string")
+                put("enum", JsonArray(targets.keys.map { JsonPrimitive(it) }))
+            })
+        }, required = listOf("target")) },
+        execute = { raw ->
+            val args = raw as JsonObject
+            val token = (args["target"] as? JsonPrimitive)?.content ?: error("未选择拍一拍对象")
+            require(args.size == 1 && token in targets)
+            val target = targets[token]
+            val live = interactionSettings.settingsFlow.value
+            check(live.getAssistantById(group.id) == group && live.getAssistantById(actor.id) == actor)
+            if (target != null) check(target.id in group.groupMembers.orEmpty() && live.getAssistantById(target.id) == target)
+            listOf(UIMessagePart.Text(groupPatText(actor, target, live.displaySetting.userNickname)))
+        })
+}
+
 private const val GALLERY = "com.orangechat.plugin.photo-gallery"
 private const val DRAW = "com.xinxin.plugin.suanbohe-draw-vision"
 private const val STICKER = "com.orangechat.plugin.sticker"
@@ -40,6 +93,7 @@ internal fun groupMcpKey(group: Assistant, speaker: Uuid, server: Uuid): String 
 internal fun groupPluginKey(id: String) = "plugin:$id"
 
 internal fun groupSource(group: Assistant, actor: Assistant, name: String): String? {
+    if (name == PAT_TOOL) return GROUP_PAT
     // ToolNaming uses the same stable source namespace as the provider definitions.
     actor.mcpServers.singleOrNull { name.startsWith(ToolNaming.buildMcpToolName(it, "")) }
         ?.let { return groupMcpKey(group, actor.id, it) }
@@ -50,6 +104,7 @@ internal fun groupSource(group: Assistant, actor: Assistant, name: String): Stri
 }
 
 internal fun groupMode(group: Assistant, source: String?): String {
+    if (source == GROUP_PAT) return "public"
     if (source == null || source.isBlank()) return "private"
     return when (group.groupToolVisibility[source]) {
         "public" -> "public"
@@ -60,6 +115,7 @@ internal fun groupMode(group: Assistant, source: String?): String {
 
 private fun actionLabel(name: String): String = when (val raw = ToolNaming.toDisplayName(name)) {
     "search_memory", "search_memories", "breath_search" -> "查询记忆"
+    PAT_TOOL -> "拍一拍"
     "read_mail" -> "阅读邮件"
     "send_mail" -> "发送邮件"
     "list_mail" -> "查看邮件列表"
@@ -96,6 +152,10 @@ internal fun groupProjection(line: UIMessage, card: Assistant, actor: Assistant,
     if (line.role == MessageRole.ASSISTANT && line.groupSpeaker != null) {
         for (record in line.groupReceipts) {
             if (record.state != "done") continue
+            if (record.source == GROUP_PAT) {
+                if (!forAttachments) record.patNotice()?.let { projected.add(UIMessagePart.Text("[群内互动] $it")) }
+                continue
+            }
             val current = groupMode(card, record.source)
             val owner = mine && !forAttachments
             val allowed = if (owner) "public" else when {
@@ -203,7 +263,7 @@ internal fun groupPublicParts(text: String, images: List<UIMessagePart.Image>): 
 internal suspend fun ChatService.generateGroupReply(
     session: ConversationSession, group: Assistant, actor: Assistant, label: String, system: String,
     history: List<UIMessage>, attachments: List<UIMessage>, model: Model, provider: ProviderSetting,
-    api: Provider<ProviderSetting>, enabled: Boolean, retry: Boolean, validate: () -> Unit,
+    api: Provider<ProviderSetting>, enabled: Boolean, retry: Boolean, followUp: Boolean, validate: () -> Unit,
     checkpoint: suspend (List<GroupReceipt>) -> Unit,
 ): List<UIMessagePart> {
     val scope = interactionPlugins.groupImageScope(session.id.toString(), attachments)
@@ -223,7 +283,8 @@ internal suspend fun ChatService.generateGroupReply(
         checkTurn()
         val mcp = if (enabled) memberMcp(actor, snapshot) else emptyList()
         val plugins = if (enabled) interactionPlugins.groupTools(sharedPlugins, scope) else emptyList()
-        val tools = (mcp + plugins).groupBy { it.name }.values.mapNotNull { it.singleOrNull() }
+        val pats = if (enabled && actor.enableAvatarInteractions) listOf(groupAvatarTool(group, actor, snapshot)) else emptyList()
+        val tools = (mcp + plugins + pats).groupBy { it.name }.values.mapNotNull { it.singleOrNull() }
         tools.forEach { sources[it.name] = groupSource(group, actor, it.name) }
         val notice = if (tools.isEmpty()) "本轮未提供可用工具。" else
             "你本轮实际可调用的工具：${tools.joinToString("、") {
@@ -257,7 +318,7 @@ internal suspend fun ChatService.generateGroupReply(
                                 val draft = chunks.lastOrNull()
                                 if (draft != null && draft.getTools().isEmpty()) {
                                     val preview = draft.toText().trim().takeLast(220)
-                                    if (preview.isNotBlank()) session.processingStatus.value = "$label · $preview"
+                                    if (preview.isNotBlank() && !"[SKIP]".startsWith(preview)) session.processingStatus.value = "$label · $preview"
                                 }
                             }
                         }, updateIntervalMillis = 100L)
@@ -282,12 +343,21 @@ internal suspend fun ChatService.generateGroupReply(
                 if (!guard.claim(call, args)) return@execute refuse("重复调用或达到上限，未再次执行")
                 val display = ToolNaming.toDisplayName(tool.name)
                 val key = sources[tool.name]
+                if (key == GROUP_PAT && records.any { it.source == GROUP_PAT }) return@execute refuse("本次已经拍过了")
                 val policy = groupMode(group, key)
                 val pending = GroupReceipt(key.orEmpty(), policy, actionLabel(tool.name), args.toString(), emptyList(), "started")
-                val confirm = retry || (!snapshot.autoApproveAllTools && (snapshot.forceConfirmToolCalls || tool.needsApproval))
+                val confirm = retry || (followUp && tool in mcp) || (!snapshot.autoApproveAllTools && (snapshot.forceConfirmToolCalls || tool.needsApproval))
                 if (confirm) {
-                    val warning = if (retry) "重新生成可能重复之前的操作。\n" else ""
-                    val source = if (tool in mcp) tool.description.substringBefore(" · ") else "共享插件"
+                    val warning = when {
+                        retry -> "重新生成可能重复之前的操作。\n"
+                        followUp -> "自由接话中的工具请求，请注意是否重复。\n"
+                        else -> ""
+                    }
+                    val source = when {
+                        tool in pats -> tool.description
+                        tool in mcp -> tool.description.substringBefore(" · ")
+                        else -> "共享插件"
+                    }
                     val share = when (policy) {
                         "public" -> "公开 · 参数与结果会发给其他成员的模型"
                         "action" -> "仅动作可见"
@@ -300,7 +370,7 @@ internal suspend fun ChatService.generateGroupReply(
                     }
                 }
                 checkTurn()
-                val current = if (tool in mcp) tool else {
+                val current = if (tool in mcp || tool in pats) tool else {
                     interactionPlugins.groupTools(sharedPlugins, scope).singleOrNull {
                         it.name == tool.name && it.description == tool.description &&
                             it.needsApproval == tool.needsApproval && it.parameters() == tool.parameters()
@@ -326,6 +396,20 @@ internal suspend fun ChatService.generateGroupReply(
                 records[records.lastIndex] = pending.copy(state = "done", output = output.filter {
                     it is UIMessagePart.Text || it is UIMessagePart.Image
                 })
+                if (key == GROUP_PAT) {
+                    // Persist only the resolved local message anchor for animation, not a replayable instruction.
+                    val token = (args["target"] as? JsonPrimitive)?.content.orEmpty()
+                    val index = token.removePrefix("member_").toIntOrNull()?.minus(1)
+                    val target = index?.let { group.groupMembers.orEmpty().getOrNull(it) }
+                    val originals = session.state.value.currentMessages.associateBy { it.id }
+                    val anchor = attachments.lastOrNull { line ->
+                        val original = originals[line.id]
+                        if (token == "user") line.role == MessageRole.USER &&
+                            original?.annotations?.none { it is me.rerere.ai.ui.UIMessageAnnotation.AvatarInteraction } == true
+                        else target != null && original?.groupSpeaker == target
+                    }
+                    records[records.lastIndex] = records.last().copy(args = anchor?.id?.toString().orEmpty())
+                }
                 checkpoint(records.toList())
                 val privateParts = output.filter { it is UIMessagePart.Text ||
                     (it is UIMessagePart.Image && Modality.IMAGE in model.inputModalities) }

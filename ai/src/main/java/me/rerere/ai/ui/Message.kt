@@ -57,6 +57,7 @@ data class UIMessage(
     val groupSpeaker: Uuid? = null,
     val groupSpeakerName: String? = null,
     val groupAudience: List<Uuid>? = null,
+    val groupMentionIds: List<Uuid> = emptyList(),
     val groupReceipts: List<GroupReceipt> = emptyList(),
 ) {
     private fun appendChunk(chunk: MessageChunk): UIMessage {

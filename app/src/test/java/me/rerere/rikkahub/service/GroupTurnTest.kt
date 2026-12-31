@@ -202,4 +202,124 @@ class GroupTurnTest {
         assertFalse(text.contains("HIDDEN"))
         assertTrue(text.contains("shown"))
     }
+
+    @Test fun plannerSeesOnlyCommonFinalTextNotReceiptsOrPortraits() {
+        val line = first.copy(groupReceipts = listOf(record("public"), record("private")),
+            parts = listOf(UIMessagePart.Text("public line"), UIMessagePart.Image("file:///secret.jpg"),
+                UIMessagePart.Tool("x", "lookup", "private arguments")))
+        val older = UIMessage.user("old epoch").copy(groupAudience = listOf(card.groupEpochs.getValue(a.id)))
+        val result = floorContext(card, listOf("A", "B"), listOf(UIMessage.user("private chat"), older, user, line))
+        assertTrue(result.contains("public line"))
+        assertTrue(result.contains("hi"))
+        for (marker in listOf("old epoch", "private", "secret.jpg", "ARG_MARK", "RESULT_MARK", "查看照片")) {
+            assertFalse(result.contains(marker))
+        }
+    }
+
+    @Test fun plannerWindowIsLimitedAndRotationUsesActualFirstSpeaker() {
+        val lines = (1..8).map { user.copy(parts = listOf(UIMessagePart.Text("line-$it"))) }
+        val result = floorContext(card, listOf("A", "B"), lines)
+        assertFalse(result.contains("line-2"))
+        assertTrue(result.contains("line-3") && result.contains("line-8"))
+        val second = first.copy(groupSpeaker = b.id, groupSpeakerName = "B")
+        assertEquals(1, previousOpener(listOf(user, second, first, user), card))
+        assertEquals(-1, previousOpener(listOf(user), card))
+    }
+
+    @Test fun v6DefaultsAndNewGroupSettingsRoundTrip() {
+        val old = Json.decodeFromString<Assistant>("{}")
+        assertEquals("fixed", old.groupOrder)
+        assertNull(old.groupPlannerId)
+        assertFalse(old.groupFreeReply || old.groupAllowSilence)
+        val edited = card.copy(groupPlannerId = Uuid.random(), groupOrder = "random", groupFreeReply = true,
+            groupReplyLimit = 6, groupAllowSilence = true)
+        assertEquals(edited, Json.decodeFromString<Assistant>(Json.encodeToString(edited)))
+    }
+
+    @Test fun plannerCannotInjectAQueueOrOverrideRegeneration() {
+        for (bad in listOf("0", "01", "3", "2,1", "A", "1 followed by B")) {
+            assertEquals(-1, GroupFloor.parseChoice(bad, 2))
+        }
+        val chosen = GroupFloor.parseChoice(" 2 ", 2)
+        val floor = GroupFloor(2, "fixed", -1, chosen, -1, true, false, 4, java.util.Random(1))
+        for (i in 0 until 4) {
+            assertEquals(1 - i % 2, floor.next(false))
+            assertEquals(i >= 2, floor.maySkip())
+            floor.finish(true, false)
+        }
+        assertEquals(-1, floor.next(false))
+        val retry = GroupFloor(2, "random", -1, chosen, 0, true, true, 4, java.util.Random(1))
+        assertEquals(0, retry.next(false))
+        assertFalse(retry.maySkip())
+        retry.finish(true, false)
+        assertEquals(-1, retry.next(false))
+    }
+
+    @Test fun voluntarySilenceAndQueuedInputEndTheRound() {
+        for (silence in listOf(false, true)) {
+            val floor = GroupFloor(2, "rotate", 0, -1, -1, true, silence, 4, java.util.Random(2))
+            assertEquals(1, floor.next(false))
+            floor.finish(!silence, silence)
+            assertEquals(0, floor.next(false))
+            floor.finish(!silence, silence)
+            assertEquals(-1, floor.next(!silence))
+            assertTrue(floor.completedNormally())
+        }
+        val floor = GroupFloor(2, "random", -1, -1, -1, true, false, 7, java.util.Random(3))
+        repeat(2) { assertTrue(floor.next(false) >= 0); floor.finish(true, false) }
+        assertTrue(floor.next(false) >= 0 && floor.maySkip())
+        floor.finish(false, true)
+        assertEquals(-1, floor.next(false))
+        assertEquals(2, floor.count())
+    }
+
+    @Test fun mentionsOnlyAddressSelectedMembersInOrderOnce() {
+        val list = listOf(a.id to "A", b.id to "B")
+        val ids = mentionedMembers("@B，@A @B hi", list)
+        assertEquals(listOf(b.id, a.id), ids)
+        val queued = user.copy(groupMentionIds = ids)
+        assertEquals(queued, Json.decodeFromString<UIMessage>(Json.encodeToString(queued)))
+        assertTrue(groupHistory(listOf(queued), card, b).single().groupMentionIds.isEmpty())
+        val floor = GroupFloor(2, listOf(1, 1))
+        assertEquals(1, floor.next(false))
+        assertFalse(floor.maySkip())
+        floor.finish(true, false)
+        assertEquals(-1, floor.next(false))
+    }
+
+    @Test fun ignoreQuotedMentionsMailAndCode() {
+        val list = listOf(a.id to "A", b.id to "B")
+        assertTrue(mentionedMembers("> @A\nname@B.org `@B` @AB", list).isEmpty())
+        assertEquals(listOf(b.id), mentionedMembers("```\n@A\n```\n＠B 你好", list))
+        assertEquals(1, GroupFloor.directAddress("B，你怎么看A？", listOf("A", "B")))
+    }
+
+    @Test fun avatarMustBelongToActiveMemberAndCurrentBranch() {
+        val event = me.rerere.ai.ui.UIMessageAnnotation.AvatarInteraction("user", "assistant", first.id.toString())
+        val people = listOf(a, b)
+        assertEquals(a, checkedPatTarget(card, listOf(user, first), people, event))
+        assertNull(checkedPatTarget(card, listOf(user), people, event))
+        assertNull(groupPatMember(card, first, listOf(a.copy(enableAvatarInteractions = false), b)))
+        val rejoined = card.copy(groupEpochs = card.groupEpochs + (a.id to Uuid.random()))
+        assertNull(groupPatMember(rejoined, first, people))
+        val gesture = user.copy(annotations = listOf(event), parts = listOf(UIMessagePart.Text("你拍了拍A")))
+        assertTrue(groupHistory(listOf(gesture), card, b).single().toText().contains("用户拍了拍A"))
+    }
+
+    @Test fun patUsesActorAndRecipientCardsAndIsNeverReplayedAsATool() {
+        val left = a.copy(assistantInteractionAction = "摸了摸", assistantInteractionSuffix = "的头")
+        val right = b.copy(userInteractionAction = "戳了戳", userInteractionSuffix = "的肩膀")
+        assertEquals("A摸了摸用户的头", groupPatText(left, null, "用户"))
+        val text = groupPatText(left, right, "用户")
+        assertEquals("A戳了戳B的肩膀", text)
+        assertTrue(runCatching { groupPatText(left, left, "用户") }.isFailure)
+        assertTrue(runCatching { groupPatText(left, right.copy(enableAvatarInteractions = false), "用户") }.isFailure)
+        val event = GroupReceipt(GROUP_PAT, "public", "拍一拍", "local-anchor", listOf(UIMessagePart.Text(text)), "done")
+        val msg = first.copy(groupReceipts = listOf(event))
+        val view = groupHistory(listOf(user, msg), card, b).last()
+        assertTrue(view.toText().contains(text))
+        assertFalse(view.toText().contains("local-anchor"))
+        assertTrue(view.getTools().isEmpty() && view.groupReceipts.isEmpty())
+        assertNull(event.copy(state = "denied").patNotice())
+    }
 }

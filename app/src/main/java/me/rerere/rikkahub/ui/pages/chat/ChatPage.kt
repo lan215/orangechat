@@ -11,6 +11,11 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.text.TextRange
+import me.rerere.rikkahub.service.mentionRoster
+import me.rerere.rikkahub.service.mentionedMembers
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -309,6 +314,23 @@ private fun ChatPageContent(
     onDismissError: (Uuid) -> Unit,
     onClearAllErrors: () -> Unit,
 ) {
+    val room = setting.getAssistantById(conversation.assistantId)?.takeIf { it.groupMembers != null }
+    val roster = remember(room, setting.assistants) { if (room == null) emptyList() else mentionRoster(room, setting) }
+    fun insertMention(id: Uuid) {
+        val name = roster.find { it.first == id }?.second ?: return
+        val field = inputState.textContent
+        val cursor = field.selection.max
+        val start = field.selection.min
+        val text = field.text.toString()
+        val mark = if (start > 0 && text[start - 1] in "@＠" &&
+            (start == 1 || (text[start - 2].code > 127 || !text[start - 2].isLetterOrDigit()))) start - 1 else start
+        val prefix = if (mark > 0 && !text[mark - 1].isWhitespace()) " " else ""
+        val token = "$prefix@$name "
+        field.edit {
+            replace(mark, cursor, token)
+            selection = TextRange(mark + token.length)
+        }
+    }
     val reactions by vm.reactions.collectAsStateWithLifecycle()
     val messageQueue by vm.messageQueue.collectAsStateWithLifecycle()
     val reactionPresets = remember(setting.customReactionPresets, setting.reactionUsageCounts) {
@@ -434,6 +456,22 @@ private fun ChatPageContent(
                                 )
                             }
                             val group = setting.getAssistantById(conversation.assistantId)?.groupMembers
+                            if (room != null && roster.isNotEmpty() && !inputState.isEditing()) {
+                                val field = inputState.textContent
+                                val cursor = field.selection.end
+                                if (field.selection.collapsed && cursor > 0 && field.text[cursor - 1] in "@＠" &&
+                                    (cursor == 1 || (field.text[cursor - 2].code > 127 || !field.text[cursor - 2].isLetterOrDigit()))) {
+                                    Surface(shape = MaterialTheme.shapes.medium) {
+                                        Row(Modifier.horizontalScroll(rememberScrollState())) {
+                                            roster.forEach { (id, name) ->
+                                                androidx.compose.material3.TextButton(onClick = { insertMention(id) }) {
+                                                    androidx.compose.material3.Text("@$name")
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             ChatInput(
                                 state = inputState,
                                 loading = loadingJob != null,
@@ -453,7 +491,8 @@ private fun ChatPageContent(
                                         return@ChatInput
                                     }
                                     if (group != null && !inputState.isEditing()) {
-                                        val unavailable = group.mapNotNull { member ->
+                                        val selected = mentionedMembers(inputState.textContent.text.toString(), roster)
+                                        val unavailable = selected.ifEmpty { group }.mapNotNull { member ->
                                             val actor = setting.getAssistantById(member)
                                             if (actor == null || actor.groupMembers != null) "已失效角色"
                                             else if (setting.getChatModelForAssistant(member) == null)
@@ -574,6 +613,7 @@ private fun ChatPageContent(
                         reactionPresets = reactionPresets,
                         onReact = vm::toggleReaction,
                         onAvatarInteraction = vm::interactWithAvatar,
+                        onMentionMember = if (room != null && !inputState.isEditing()) { id -> insertMention(id) } else null,
                         state = chatListState,
                         loading = loadingJob != null,
                         processingStatus = processingStatus,

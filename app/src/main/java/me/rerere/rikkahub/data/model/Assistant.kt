@@ -76,6 +76,12 @@ data class Assistant(
     val groupEpochs: Map<Uuid, Uuid> = emptyMap(),
     // Rules belong to the room, never to the source assistant or the global plugin.
     val groupToolVisibility: Map<String, String> = emptyMap(),
+    // V6 cards stay local, ordered, one pass until explicitly edited.
+    val groupOrder: String = "fixed",
+    val groupPlannerId: Uuid? = null,
+    val groupFreeReply: Boolean = false,
+    val groupReplyLimit: Int = 4,
+    val groupAllowSilence: Boolean = false,
 )
  
 @Serializable

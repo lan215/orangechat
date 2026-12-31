@@ -82,7 +82,7 @@ fun AssistantDetailPage(id: String) {
     var panel by remember(id) { mutableStateOf("") }
     if (assistant.groupMembers != null) {
         when (panel) {
-            "members" -> GroupMembersDialog(settings.assistants, assistant, { panel = "" }) {
+            "members" -> GroupMembersDialog(settings.assistants, assistant, { panel = "" }, settings.providers) {
                 vm.update(assistant, it); panel = ""
             }
             "tools" -> GroupVisibilityDialog(assistant, settings, { panel = "" }) {
