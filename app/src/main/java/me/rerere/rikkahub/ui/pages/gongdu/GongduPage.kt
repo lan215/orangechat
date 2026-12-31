@@ -389,49 +389,50 @@ internal fun GongduLookRoom(conversationId: String, onNavigateBack: () -> Unit) 
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun RoomHeader(title: String, subtitle: String, connected: Boolean, onBack: () -> Unit) {
     val p = gongduCollagePalette()
-    Column(Modifier.fillMaxWidth()) {
-        TopAppBar(
-            expandedHeight = maxOf(82.dp, (56 * LocalDensity.current.fontScale + 22).dp),
-            colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
-            navigationIcon = {
-                IconButton(onClick = onBack) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .gongduGlass(RoundedCornerShape(4.dp), raised = true),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            HugeIcons.ArrowLeft01,
-                            contentDescription = "返回大厅",
-                            modifier = Modifier.size(18.dp),
-                            tint = p.ink,
-                        )
-                    }
+    Column(Modifier.fillMaxWidth().statusBarsPadding()) {
+        // Elongated vintage label slip with the wax seal connection stamp pressed onto its right side.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 6.dp, end = 16.dp, top = 8.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .gongduGlass(RoundedCornerShape(4.dp), raised = true),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        HugeIcons.ArrowLeft01,
+                        contentDescription = "返回大厅",
+                        modifier = Modifier.size(18.dp),
+                        tint = p.ink,
+                    )
                 }
-            },
-            title = {
+            }
+            Box(modifier = Modifier.weight(1f)) {
                 Column(
                     modifier = Modifier
-                        .padding(end = 6.dp)
+                        .fillMaxWidth()
                         .gongduGlass(
                             RoundedCornerShape(4.dp),
                             raised = true,
-                            paperColor = p.paperCream.copy(alpha = 0.94f),
+                            paperColor = p.paperCream.copy(alpha = 0.95f),
                         )
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                        .padding(start = 14.dp, end = 64.dp, top = 8.dp, bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
                         "SCRAPBOOK · NO.01",
                         style = MaterialTheme.typography.labelSmall,
                         fontFamily = GongduBook,
                         fontSize = 9.sp,
-                        letterSpacing = 1.4.sp,
+                        letterSpacing = 1.6.sp,
                         color = p.inkMuted,
                         maxLines = 1,
                     )
@@ -444,12 +445,12 @@ internal fun RoomHeader(title: String, subtitle: String, connected: Boolean, onB
                             style = MaterialTheme.typography.titleLarge,
                             fontFamily = GongduBook,
                             fontWeight = FontWeight.Normal,
-                            letterSpacing = 0.8.sp,
+                            letterSpacing = 1.0.sp,
                             color = p.ink,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        CollageButterfly(size = 24.dp, rotationDegrees = -10f)
+                        CollageButterfly(size = 22.dp, rotationDegrees = -10f)
                     }
                     Text(
                         subtitle,
@@ -460,27 +461,21 @@ internal fun RoomHeader(title: String, subtitle: String, connected: Boolean, onB
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-            },
-            actions = { ConnectionChip(connected, Modifier.padding(end = 14.dp)) },
-        )
-        HorizontalDivider(
-            modifier = Modifier.padding(horizontal = 16.dp),
-            thickness = 0.8.dp,
-            color = p.rule.copy(alpha = 0.8f),
-        )
+                // Photorealistic sculpted wax seal stamped directly onto the right end of the elongated label slip.
+                ConnectionChip(
+                    connected = connected,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .offset(x = (-8).dp, y = 1.dp),
+                )
+            }
+        }
     }
 }
 
 @Composable
 internal fun ConnectionChip(connected: Boolean, modifier: Modifier = Modifier) {
-    val p = gongduCollagePalette()
-    val accent = if (connected) p.oliveStamp else p.burgundy
-    PostageStampBadge(
-        text = if (connected) "已连接" else "未连接",
-        accent = accent,
-        dotColor = accent,
-        modifier = modifier,
-    )
+    WaxSealConnectionBadge(connected = connected, modifier = modifier)
 }
 
 /** Vintage folder index-card tabs resting on an archival baseline rule. */

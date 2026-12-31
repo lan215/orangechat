@@ -64,6 +64,7 @@ import me.rerere.rikkahub.ui.components.message.BubbleSurface
 import me.rerere.rikkahub.ui.components.message.BUBBLE_DECORATION_PRESETS
 import me.rerere.rikkahub.ui.components.message.BubbleStyleCodeParser
 import me.rerere.rikkahub.ui.components.message.ChatBubbleVisualTokens
+import me.rerere.rikkahub.ui.components.message.detectAutoNineSliceFromFile
 import me.rerere.rikkahub.ui.components.message.rememberChatBubbleTextStyle
 import me.rerere.rikkahub.ui.components.message.rememberChatBubbleVisualTokens
 import me.rerere.rikkahub.ui.components.message.toEditableCss
@@ -177,18 +178,25 @@ internal fun BubbleDecorationSettingsCard(
                 importing = true
                 error = null
                 try {
-                    val path = withContext(Dispatchers.IO) { copyBubbleFrame(context, uri) }
-                    val updatedPadding = if (draft.contentPaddingTopDp == 10f && draft.contentPaddingBottomDp == 10f) {
-                        draft.copy(
-                            enabled = true,
-                            imagePath = path,
+                    val (path, detectedSlices) = withContext(Dispatchers.IO) {
+                        val saved = copyBubbleFrame(context, uri)
+                        saved to detectAutoNineSliceFromFile(saved)
+                    }
+                    var updated = draft.copy(
+                        enabled = true,
+                        imagePath = path,
+                        sliceLeft = detectedSlices?.sliceLeft ?: draft.sliceLeft,
+                        sliceTop = detectedSlices?.sliceTop ?: draft.sliceTop,
+                        sliceRight = detectedSlices?.sliceRight ?: draft.sliceRight,
+                        sliceBottom = detectedSlices?.sliceBottom ?: draft.sliceBottom,
+                    )
+                    if (draft.contentPaddingTopDp == 10f && draft.contentPaddingBottomDp == 10f) {
+                        updated = updated.copy(
                             contentPaddingTopDp = 15f,
                             contentPaddingBottomDp = 15f,
                         )
-                    } else {
-                        draft.copy(enabled = true, imagePath = path)
                     }
-                    commit(updatedPadding)
+                    commit(updated)
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
@@ -253,6 +261,28 @@ internal fun BubbleDecorationSettingsCard(
                             error = null
                             commit(draft.copy(imagePath = ""))
                         }) { Text("清除图片") }
+                        if (draft.imagePath.isNotBlank() &&
+                            (style.imageMode ?: draft.imageMode) == BubbleImageRenderMode.NINE_SLICE &&
+                            style.sliceLeft == null && style.sliceTop == null
+                        ) {
+                            TextButton(enabled = !importing, onClick = {
+                                scope.launch {
+                                    val detected = withContext(Dispatchers.IO) {
+                                        detectAutoNineSliceFromFile(draft.imagePath)
+                                    }
+                                    if (detected != null) {
+                                        commit(
+                                            draft.copy(
+                                                sliceLeft = detected.sliceLeft,
+                                                sliceTop = detected.sliceTop,
+                                                sliceRight = detected.sliceRight,
+                                                sliceBottom = detected.sliceBottom,
+                                            )
+                                        )
+                                    }
+                                }
+                            }) { Text("自动识别留边") }
+                        }
                     }
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     val mode = style.imageMode ?: draft.imageMode

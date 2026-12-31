@@ -1056,7 +1056,7 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                                     rawText,
                                     reasoningText,
                                     hasJumpFlag,
-                                    alwaysRespond = proactiveSetting.alwaysRespond,
+                                    alwaysRespond = latestProactiveSetting.alwaysRespond,
                                 ), triggerSource == "manual" || proactiveState.followUpCount < latestProactiveSetting.maxFollowUpMessages.coerceIn(1, 8))
                                 val replyText = decision.message
                                 runActivityNote = decision.activityNote

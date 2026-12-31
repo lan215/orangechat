@@ -316,8 +316,16 @@ internal class ProactiveRunArchive(
             }
             // Unlike File.renameTo/AtomicFile.finishWrite, failure must be observable so a
             // tool cannot continue while only its old 'started' checkpoint is durable.
-            Files.move(temporary.toPath(), file.toPath(),
-                StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            try {
+                Files.move(
+                    temporary.toPath(),
+                    file.toPath(),
+                    StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
+            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
         } finally {
             temporary.delete()
         }

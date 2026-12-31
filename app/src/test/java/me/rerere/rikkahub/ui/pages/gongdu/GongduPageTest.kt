@@ -3,6 +3,10 @@ package me.rerere.rikkahub.ui.pages.gongdu
 import android.app.Application
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import me.rerere.rikkahub.data.gongdu.GongduConfiguration
@@ -37,5 +41,32 @@ class GongduPageTest {
         assertEquals("https://example.test/mcp" to "test-token", saved)
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("扫码登录"))
         compose.onNodeWithText("扫码登录").assertIsDisplayed().assertIsNotEnabled()
+    }
+    @Test fun roomHeaderWaxSealStampsWhenTransitioningFromDisconnectedToConnected() {
+        var connected by mutableStateOf(false)
+        compose.setContent {
+            MaterialTheme {
+                Surface {
+                    RoomHeader(
+                        title = "一起逛",
+                        subtitle = "小红书 · 一起看，也一起聊",
+                        connected = connected,
+                        onBack = {},
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("一起逛").assertIsDisplayed()
+        compose.onNodeWithText("未连接").assertIsDisplayed()
+        compose.onNodeWithTag("gongdu-connection-seal")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "未盖印"))
+
+        connected = true
+        compose.mainClock.advanceTimeBy(1000L)
+        compose.waitForIdle()
+
+        compose.onNodeWithText("已连接").assertIsDisplayed()
+        compose.onNodeWithTag("gongdu-connection-seal")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "已盖印"))
     }
 }

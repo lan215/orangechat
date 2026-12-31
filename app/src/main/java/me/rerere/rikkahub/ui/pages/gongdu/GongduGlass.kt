@@ -1,5 +1,10 @@
 package me.rerere.rikkahub.ui.pages.gongdu
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -12,8 +17,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -35,8 +43,15 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -46,8 +61,11 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import me.rerere.rikkahub.R
 
 internal val GongduSans = FontFamily(Font(R.font.gongdu_sans_regular, FontWeight.Normal))
@@ -479,6 +497,217 @@ internal fun TicketRuleDivider(modifier: Modifier = Modifier, color: Color? = nu
                 )
             }
         }
+    }
+}
+
+/**
+ * Photorealistic sculpted metallic/pearlescent wax seal connection stamp ("已连接" / "未连接").
+ * - Disconnected: pale champagne-ivory pearlescent sculpted wax seal with carved bronze relief.
+ * - Connected: deep antique burgundy metallic-bronze sculpted wax seal with burnished gold relief.
+ * - Transitioning from disconnected -> connected plays a tactile stamp-down press & wax halo bloom
+ *   over the retiring unsealed mark.
+ */
+@Composable
+internal fun WaxSealConnectionBadge(
+    connected: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val p = gongduCollagePalette()
+    val haptics = LocalHapticFeedback.current
+    val fontScale = LocalDensity.current.fontScale.coerceIn(1f, 1.3f)
+    val sealDiameter = (50f * fontScale).dp
+
+    var prevConnected by remember { mutableStateOf(connected) }
+    val stampScale = remember { Animatable(1f) }
+    val stampOffsetY = remember { Animatable(0f) }
+    val stampRotation = remember { Animatable(if (connected) -4f else -2f) }
+    val stampAlpha = remember { Animatable(1f) }
+    val underlayAlpha = remember { Animatable(0f) }
+    val impactRipple = remember { Animatable(0f) }
+
+    LaunchedEffect(connected) {
+        val justConnected = connected && !prevConnected
+        prevConnected = connected
+        if (justConnected) {
+            underlayAlpha.snapTo(0.92f)
+            stampScale.snapTo(1.92f)
+            stampOffsetY.snapTo(-16f)
+            stampRotation.snapTo(-20f)
+            stampAlpha.snapTo(0.24f)
+            impactRipple.snapTo(0f)
+
+            launch { stampAlpha.animateTo(1f, tween(durationMillis = 105)) }
+            launch { stampRotation.animateTo(-4f, tween(durationMillis = 220, easing = FastOutSlowInEasing)) }
+            launch {
+                stampOffsetY.animateTo(2.0f, tween(durationMillis = 155, easing = FastOutLinearInEasing))
+                stampOffsetY.animateTo(0f, spring(dampingRatio = 0.48f, stiffness = 540f))
+            }
+            launch {
+                delay(140)
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                launch { underlayAlpha.animateTo(0f, tween(durationMillis = 140)) }
+                impactRipple.animateTo(1f, tween(durationMillis = 390, easing = FastOutSlowInEasing))
+                impactRipple.snapTo(0f)
+            }
+            stampScale.animateTo(0.85f, tween(durationMillis = 155, easing = FastOutLinearInEasing))
+            stampScale.animateTo(1f, spring(dampingRatio = 0.46f, stiffness = 520f))
+        } else {
+            underlayAlpha.snapTo(0f)
+            stampScale.snapTo(1f)
+            stampOffsetY.snapTo(0f)
+            stampRotation.snapTo(if (connected) -4f else -2f)
+            stampAlpha.snapTo(1f)
+            impactRipple.snapTo(0f)
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .size(sealDiameter)
+            .testTag("gongdu-connection-seal")
+            .semantics { stateDescription = if (connected) "已盖印" else "未盖印" },
+        contentAlignment = Alignment.Center,
+    ) {
+        // Brief retiring unsealed champagne wax underneath while the burgundy seal slams down.
+        if (underlayAlpha.value > 0.01f) {
+            Image(
+                painter = painterResource(R.drawable.gongdu_wax_seal_disconnected),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                alpha = underlayAlpha.value,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { rotationZ = -2f },
+            )
+        }
+
+        // Expanding warm crimson-gold wax-press halo on impact during false -> true transition.
+        val ripple = impactRipple.value
+        if (ripple > 0.001f && ripple < 0.999f) {
+            Canvas(Modifier.fillMaxSize()) {
+                val baseR = size.minDimension * 0.44f
+                val r = baseR * (1f + ripple * 0.44f)
+                drawCircle(
+                    color = p.burgundy.copy(alpha = (1f - ripple) * 0.46f),
+                    radius = r,
+                    style = Stroke(width = (2.6f * (1f - ripple) + 0.6f).dp.toPx()),
+                )
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = stampScale.value
+                    scaleY = stampScale.value
+                    translationY = stampOffsetY.value.dp.toPx()
+                    rotationZ = stampRotation.value
+                    alpha = stampAlpha.value
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Image(
+                painter = painterResource(
+                    if (connected) R.drawable.gongdu_wax_seal_connected else R.drawable.gongdu_wax_seal_disconnected,
+                ),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize(),
+            )
+
+            // 3D embossed relief lettering stamped inside the recessed wax center.
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                WaxEmbossedText(
+                    text = if (connected) "✦" else "✧",
+                    fontSize = 5.sp,
+                    lineHeight = 5.5.sp,
+                    letterSpacing = 0.sp,
+                    fontWeight = FontWeight.Normal,
+                    faceColor = if (connected) Color(0xFFF3D7B6) else Color(0xFF8C6E4E),
+                    highlightColor = if (connected) Color(0xFFFFF5E6).copy(alpha = 0.55f) else Color(0xFFFFFDF8).copy(alpha = 0.85f),
+                    shadowColor = if (connected) Color(0xFF280509).copy(alpha = 0.78f) else Color(0xFF47311A).copy(alpha = 0.28f),
+                )
+                WaxEmbossedText(
+                    text = if (connected) "已连接" else "未连接",
+                    fontSize = 8.5.sp,
+                    lineHeight = 10.sp,
+                    letterSpacing = 0.2.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    faceColor = if (connected) Color(0xFFFCE8CF) else Color(0xFF6B4E31),
+                    highlightColor = if (connected) Color(0xFFFFF8EC).copy(alpha = 0.65f) else Color(0xFFFFFDF8).copy(alpha = 0.90f),
+                    shadowColor = if (connected) Color(0xFF250408).copy(alpha = 0.86f) else Color(0xFF47311A).copy(alpha = 0.34f),
+                )
+                WaxEmbossedText(
+                    text = if (connected) "• •" else "· ·",
+                    fontSize = 4.5.sp,
+                    lineHeight = 5.sp,
+                    letterSpacing = 0.4.sp,
+                    fontWeight = FontWeight.Normal,
+                    faceColor = if (connected) Color(0xFFE7C59F).copy(alpha = 0.88f) else Color(0xFF8F7252).copy(alpha = 0.78f),
+                    highlightColor = if (connected) Color(0xFFFFF5E6).copy(alpha = 0.42f) else Color(0xFFFFFDF8).copy(alpha = 0.75f),
+                    shadowColor = if (connected) Color(0xFF280509).copy(alpha = 0.72f) else Color(0xFF47311A).copy(alpha = 0.24f),
+                )
+            }
+        }
+    }
+}
+
+/** Layered bevel highlight + recessed shadow typography to evoke stamped wax relief. */
+@Composable
+private fun WaxEmbossedText(
+    text: String,
+    fontSize: TextUnit,
+    lineHeight: TextUnit,
+    letterSpacing: TextUnit,
+    fontWeight: FontWeight,
+    faceColor: Color,
+    highlightColor: Color,
+    shadowColor: Color,
+) {
+    Box(contentAlignment = Alignment.Center) {
+        Text(
+            text = text,
+            fontFamily = GongduBook,
+            fontWeight = fontWeight,
+            fontSize = fontSize,
+            lineHeight = lineHeight,
+            letterSpacing = letterSpacing,
+            maxLines = 1,
+            softWrap = false,
+            color = shadowColor,
+            modifier = Modifier
+                .offset(x = 0.65.dp, y = 0.85.dp)
+                .clearAndSetSemantics {},
+        )
+        Text(
+            text = text,
+            fontFamily = GongduBook,
+            fontWeight = fontWeight,
+            fontSize = fontSize,
+            lineHeight = lineHeight,
+            letterSpacing = letterSpacing,
+            maxLines = 1,
+            softWrap = false,
+            color = highlightColor,
+            modifier = Modifier
+                .offset(x = (-0.35).dp, y = (-0.4).dp)
+                .clearAndSetSemantics {},
+        )
+        Text(
+            text = text,
+            fontFamily = GongduBook,
+            fontWeight = fontWeight,
+            fontSize = fontSize,
+            lineHeight = lineHeight,
+            letterSpacing = letterSpacing,
+            maxLines = 1,
+            softWrap = false,
+            color = faceColor,
+        )
     }
 }
 
