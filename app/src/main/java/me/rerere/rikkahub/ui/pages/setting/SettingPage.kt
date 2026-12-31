@@ -207,8 +207,8 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                     item(
                         onClick = { navController.navigate(Screen.SettingSecurity) },
                         leadingContent = { Icon(HugeIcons.Shield02, null) },
-                        supportingContent = { Text("工具确认、自动批准与拦截策略") },
-                        headlineContent = { Text("安全设置") },
+                        supportingContent = { Text("工具加载策略、调用确认与拦截") },
+                        headlineContent = { Text("工具设置") },
                     )
                 }
             }
