@@ -89,7 +89,10 @@ import org.koin.core.parameter.parametersOf
 import kotlin.uuid.Uuid
 
 @Composable
-fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null, autoStartVoice: Boolean = false) {
+fun ChatPage(
+    id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null,
+    autoStartVoice: Boolean = false, keepDrawerOpen: Boolean = false,
+) {
     val vm: ChatVM = koinViewModel(
         parameters = { parametersOf(id.toString()) }
     )
@@ -142,7 +145,14 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null, au
     val enableWebSearch by vm.enableWebSearch.collectAsStateWithLifecycle()
     val errors by vm.errors.collectAsStateWithLifecycle()
 
-    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val windowAdaptiveInfo = currentWindowDpSize()
+    val isBigScreen =
+        windowAdaptiveInfo.width > windowAdaptiveInfo.height && windowAdaptiveInfo.width >= 1100.dp
+
+    // Start open on a drawer switch; never replay an open animation after a manual close.
+    val drawerState = rememberDrawerState(
+        initialValue = if (keepDrawerOpen && !isBigScreen) DrawerValue.Open else DrawerValue.Closed,
+    )
     val hazeState = rememberHazeState()
     val softwareKeyboardController = LocalSoftwareKeyboardController.current
 
@@ -155,10 +165,6 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null, au
             softwareKeyboardController?.hide()
         }
     }
-
-    val windowAdaptiveInfo = currentWindowDpSize()
-    val isBigScreen =
-        windowAdaptiveInfo.width > windowAdaptiveInfo.height && windowAdaptiveInfo.width >= 1100.dp
 
     val inputState = vm.inputState
 

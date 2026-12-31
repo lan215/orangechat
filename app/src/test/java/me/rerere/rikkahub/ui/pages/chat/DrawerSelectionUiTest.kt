@@ -40,6 +40,18 @@ import kotlin.uuid.Uuid
 class DrawerSelectionUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
+    @Test fun drawerSwitchDoesNotChangeTheTargetOrLeakToNormalChatNavigation() {
+        val stack = mutableListOf<androidx.navigation3.runtime.NavKey>()
+        val navigator = me.rerere.rikkahub.ui.context.Navigator(stack)
+        val target = Uuid.random()
+        me.rerere.rikkahub.utils.navigateToChatPage(navigator, target, keepDrawerOpen = true)
+        org.junit.Assert.assertEquals(me.rerere.rikkahub.Screen.Chat(target.toString(), keepDrawerOpen = true), stack.single())
+        me.rerere.rikkahub.utils.navigateToChatPage(navigator, target)
+        org.junit.Assert.assertEquals(me.rerere.rikkahub.Screen.Chat(target.toString()), stack.single())
+        me.rerere.rikkahub.utils.navigateToChatPage(navigator)
+        org.junit.Assert.assertFalse((stack.single() as me.rerere.rikkahub.Screen.Chat).keepDrawerOpen)
+    }
+
     @Test fun twoFoldersToggleIndependentlyAndLeaveRootChatVisible() {
         val owner = Uuid.random()
         val folders = listOf("Folder A", "Folder B").map { Folder(assistantId = owner, name = it) }

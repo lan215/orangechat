@@ -17,6 +17,7 @@ sealed interface Screen : NavKey {
         val files: List<String> = emptyList(),
         val nodeId: String? = null,
         val autoStartVoice: Boolean = false,
+        val keepDrawerOpen: Boolean = false,
     ) : Screen
 
     @Serializable

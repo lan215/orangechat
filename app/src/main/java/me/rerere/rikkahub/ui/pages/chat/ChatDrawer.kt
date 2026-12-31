@@ -469,7 +469,7 @@ fun ChatDrawerContent(
                                 assistantId = assistantId,
                                 createNew = context.readBooleanPreference("create_new_conversation_on_start", true),
                             )
-                            navigateToChatPage(navigator = navController, chatId = id)
+                            navigateToChatPage(navigator = navController, chatId = id, keepDrawerOpen = true)
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {

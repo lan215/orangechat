@@ -114,6 +114,7 @@ private fun EntryProviderScope<NavKey>.registerChatAndAssistantEntries() {
             files = key.files.map { it.toUri() },
             nodeId = key.nodeId?.let { Uuid.parse(it) },
             autoStartVoice = key.autoStartVoice,
+            keepDrawerOpen = key.keepDrawerOpen,
         )
     }
 
