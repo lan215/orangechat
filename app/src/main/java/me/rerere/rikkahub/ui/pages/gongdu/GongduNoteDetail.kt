@@ -185,14 +185,19 @@ internal fun GongduNoteDetail(
                         }
                         WashiTapeStrip(
                             tint = p.tapeKraft,
-                            rotationDegrees = -2.0f,
-                            width = 62.dp,
-                            height = 14.dp,
-                            modifier = Modifier.align(Alignment.TopCenter).offset(y = (-6).dp),
+                            rotationDegrees = -1.8f,
+                            width = 82.dp,
+                            height = 15.dp,
+                            modifier = Modifier.align(Alignment.TopCenter).offset(y = (-7).dp),
                         )
                         WirePaperclip(
                             rotationDegrees = 11f,
                             modifier = Modifier.align(Alignment.TopEnd).offset(x = (-14).dp, y = (-8).dp),
+                        )
+                        CollageWaxSeal(
+                            size = 32.dp,
+                            rotationDegrees = -6f,
+                            modifier = Modifier.align(Alignment.BottomEnd).offset(x = (-14).dp, y = (-10).dp),
                         )
                     }
                 }
@@ -255,7 +260,10 @@ internal fun GongduNoteDetail(
             }
             HorizontalDivider(thickness = 0.8.dp, color = p.rule.copy(alpha = 0.75f))
             Column(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                Modifier
+                    .fillMaxWidth()
+                    .background(p.paperCream.copy(alpha = 0.88f))
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 message?.let { Text(it, color = p.burgundy, style = MaterialTheme.typography.bodySmall) }
@@ -289,67 +297,74 @@ internal fun GongduNoteGallery(images: List<GongduImage>, onImageClick: (String)
         modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .gongduGlass(RoundedCornerShape(4.dp), paperColor = p.paperCream)
-                .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 12.dp),
-        ) {
+        Box(Modifier.fillMaxWidth()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(0.7.dp, p.rule.copy(alpha = 0.8f), RoundedCornerShape(2.dp))
-                    .clip(RoundedCornerShape(2.dp)),
+                    .gongduGlass(RoundedCornerShape(4.dp), paperColor = p.paperCream)
+                    .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 12.dp),
             ) {
-                HorizontalPager(pager, modifier = Modifier.fillMaxWidth().testTag("gongdu-note-gallery")) { page ->
-                    val picture = images[page]
-                    val ratio = if (picture.width > 0 && picture.height > 0)
-                        (picture.width.toFloat() / picture.height).coerceIn(.8f, 1.5f) else .8f
-                    var failed by remember(picture.url) { mutableStateOf(false) }
-                    var loaded by remember(picture.url) { mutableStateOf(false) }
-                    var retry by remember(picture.url) { mutableIntStateOf(0) }
-                    Box(
-                        Modifier.fillMaxWidth().aspectRatio(ratio).background(p.paperKraft),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        key(picture.url, retry) {
-                            AsyncImage(
-                                picture.url,
-                                contentDescription = "笔记配图 ${picture.index}",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxSize().clickable(enabled = loaded) { onImageClick(picture.url) },
-                                onSuccess = { loaded = true; failed = false },
-                                onError = { failed = true },
-                            )
-                        }
-                        if (failed) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("配图暂未加载", style = MaterialTheme.typography.bodyMedium, color = p.ink)
-                                TextButton(onClick = { failed = false; loaded = false; retry++ }) { Text("重试这张") }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(0.7.dp, p.rule.copy(alpha = 0.8f), RoundedCornerShape(2.dp))
+                        .clip(RoundedCornerShape(2.dp)),
+                ) {
+                    HorizontalPager(pager, modifier = Modifier.fillMaxWidth().testTag("gongdu-note-gallery")) { page ->
+                        val picture = images[page]
+                        val ratio = if (picture.width > 0 && picture.height > 0)
+                            (picture.width.toFloat() / picture.height).coerceIn(.8f, 1.5f) else .8f
+                        var failed by remember(picture.url) { mutableStateOf(false) }
+                        var loaded by remember(picture.url) { mutableStateOf(false) }
+                        var retry by remember(picture.url) { mutableIntStateOf(0) }
+                        Box(
+                            Modifier.fillMaxWidth().aspectRatio(ratio).background(p.paperKraft),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            key(picture.url, retry) {
+                                AsyncImage(
+                                    picture.url,
+                                    contentDescription = "笔记配图 ${picture.index}",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxSize().clickable(enabled = loaded) { onImageClick(picture.url) },
+                                    onSuccess = { loaded = true; failed = false },
+                                    onError = { failed = true },
+                                )
                             }
-                        } else if (!loaded) {
-                            Text(
-                                "正在加载配图…",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = p.inkSoft,
-                            )
+                            if (failed) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text("配图暂未加载", style = MaterialTheme.typography.bodyMedium, color = p.ink)
+                                    TextButton(onClick = { failed = false; loaded = false; retry++ }) { Text("重试这张") }
+                                }
+                            } else if (!loaded) {
+                                Text(
+                                    "正在加载配图…",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = p.inkSoft,
+                                )
+                            }
                         }
                     }
+                    Text(
+                        "${pager.currentPage + 1} / ${images.size}",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontFamily = GongduBook,
+                        color = Color(0xFFFCF8F0),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(10.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(Color(0xFF2B221B).copy(alpha = 0.78f))
+                            .border(0.6.dp, Color(0xFFFCF8F0).copy(alpha = 0.35f), RoundedCornerShape(3.dp))
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
                 }
-                Text(
-                    "${pager.currentPage + 1} / ${images.size}",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontFamily = GongduBook,
-                    color = Color(0xFFFCF8F0),
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(10.dp)
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(Color(0xFF2B221B).copy(alpha = 0.78f))
-                        .border(0.6.dp, Color(0xFFFCF8F0).copy(alpha = 0.35f), RoundedCornerShape(3.dp))
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                )
             }
+            CollageButterfly(
+                size = 30.dp,
+                rotationDegrees = -14f,
+                modifier = Modifier.align(Alignment.BottomStart).offset(x = (-6).dp, y = 6.dp),
+            )
         }
         if (images.size > 1) {
             Row(

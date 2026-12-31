@@ -395,7 +395,7 @@ internal fun RoomHeader(title: String, subtitle: String, connected: Boolean, onB
     val p = gongduCollagePalette()
     Column(Modifier.fillMaxWidth()) {
         TopAppBar(
-            expandedHeight = maxOf(76.dp, (52 * LocalDensity.current.fontScale + 20).dp),
+            expandedHeight = maxOf(82.dp, (56 * LocalDensity.current.fontScale + 22).dp),
             colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
             navigationIcon = {
                 IconButton(onClick = onBack) {
@@ -415,7 +415,17 @@ internal fun RoomHeader(title: String, subtitle: String, connected: Boolean, onB
                 }
             },
             title = {
-                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Column(
+                    modifier = Modifier
+                        .padding(end = 6.dp)
+                        .gongduGlass(
+                            RoundedCornerShape(4.dp),
+                            raised = true,
+                            paperColor = p.paperCream.copy(alpha = 0.94f),
+                        )
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                ) {
                     Text(
                         "SCRAPBOOK · NO.01",
                         style = MaterialTheme.typography.labelSmall,
@@ -425,16 +435,22 @@ internal fun RoomHeader(title: String, subtitle: String, connected: Boolean, onB
                         color = p.inkMuted,
                         maxLines = 1,
                     )
-                    Text(
-                        title,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontFamily = GongduBook,
-                        fontWeight = FontWeight.Normal,
-                        letterSpacing = 0.8.sp,
-                        color = p.ink,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            title,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontFamily = GongduBook,
+                            fontWeight = FontWeight.Normal,
+                            letterSpacing = 0.8.sp,
+                            color = p.ink,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        CollageButterfly(size = 24.dp, rotationDegrees = -10f)
+                    }
                     Text(
                         subtitle,
                         style = MaterialTheme.typography.labelSmall,
@@ -1117,10 +1133,15 @@ internal fun GongduEmptyService(onConfigure: () -> Unit) {
         }
         WashiTapeStrip(
             tint = p.tapeGold,
-            rotationDegrees = -2.4f,
-            width = 62.dp,
-            height = 14.dp,
-            modifier = Modifier.align(Alignment.TopCenter).offset(y = (-6).dp),
+            rotationDegrees = -2.0f,
+            width = 82.dp,
+            height = 15.dp,
+            modifier = Modifier.align(Alignment.TopCenter).offset(y = (-7).dp),
+        )
+        CollageWaxSeal(
+            size = 38.dp,
+            rotationDegrees = -8f,
+            modifier = Modifier.align(Alignment.BottomEnd).offset(x = (-14).dp, y = (-12).dp),
         )
     }
 }

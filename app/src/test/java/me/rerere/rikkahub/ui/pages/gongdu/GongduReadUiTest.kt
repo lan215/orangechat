@@ -666,6 +666,69 @@ class GongduReadUiTest {
         snapshot("read-annotations-replied")
     }
 
+    @Test fun backGestureExitsBookManagementModeWithoutLeavingRoom() {
+        val context = object : ContextWrapper(RuntimeEnvironment.getApplication()) {
+            private val root = temporary.newFolder()
+            private val prefix = UUID.randomUUID().toString()
+            override fun getApplicationContext(): Context = this
+            override fun getFilesDir(): File = File(root, "files").apply { mkdirs() }
+            override fun getCacheDir(): File = File(root, "cache").apply { mkdirs() }
+            override fun getSharedPreferences(name: String, mode: Int): SharedPreferences =
+                super.getSharedPreferences("$prefix-$name", mode)
+        }
+        val repository = ReadRepository(context)
+        val database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
+        val appScope = AppScope()
+        val files = FilesManager(context, FilesRepository(database.managedFileDao()), appScope)
+        val conversations = ConversationRepository(database.conversationDao(), database.messageNodeDao(),
+            database.favoriteDao(), database, files, MessageFtsManager(database))
+        val appSettings = SettingsStore(context, AppScope().also { it.coroutineContext[Job]?.cancel() })
+        val conversation = Conversation(assistantId = Uuid.random(), messageNodes = emptyList())
+        val isolatedKoin = koinApplication { modules(module {
+            single { repository }
+            single { conversations }
+            single { appSettings }
+        }) }
+        var leftRoom = 0
+        try {
+            runBlocking {
+                repository.importParsed(book)
+                conversations.insertConversation(conversation)
+            }
+            compose.setContent {
+                KoinIsolatedContext(isolatedKoin) {
+                    Themed {
+                        GongduReadRoom(conversation.id.toString(), { leftRoom++ }, {})
+                    }
+                }
+            }
+            compose.onNodeWithContentDescription("书架菜单").performClick()
+            compose.onNodeWithText("管理书籍").performClick()
+            compose.onNodeWithTag("read-delete-${book.id}").assertIsDisplayed()
+
+            // System back swipe while managing should exit management mode, not the whole room.
+            compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+            compose.waitForIdle()
+            compose.onNodeWithTag("read-delete-${book.id}").assertDoesNotExist()
+            assertEquals("Back gesture in managing mode must not exit the reading room", 0, leftRoom)
+
+            // Tapping top-left back button in managing mode should also exit management first.
+            compose.onNodeWithContentDescription("书架菜单").performClick()
+            compose.onNodeWithText("管理书籍").performClick()
+            compose.onNodeWithTag("read-delete-${book.id}").assertIsDisplayed()
+            compose.onNodeWithContentDescription("退出管理").performClick()
+            compose.onNodeWithTag("read-delete-${book.id}").assertDoesNotExist()
+            assertEquals("Top-left back in managing mode must exit management first", 0, leftRoom)
+
+            // Now tapping back leaves the room as expected.
+            compose.onNodeWithContentDescription("返回共度").performClick()
+            assertEquals(1, leftRoom)
+        } finally {
+            isolatedKoin.close()
+            database.close()
+        }
+    }
+
     private fun showControls() {
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("read-paragraph-0").fetchSemanticsNodes().isNotEmpty() }
         compose.waitForIdle()

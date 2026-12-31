@@ -54,8 +54,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -96,6 +99,7 @@ internal fun ReadPage(
     val scrolling = settings.mode == "scroll"
     val bodyStyle = TextStyle(fontFamily = GongduSans, fontWeight = FontWeight.Normal, fontSynthesis = FontSynthesis.None, fontSize = settings.fontSize.sp,
         lineHeight = (settings.fontSize * settings.lineHeight).sp, letterSpacing = settings.letterSpacing.sp,
+        textAlign = TextAlign.Justify,
         textIndent = TextIndent(firstLine = (settings.fontSize * 2).sp),
         platformStyle = PlatformTextStyle(includeFontPadding = false))
     val latestPosition by rememberUpdatedState(onPosition)
@@ -166,11 +170,21 @@ internal fun ReadPage(
                 detectTapGestures(onTap = { latestTap(it.x / size.width) })
             }) {
             if (scrolling) {
+                val baseScrollMargin = 16.dp
+                val scrollHorizontalMargin = remember(maxWidth, bodyStyle, density) {
+                    symmetricReadHorizontalMargin(
+                        measurer = measurer,
+                        style = bodyStyle,
+                        containerWidthPx = with(density) { maxWidth.roundToPx() },
+                        baseMarginPx = with(density) { baseScrollMargin.roundToPx() },
+                        density = density,
+                    )
+                }
                 val state = rememberLazyListState(initialFirstVisibleItemIndex = paragraphIndex)
                 var initialLayout by remember(chapterIndex) { mutableStateOf(true) }
-                LaunchedEffect(book.id, chapterIndex) {
+                LaunchedEffect(book.id, chapterIndex, scrollHorizontalMargin) {
                     if (progress.offset > 0 && !chapter.images.containsKey(paragraphIndex)) {
-                        val width = with(density) { (maxWidth - 32.dp).roundToPx() }.coerceAtLeast(1)
+                        val width = with(density) { (maxWidth - scrollHorizontalMargin * 2).roundToPx() }.coerceAtLeast(1)
                         val result = measurer.measure(chapter.paragraphs[paragraphIndex], bodyStyle,
                             constraints = androidx.compose.ui.unit.Constraints(maxWidth = width))
                         val offset = progress.offset.coerceIn(0, chapter.paragraphs[paragraphIndex].lastIndex)
@@ -192,7 +206,8 @@ internal fun ReadPage(
                 }
                 Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxSize()) {
                     LazyColumn(Modifier.fillMaxSize().testTag("read-scroll"), state = state, userScrollEnabled = trackProgress,
-                        contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(settings.paragraphSpacing.dp)) {
+                        contentPadding = PaddingValues(horizontal = scrollHorizontalMargin, vertical = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(settings.paragraphSpacing.dp)) {
                         itemsIndexed(chapter.paragraphs) { index, text ->
                             val imageId = chapter.images[index]
                             if (imageId != null) ReadBookImage(book.images[imageId], Modifier.fillMaxWidth().heightIn(min = 130.dp, max = 320.dp))
@@ -216,7 +231,20 @@ internal fun ReadPage(
                 val count = if (settings.mode == "spread" && maxWidth >= 680.dp) 2 else 1
                 SideEffect { columns = count }
                 val pageWidth = ((maxWidth - if (count == 2) 16.dp else 0.dp) / count).coerceAtMost(560.dp)
-                val width = with(density) { (pageWidth - if (chrome) 40.dp else 32.dp).roundToPx() }.coerceAtLeast(1)
+                val basePageMargin = if (chrome) 20.dp else 16.dp
+                // Fit CJK character columns symmetrically so leftover fractional-character space
+                // doesn't accumulate exclusively on the right edge (even on Android < 15 where
+                // JUSTIFICATION_MODE_INTER_WORD does not stretch CJK-only lines).
+                val pageHorizontalMargin = remember(pageWidth, bodyStyle, basePageMargin, density) {
+                    symmetricReadHorizontalMargin(
+                        measurer = measurer,
+                        style = bodyStyle,
+                        containerWidthPx = with(density) { pageWidth.roundToPx() },
+                        baseMarginPx = with(density) { basePageMargin.roundToPx() },
+                        density = density,
+                    )
+                }
+                val width = with(density) { (pageWidth - pageHorizontalMargin * 2).roundToPx() }.coerceAtLeast(1)
                 val height = with(density) {
                     maxHeight.roundToPx() - paperTop.roundToPx() - paperBottom.roundToPx() -
                         if (chrome) paperTopInset.roundToPx() + paperBottomInset.roundToPx() +
@@ -275,7 +303,7 @@ internal fun ReadPage(
                     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
                     if (chrome) {
                         Spacer(Modifier.height(paperTopInset))
-                        ReadPageHeading(rendered.chapter.title, interactive, onBackToShelf)
+                        ReadPageHeading(rendered.chapter.title, interactive, onBackToShelf, horizontalMargin = pageHorizontalMargin)
                     }
                     Row(Modifier.weight(1f).fillMaxWidth().testTag(if (rendered.columns == 2) "read-spread" else "read-single-page"),
                     horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally)) {
@@ -286,8 +314,8 @@ internal fun ReadPage(
                         }.flatMap { it.fragments }
                         Surface(color = MaterialTheme.colorScheme.surface,
                             modifier = Modifier.width(rendered.pageWidth).fillMaxHeight().testTag("read-paper-$column")) {
-                            Column(Modifier.fillMaxSize().padding(start = if (chrome) 20.dp else 16.dp,
-                                end = if (chrome) 20.dp else 16.dp, top = paperTop, bottom = paperBottom)
+                            Column(Modifier.fillMaxSize().padding(start = pageHorizontalMargin,
+                                end = pageHorizontalMargin, top = paperTop, bottom = paperBottom)
                                 .clipToBounds(), verticalArrangement = Arrangement.spacedBy(rendered.paragraphSpacing.dp)) {
                                 page?.fragments?.forEach { fragment ->
                                     val source = rendered.chapter.paragraphs[fragment.paragraph]
@@ -332,7 +360,8 @@ internal fun ReadPage(
                     if (chrome) ReadPaperFooter(
                         if (rendered.columns == 2) "${rendered.start + 1}–${minOf(rendered.start + 2, rendered.pages.size)} / ${rendered.pages.size} 页"
                         else "${rendered.start + 1} / ${rendered.pages.size} 页",
-                        interactive, previousEnabled, nextEnabled, previousPage, nextPage, onToggleControls)
+                        interactive, previousEnabled, nextEnabled, previousPage, nextPage, onToggleControls,
+                        horizontalMargin = pageHorizontalMargin)
                     if (chrome) Spacer(Modifier.height(paperBottomInset))
                 }
                 }
@@ -392,9 +421,9 @@ internal fun ReadPage(
 }
 
 @Composable
-private fun ReadPageHeading(title: String, enabled: Boolean, onBack: () -> Unit) {
+private fun ReadPageHeading(title: String, enabled: Boolean, onBack: () -> Unit, horizontalMargin: Dp = 20.dp) {
     val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
-    Box(Modifier.fillMaxWidth().height(38.dp * fontScale).padding(horizontal = 20.dp),
+    Box(Modifier.fillMaxWidth().height(38.dp * fontScale).padding(horizontal = horizontalMargin),
         contentAlignment = Alignment.CenterStart) {
         Text("‹  $title", fontFamily = GongduSans, fontSize = 13.sp, maxLines = 1,
             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
@@ -407,11 +436,11 @@ private fun ReadPageHeading(title: String, enabled: Boolean, onBack: () -> Unit)
 
 @Composable
 private fun ReadPaperFooter(label: String, interactive: Boolean, previousEnabled: Boolean, nextEnabled: Boolean,
-    previous: () -> Unit, next: () -> Unit, tools: () -> Unit) {
+    previous: () -> Unit, next: () -> Unit, tools: () -> Unit, horizontalMargin: Dp = 20.dp) {
     var time by remember { mutableStateOf(java.time.LocalTime.now()) }
     LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(30_000); time = java.time.LocalTime.now() } }
     Row(Modifier.fillMaxWidth().height(26.dp * LocalDensity.current.fontScale.coerceAtLeast(1f))
-        .padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+        .padding(horizontal = horizontalMargin), verticalAlignment = Alignment.CenterVertically) {
         Text(time.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm")), fontSize = 12.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
         Text(label, fontFamily = GongduSans, fontSize = 12.sp, lineHeight = 16.sp,
@@ -424,6 +453,36 @@ private fun ReadPaperFooter(label: String, interactive: Boolean, previousEnabled
                 }
             })
     }
+}
+
+/**
+ * Balances left and right reading margins when a full-width CJK column leaves fractional-character
+ * dead space on the right edge. Distributes half of the leftover width to each side while preserving
+ * the exact same maximum character count per line.
+ */
+internal fun symmetricReadHorizontalMargin(
+    measurer: TextMeasurer,
+    style: TextStyle,
+    containerWidthPx: Int,
+    baseMarginPx: Int,
+    density: androidx.compose.ui.unit.Density,
+): Dp {
+    val rawWidth = containerWidthPx - baseMarginPx * 2
+    if (rawWidth <= 0) return with(density) { baseMarginPx.toDp() }
+    val sampleStyle = style.copy(textIndent = TextIndent.None, textAlign = TextAlign.Start)
+    val oneCharWidth = measurer.measure("国", sampleStyle, maxLines = 1, softWrap = false).size.width
+    if (oneCharWidth <= 0 || rawWidth < oneCharWidth * 4) {
+        return with(density) { baseMarginPx.toDp() }
+    }
+    var count = (rawWidth / oneCharWidth).coerceIn(1, 80)
+    fun widthOf(n: Int): Int =
+        measurer.measure("国".repeat(n), sampleStyle, maxLines = 1, softWrap = false).size.width
+    while (count > 1 && widthOf(count) > rawWidth) count--
+    while (count < 80 && widthOf(count + 1) <= rawWidth) count++
+    // Keep 2px slack so subpixel glyph rounding never wraps the final character onto a new line.
+    val fittedWidth = (widthOf(count) + 2).coerceAtMost(rawWidth)
+    val extraPerSide = ((rawWidth - fittedWidth) / 2).coerceIn(0, oneCharWidth / 2)
+    return with(density) { (baseMarginPx + extraPerSide).toDp() }
 }
 
 @Composable

@@ -31,9 +31,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.shadow.Shadow
@@ -51,9 +49,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import me.rerere.rikkahub.R
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 
 internal val GongduSans = FontFamily(Font(R.font.gongdu_sans_regular, FontWeight.Normal))
 private fun TextStyle.gongduRegular() = copy(
@@ -225,22 +220,9 @@ internal class NotchedTicketShape(
     }
 }
 
-private fun DrawScope.drawFourPointStar(center: Offset, radius: Float, color: Color) {
-    val path = Path().apply {
-        moveTo(center.x, center.y - radius)
-        quadraticTo(center.x + radius * 0.18f, center.y - radius * 0.18f, center.x + radius, center.y)
-        quadraticTo(center.x + radius * 0.18f, center.y + radius * 0.18f, center.x, center.y + radius)
-        quadraticTo(center.x - radius * 0.18f, center.y + radius * 0.18f, center.x - radius, center.y)
-        quadraticTo(center.x - radius * 0.18f, center.y - radius * 0.18f, center.x, center.y - radius)
-        close()
-    }
-    drawPath(path, color)
-}
-
 /**
- * Romantic dark-burgundy & weathered-kraft scrapbook canvas:
- * torn kraft paper revealing a starry velvet-wine corner, soft vintage paper grain,
- * warm golden star-light shimmer along the left edge, and delicate bottom-left lace doily trim.
+ * Authentic tactile vintage scrapbook backdrop powered by real torn-paper botanical & crumpled
+ * burgundy-velvet collage artwork (light & dark), keeping a calm open parchment center for cards.
  */
 @Composable
 internal fun GongduWaterBackdrop(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
@@ -250,138 +232,29 @@ internal fun GongduWaterBackdrop(modifier: Modifier = Modifier, content: @Compos
         CompositionLocalProvider(LocalContentColor provides p.ink) {
             Box(modifier.fillMaxSize().background(p.canvas)) {
                 Image(
-                    painterResource(if (dark) R.drawable.gongdu_room_paper_dark else R.drawable.gongdu_room_paper),
+                    painter = painterResource(
+                        if (dark) R.drawable.gongdu_collage_bg_dark else R.drawable.gongdu_collage_bg_light,
+                    ),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    alpha = if (dark) 0.45f else 0.52f,
                     modifier = Modifier.matchParentSize(),
                 )
-                Canvas(Modifier.matchParentSize()) {
-                    val w = size.width
-                    val h = size.height
-
-                    // 1. Upper-right torn-paper reveal of deep velvet burgundy starry sky.
-                    val tearStartX = w * 0.63f
-                    val tearEndY = minOf(h * 0.34f, 270.dp.toPx())
-                    val decklePoints = listOf(
-                        Offset(tearStartX, 0f),
-                        Offset(tearStartX + w * 0.025f, tearEndY * 0.11f),
-                        Offset(tearStartX - w * 0.012f, tearEndY * 0.21f),
-                        Offset(tearStartX + w * 0.045f, tearEndY * 0.33f),
-                        Offset(tearStartX + w * 0.022f, tearEndY * 0.46f),
-                        Offset(tearStartX + w * 0.080f, tearEndY * 0.59f),
-                        Offset(tearStartX + w * 0.065f, tearEndY * 0.72f),
-                        Offset(tearStartX + w * 0.145f, tearEndY * 0.83f),
-                        Offset(tearStartX + w * 0.235f, tearEndY * 0.90f),
-                        Offset(w * 0.92f, tearEndY * 0.97f),
-                        Offset(w, tearEndY),
-                    )
-                    val velvetPath = Path().apply {
-                        moveTo(decklePoints.first().x, decklePoints.first().y)
-                        for (pt in decklePoints.drop(1)) lineTo(pt.x, pt.y)
-                        lineTo(w, 0f)
-                        close()
-                    }
-                    // Subtle torn white-kraft paper fiber edge right behind the tear.
-                    val fiberPath = Path().apply {
-                        moveTo(decklePoints.first().x - 3.dp.toPx(), decklePoints.first().y)
-                        for (pt in decklePoints.drop(1)) lineTo(pt.x - 2.6.dp.toPx(), pt.y + 1.8.dp.toPx())
-                        lineTo(w, tearEndY + 2.5.dp.toPx())
-                        lineTo(w, 0f)
-                        close()
-                    }
-                    drawPath(fiberPath, p.paperCream.copy(alpha = if (dark) 0.16f else 0.72f))
-                    drawPath(
-                        velvetPath,
-                        Brush.linearGradient(
-                            colors = listOf(p.velvetCorner, p.burgundyDeep.copy(alpha = 0.96f)),
-                            start = Offset(w, 0f),
-                            end = Offset(tearStartX, tearEndY),
-                        ),
-                    )
-                    // Delicate ivory sparkles & pin stars inside the velvet corner.
-                    clipPath(velvetPath) {
-                        val stars = listOf(
-                            Triple(0.68f, 0.16f, 4.8f),
-                            Triple(0.83f, 0.11f, 3.6f),
-                            Triple(0.92f, 0.22f, 5.2f),
-                            Triple(0.75f, 0.38f, 4.0f),
-                            Triple(0.88f, 0.48f, 3.2f),
-                            Triple(0.64f, 0.29f, 2.8f),
-                            Triple(0.80f, 0.68f, 4.4f),
-                            Triple(0.94f, 0.76f, 3.5f),
-                        )
-                        for ((fx, fy, rDp) in stars) {
-                            drawFourPointStar(
-                                Offset(w * fx, tearEndY * fy),
-                                rDp.dp.toPx(),
-                                p.velvetStar.copy(alpha = 0.72f),
-                            )
-                        }
-                        val dots = listOf(
-                            0.62f to 0.08f, 0.74f to 0.22f, 0.87f to 0.30f, 0.71f to 0.52f,
-                            0.91f to 0.60f, 0.84f to 0.82f, 0.96f to 0.38f, 0.66f to 0.44f,
-                        )
-                        for ((fx, fy) in dots) {
-                            drawCircle(
-                                p.velvetStar.copy(alpha = 0.52f),
-                                radius = 1.2.dp.toPx(),
-                                center = Offset(w * fx, tearEndY * fy),
-                            )
-                        }
-                    }
-
-                    // 2. Soft vintage warm starlight strand subtly along the far left margin.
-                    val glowYs = listOf(0.14f, 0.28f, 0.43f)
-                    val strandX = 11.dp.toPx()
-                    drawLine(
-                        color = p.inkSoft.copy(alpha = if (dark) 0.22f else 0.18f),
-                        start = Offset(strandX, 0f),
-                        end = Offset(strandX, h * 0.48f),
-                        strokeWidth = 0.7.dp.toPx(),
-                    )
-                    for (fy in glowYs) {
-                        val c = Offset(strandX, h * fy)
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(p.goldGlow.copy(alpha = if (dark) 0.30f else 0.44f), Color.Transparent),
-                                center = c,
-                                radius = 15.dp.toPx(),
+                // Gentle top parchment fade so navigation titles read effortlessly over the upper botanical print.
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(112.dp)
+                        .align(Alignment.TopCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    p.paperCream.copy(alpha = if (dark) 0.56f else 0.72f),
+                                    p.paperCream.copy(alpha = if (dark) 0.24f else 0.32f),
+                                    Color.Transparent,
+                                ),
                             ),
-                            radius = 15.dp.toPx(),
-                            center = c,
-                        )
-                        drawFourPointStar(c, 4.2.dp.toPx(), p.laceCream.copy(alpha = if (dark) 0.65f else 0.88f))
-                    }
-
-                    // 3. Delicate lace doily scallop peeking at the bottom-left corner.
-                    val doilyCenter = Offset(8.dp.toPx(), h - 6.dp.toPx())
-                    val doilyR = 88.dp.toPx()
-                    val laceAlpha = if (dark) 0.11f else 0.38f
-                    drawCircle(
-                        color = p.laceCream.copy(alpha = laceAlpha * 0.55f),
-                        radius = doilyR,
-                        center = doilyCenter,
-                    )
-                    drawCircle(
-                        color = p.laceCream.copy(alpha = laceAlpha),
-                        radius = doilyR * 0.78f,
-                        center = doilyCenter,
-                        style = Stroke(width = 0.9.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 4f))),
-                    )
-                    val petals = 14
-                    for (i in 0 until petals) {
-                        val angle = (-PI / 2.0) + (PI / 2.0) * (i.toDouble() / (petals - 1))
-                        val px = doilyCenter.x + (doilyR * cos(angle)).toFloat()
-                        val py = doilyCenter.y + (doilyR * sin(angle)).toFloat()
-                        drawCircle(
-                            color = p.laceCream.copy(alpha = laceAlpha),
-                            radius = 9.dp.toPx(),
-                            center = Offset(px, py),
-                            style = Stroke(width = 1.dp.toPx()),
-                        )
-                    }
-                }
+                        ),
+                )
                 content()
             }
         }
@@ -443,60 +316,84 @@ internal fun Modifier.gongduGlass(
         .border(0.85.dp, borderColor, shape)
 }
 
-/** Semi-translucent handmade washi-tape strip with torn serrated ends (diagonal sheen clipped strictly inside). */
+/** Real photographic serrated washi-tape strip (floral botanical, burgundy lace, or gingham plaid). */
 @Composable
 internal fun WashiTapeStrip(
     tint: Color,
     modifier: Modifier = Modifier,
     rotationDegrees: Float = 0f,
-    width: Dp = 54.dp,
+    width: Dp = 68.dp,
     height: Dp = 14.dp,
 ) {
-    Canvas(
-        modifier
-            .size(width, height)
-            .graphicsLayer { rotationZ = rotationDegrees },
-    ) {
-        val w = size.width
-        val h = size.height
-        val jag = 2.6.dp.toPx()
-        val teeth = 4
-        val stepY = h / teeth
-        val path = Path().apply {
-            moveTo(jag, 0f)
-            lineTo(w - jag, 0f)
-            for (i in 0 until teeth) {
-                val midY = stepY * (i + 0.5f)
-                val endY = stepY * (i + 1)
-                lineTo(w, midY)
-                lineTo(w - jag, endY)
-            }
-            lineTo(jag, h)
-            for (i in teeth - 1 downTo 0) {
-                val midY = stepY * (i + 0.5f)
-                val startY = stepY * i
-                lineTo(0f, midY)
-                lineTo(jag, startY)
-            }
-            close()
-        }
-        drawPath(path, tint.copy(alpha = 0.62f))
-        clipPath(path) {
-            val stripeColor = Color.White.copy(alpha = 0.17f)
-            val stripeStep = 6.5.dp.toPx()
-            var sx = -h
-            while (sx < w + h) {
-                drawLine(
-                    color = stripeColor,
-                    start = Offset(sx, h),
-                    end = Offset(sx + h * 0.7f, 0f),
-                    strokeWidth = 1.dp.toPx(),
-                )
-                sx += stripeStep
-            }
-        }
-        drawPath(path, tint.copy(alpha = 0.30f), style = Stroke(width = 0.6.dp.toPx()))
+    val p = gongduCollagePalette()
+    val resId = when (tint) {
+        p.tapeWine -> R.drawable.gongdu_tape_lace
+        p.tapeBlush -> R.drawable.gongdu_tape_gingham
+        else -> R.drawable.gongdu_tape_floral
     }
+    Image(
+        painter = painterResource(resId),
+        contentDescription = null,
+        contentScale = ContentScale.Fit,
+        alpha = 0.94f,
+        modifier = modifier
+            .size(width.coerceAtLeast(64.dp), height.coerceAtLeast(13.dp))
+            .graphicsLayer { rotationZ = rotationDegrees },
+    )
+}
+
+/** Real embossed deep-burgundy botanical wax seal sticker for restrained vintage accents. */
+@Composable
+internal fun CollageWaxSeal(
+    modifier: Modifier = Modifier,
+    size: Dp = 32.dp,
+    rotationDegrees: Float = -6f,
+) {
+    Image(
+        painter = painterResource(R.drawable.gongdu_wax_seal),
+        contentDescription = null,
+        contentScale = ContentScale.Fit,
+        alpha = 0.95f,
+        modifier = modifier
+            .size(size)
+            .graphicsLayer { rotationZ = rotationDegrees },
+    )
+}
+
+/** Real vintage burgundy butterfly sticker for subtle corner accents. */
+@Composable
+internal fun CollageButterfly(
+    modifier: Modifier = Modifier,
+    size: Dp = 32.dp,
+    rotationDegrees: Float = 12f,
+) {
+    Image(
+        painter = painterResource(R.drawable.gongdu_butterfly),
+        contentDescription = null,
+        contentScale = ContentScale.Fit,
+        alpha = 0.92f,
+        modifier = modifier
+            .size(size)
+            .graphicsLayer { rotationZ = rotationDegrees },
+    )
+}
+
+/** Real velvet gold-edged ribbon bow sticker. */
+@Composable
+internal fun CollageRibbonBow(
+    modifier: Modifier = Modifier,
+    size: Dp = 34.dp,
+    rotationDegrees: Float = -4f,
+) {
+    Image(
+        painter = painterResource(R.drawable.gongdu_ribbon_bow),
+        contentDescription = null,
+        contentScale = ContentScale.Fit,
+        alpha = 0.94f,
+        modifier = modifier
+            .size(size)
+            .graphicsLayer { rotationZ = rotationDegrees },
+    )
 }
 
 /** Metallic vintage wire paperclip ornament clipping the top edge of a collage card. */

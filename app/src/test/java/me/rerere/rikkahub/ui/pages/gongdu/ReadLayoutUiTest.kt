@@ -487,6 +487,38 @@ class ReadLayoutUiTest {
         snapshot("read-turn-$effect-night-settled")
     }
 
+    @Test fun symmetricReadHorizontalMarginBalancesLeftoverCjkWidth() {
+        var computedPx = -1
+        var fittedLinePx = -1
+        val containerPx = 863
+        val baseMarginPx = 43
+        compose.setContent {
+            val measurer = rememberTextMeasurer()
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            val style = TextStyle(
+                fontFamily = GongduSans,
+                fontSize = 20.sp,
+                lineHeight = 34.sp,
+                letterSpacing = 0.5.sp,
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+            )
+            val marginDp = symmetricReadHorizontalMargin(measurer, style, containerPx, baseMarginPx, density)
+            val marginPx = with(density) { marginDp.roundToPx() }
+            val textWidth = containerPx - marginPx * 2
+            val layout = measurer.measure("国".repeat(40), style, constraints = Constraints(maxWidth = textWidth))
+            computedPx = marginPx
+            fittedLinePx = layout.getLineRight(0).toInt()
+        }
+        compose.waitForIdle()
+        assertTrue("Margin must not shrink below base margin", computedPx >= baseMarginPx)
+        val rightEdgeGap = containerPx - computedPx - fittedLinePx
+        val asymmetry = kotlin.math.abs(rightEdgeGap - computedPx)
+        assertTrue(
+            "Left ($computedPx px) and right ($rightEdgeGap px) margins should stay visually balanced (diff=$asymmetry px)",
+            asymmetry <= 8,
+        )
+    }
+
     private fun snapshot(name: String) {
         val output = File("build/reports/tests/gongdu-read-screenshots/$name.png")
         output.parentFile?.mkdirs()
