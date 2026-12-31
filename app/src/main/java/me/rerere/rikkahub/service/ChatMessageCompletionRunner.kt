@@ -17,6 +17,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
@@ -117,7 +118,7 @@ internal class ChatMessageCompletionRunner(
     private val getConversationFlow: (Uuid) -> StateFlow<Conversation>,
     private val updateConversation: (Uuid, Conversation) -> Unit,
     private val checkInvalidMessages: suspend (Uuid) -> Unit,
-    private val buildAvailableTools: suspend (
+    private val buildAvailableToolCandidates: suspend (
         settings: Settings,
         assistant: Assistant,
         conversationId: Uuid,
@@ -125,7 +126,7 @@ internal class ChatMessageCompletionRunner(
         momentsTurnAnchorUserId: Uuid?,
         turnImageScope: TurnImageScope?,
         suppressAppWebSearch: Boolean,
-    ) -> List<Tool>,
+    ) -> List<me.rerere.rikkahub.data.ai.tools.loading.ToolCandidate>,
     private val applyMessageMutationLocked: (Uuid, ConversationMessageMutation) -> Unit,
     private val saveConversationLocked: suspend (Uuid, Conversation) -> Unit,
     private val cancelLiveUpdateNotification: (Uuid) -> Unit,
@@ -226,6 +227,9 @@ internal class ChatMessageCompletionRunner(
             effectiveProvider?.supportsBuiltInSearch(model.modelId) == true
 
         var turnImageScope: TurnImageScope? = null
+        var activeToolLoadSession: me.rerere.rikkahub.data.ai.tools.loading.ToolLoadSession? = null
+        var activeDiscoveryStore: me.rerere.rikkahub.data.ai.tools.loading.ToolDiscoveryStore? = null
+        var activeLogicalTurnAnchor: String? = null
         var generationSucceeded = false
         val generationResult = try {
         runCatching {
@@ -352,12 +356,13 @@ internal class ChatMessageCompletionRunner(
 
             // start generating
             diagnosticTrace?.stage("building generation tools and context")
+            val logicalTurnAnchor = TurnImageScope.computeLogicalTurnAnchor(messagesForGeneration)
+            activeLogicalTurnAnchor = logicalTurnAnchor
+            val isResumingApprovedTools = enableTools && messageRange == null &&
+                messagesForGeneration.lastOrNull()?.let { last ->
+                    last.role == MessageRole.ASSISTANT && last.getTools().any { it.canResumeExecution }
+                } == true
             val activeTurnImageScope = if (enableTools) {
-                val logicalTurnAnchor = TurnImageScope.computeLogicalTurnAnchor(messagesForGeneration)
-                val isResumingApprovedTools = messageRange == null &&
-                    messagesForGeneration.lastOrNull()?.let { last ->
-                        last.role == MessageRole.ASSISTANT && last.getTools().any { it.canResumeExecution }
-                    } == true
                 val allowedRoots = listOf(File(context.filesDir, "images"), File(context.filesDir, "upload"))
                 val resolvedScope = if (isResumingApprovedTools) {
                     session.takePausedTurnImageScope(logicalTurnAnchor)?.also {
@@ -382,8 +387,57 @@ internal class ChatMessageCompletionRunner(
                 session.clearPausedTurnImageScope()
                 null
             }
-            val availableTools = if (enableTools) {
-                buildAvailableTools(
+            val modelSupportsTools = me.rerere.ai.provider.ModelAbility.TOOL in model.abilities
+            val useOnDemandLoading = enableTools && modelSupportsTools &&
+                assistant.toolLoading.mode == me.rerere.rikkahub.data.ai.tools.loading.ToolLoadingMode.ON_DEMAND
+            val discoveryStore = if (useOnDemandLoading) {
+                me.rerere.rikkahub.data.ai.tools.loading.ToolDiscoveryStore(
+                    context = context,
+                    assistantId = assistant.id.toString(),
+                    scope = "fg",
+                ).also { activeDiscoveryStore = it }
+            } else null
+            val toolLoadSession = if (useOnDemandLoading) {
+                me.rerere.rikkahub.data.ai.tools.loading.ToolLoadSession(
+                    assistantId = assistant.id.toString(),
+                    conversationId = conversationId.toString(),
+                    runId = Uuid.random().toString(),
+                    scope = me.rerere.rikkahub.data.ai.tools.loading.ToolLoadScope.FOREGROUND,
+                    config = assistant.toolLoading,
+                    newGroupsNoticeProvider = { catalog ->
+                        val pending = discoveryStore?.pendingNewGroups(catalog).orEmpty()
+                        val notice = discoveryStore?.formatNotice(pending).orEmpty()
+                        notice to pending.map { it.groupKey }
+                    },
+                ).also { created ->
+                    activeToolLoadSession = created
+                    if (isResumingApprovedTools) {
+                        session.takePausedToolLoadCheckpoint(logicalTurnAnchor)?.let(created::restoreFromCheckpoint)
+                    } else {
+                        session.clearPausedToolLoadCheckpoint()
+                    }
+                }
+            } else {
+                session.clearPausedToolLoadCheckpoint()
+                null
+            }
+            suspend fun liveCandidates(): List<me.rerere.rikkahub.data.ai.tools.loading.ToolCandidate> {
+                if (!enableTools) return emptyList()
+                val liveConv = session.state.value.takeIf { it.messageNodesLoaded } ?: conversation
+                val liveSettings = settingsStore.settingsFlow.first().withConversationConfig(liveConv)
+                val liveAssistant = liveSettings.getAssistantOf(liveConv)
+                return buildAvailableToolCandidates(
+                    liveSettings,
+                    liveAssistant,
+                    conversationId,
+                    liveConv,
+                    latestUserMessage?.id,
+                    activeTurnImageScope,
+                    builtInSearchActive,
+                )
+            }
+            val initialToolCandidates = if (enableTools) {
+                buildAvailableToolCandidates(
                     settings,
                     assistant,
                     conversationId,
@@ -395,20 +449,24 @@ internal class ChatMessageCompletionRunner(
             } else {
                 emptyList()
             }
+            val availableTools = initialToolCandidates.map { it.tool }
+            val hasPendingPaymentCard = conversation.currentMessages.any { message ->
+                message.annotations.any {
+                    it is UIMessageAnnotation.ChatInteraction &&
+                        it.kind in setOf("red_packet", "transfer") &&
+                        it.status == "pending"
+                }
+            }
+            val activeScenarioToolNames = buildSet {
+                if (hasPendingPaymentCard) add("respond_to_payment")
+            }
             val paymentToolsUnavailableReason = paymentToolUnavailableReason(
                 model,
                 model.findProvider(settings.providers),
             )
             val paymentToolsAvailable = paymentToolsUnavailableReason == null &&
                 availableTools.any { it.name == "respond_to_payment" }
-            if (enableTools && paymentToolsUnavailableReason != null && conversation.currentMessages.any { message ->
-                    message.annotations.any {
-                        it is UIMessageAnnotation.ChatInteraction &&
-                            it.kind in setOf("red_packet", "transfer") &&
-                            it.status == "pending"
-                    }
-                }
-            ) {
+            if (enableTools && paymentToolsUnavailableReason != null && hasPendingPaymentCard) {
                 addError(IllegalStateException(paymentToolsUnavailableReason), conversationId, "红包/转账工具不可用")
             }
             val listenTurn = latestUserMessage?.let { user ->
@@ -450,11 +508,25 @@ internal class ChatMessageCompletionRunner(
                 ),
                 outputTransformers = outputTransformers,
                 tools = availableTools,
+                toolCandidatesProvider = if (useOnDemandLoading) ({ liveCandidates() }) else null,
+                toolLoadSession = toolLoadSession,
+                activeScenarioToolNames = activeScenarioToolNames,
                 pluginPromptInjections = buildList {
                     diagnosticTrace?.stage("loading plugin prompt injections")
                     addAll(pluginToolProvider.getPluginPromptInjections())
                     settings.displaySetting.buildAnniversaryPrompt()?.let(::add)
                 },
+                pluginPromptInjectionsForStep = if (useOnDemandLoading) ({ stepSnapshot ->
+                    buildList {
+                        addAll(
+                            pluginToolProvider.getPluginPromptInjections(
+                                mountedPluginIds = stepSnapshot?.mountedPluginIds,
+                                onDemandMode = true,
+                            ),
+                        )
+                        settings.displaySetting.buildAnniversaryPrompt()?.let(::add)
+                    }
+                }) else null,
                 conversationId = conversationId.toString(),
                 reactionSourceMessages = conversation.currentMessages.take(
                     conversation.currentMessages.indexOfLast { it.id in requestMessageIds } + 1,
@@ -565,11 +637,24 @@ internal class ChatMessageCompletionRunner(
                     last.role == MessageRole.ASSISTANT && last.getTools().any { it.isPending }
                 } == true
             val scopeToHandle = turnImageScope
+            val loadSessionToHandle = activeToolLoadSession
+            val discoveryStoreToHandle = activeDiscoveryStore
+            val turnAnchorToHandle = activeLogicalTurnAnchor
             if (waitingForApproval && scopeToHandle != null) {
                 session.parkTurnImageScope(scopeToHandle)
+                if (turnAnchorToHandle != null) {
+                    loadSessionToHandle?.exportCheckpoint(turnAnchorToHandle)?.let(session::parkToolLoadCheckpoint)
+                }
             } else {
                 scopeToHandle?.close()
                 session.clearPausedTurnImageScope()
+                session.clearPausedToolLoadCheckpoint()
+                if (generationSucceeded && !waitingForApproval) {
+                    val ackKeys = loadSessionToHandle?.pendingDiscoveryGroupKeys().orEmpty()
+                    if (ackKeys.isNotEmpty()) {
+                        runCatching { discoveryStoreToHandle?.acknowledge(ackKeys) }
+                    }
+                }
             }
         }
         generationResult.onFailure {

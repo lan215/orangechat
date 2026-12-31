@@ -269,6 +269,91 @@ class ProactiveMessageServiceIntegrationTest {
         assertEquals(3, provider.requests.size)
     }
 
+    @Test fun proactiveOnDemandModeMountsCompactSurfaceThenLoadsDeferredGroupDynamically() = runBlocking {
+        val target = installTargets(1).single()
+        enableWakeupTools(target)
+        settings.update { current ->
+            current.copy(
+                assistants = current.assistants.map { assistant ->
+                    if (assistant.id == target.assistant.id) {
+                        assistant.copy(
+                            toolLoading = me.rerere.rikkahub.data.ai.tools.loading.AssistantToolLoadingConfig(
+                                mode = me.rerere.rikkahub.data.ai.tools.loading.ToolLoadingMode.ON_DEMAND,
+                            ),
+                        )
+                    } else {
+                        assistant
+                    }
+                },
+                proactiveMessageSetting = current.proactiveMessageSetting.copy(
+                    fullToolChancePercent = 100,
+                    toolsOnEveryWakeup = true,
+                ),
+            )
+        }
+        val observedToolNames = mutableListOf<Set<String>>()
+        var step0SystemPrompt = ""
+        provider.respond = { messages, params ->
+            val names = params.tools.map { it.name }.toSet()
+            observedToolNames += names
+            when (provider.requests.size) {
+                1 -> {
+                    step0SystemPrompt = messages.firstOrNull { it.role == MessageRole.SYSTEM }?.toText().orEmpty()
+                    assertTrue("search_tools" in names)
+                    assertTrue("load_tools" in names)
+                    assertTrue("proactive_memo" in names)
+                    assertTrue("activity_history" in names)
+                    // Non-core builtin groups must stay unmounted at cold start in ON_DEMAND mode.
+                    assertFalse("generate_image" in names)
+                    assertFalse("write_files" in names)
+                    assertTrue(step0SystemPrompt.contains("<tool_catalog>"))
+                    UIMessage(
+                        role = MessageRole.ASSISTANT,
+                        parts = listOf(
+                            UIMessagePart.Tool(
+                                "od-load-1",
+                                me.rerere.rikkahub.data.ai.tools.loading.TOOL_NAME_LOAD_TOOLS,
+                                """{"tools":["generate_image"]}""",
+                            ),
+                        ),
+                    )
+                }
+                2 -> {
+                    assertTrue("generate_image" in names)
+                    assertFalse("write_files" in names)
+                    UIMessage(
+                        role = MessageRole.ASSISTANT,
+                        parts = listOf(
+                            UIMessagePart.Tool(
+                                "od-memo-1",
+                                "proactive_memo",
+                                """{"action":"add","title":"按需加载验证成功"}""",
+                            ),
+                        ),
+                    )
+                }
+                else -> UIMessage.assistant("[NOTE:按需加载后完成活动]\n[CONTACT] 按需加载测试完成啦。")
+            }
+        }
+        trigger()
+        awaitBody(target, "按需加载测试完成啦。")
+        assertEquals(3, provider.requests.size)
+        assertFalse("generate_image" in observedToolNames[0])
+        assertTrue("generate_image" in observedToolNames[1])
+        val archive = ProactiveRunArchive(app, target.assistant.id.toString(), target.conversation.id.toString())
+        awaitCondition("archive must record completed run") {
+            archive.recentSummary().contains("按需加载后完成活动")
+        }
+        // Meta-tools (load_tools / search_tools) must NOT pollute business recentSummary(),
+        // while full archive.read(runId) still preserves complete audit records.
+        assertFalse(archive.recentSummary().contains("load_tools"))
+        val runsJson = archive.list()["runs"] as kotlinx.serialization.json.JsonArray
+        val runId = (runsJson.first() as kotlinx.serialization.json.JsonObject)["run_id"]
+            .let { (it as kotlinx.serialization.json.JsonPrimitive).content }
+        val fullDetail = (archive.read(runId)["content"] as kotlinx.serialization.json.JsonPrimitive).content
+        assertTrue(fullDetail.contains("load_tools"))
+    }
+
     @Test fun silentToolActivityPersistsDetailsWithoutChatMessageOrFollowupIncrement() = runBlocking {
         val target = installTargets(1).single()
         enableWakeupTools(target)

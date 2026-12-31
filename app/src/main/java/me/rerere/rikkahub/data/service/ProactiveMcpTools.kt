@@ -8,6 +8,8 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.mcp.McpTool
 import me.rerere.rikkahub.data.ai.mcp.normalizeMcpArguments
 import me.rerere.rikkahub.data.ai.tools.ToolNaming
+import me.rerere.rikkahub.data.ai.tools.loading.ToolCandidate
+import me.rerere.rikkahub.data.ai.tools.loading.ToolCatalogBuilder
 import me.rerere.rikkahub.data.datastore.Settings
 import kotlin.uuid.Uuid
 
@@ -30,6 +32,43 @@ internal fun authorizedProactiveMcpTool(
     return server.commonOptions.tools.singleOrNull { it.name == toolName && it.enable }
 }
 
+/** Wraps all assistant-enabled MCP tools as [ToolCandidate]s with live revocation checks. */
+internal fun buildProactiveMcpToolCandidates(
+    settings: Settings,
+    assistantId: Uuid,
+    availableTools: List<Pair<Uuid, McpTool>>,
+    currentSettings: suspend () -> Settings,
+    call: suspend (Uuid, String, JsonObject) -> List<UIMessagePart>,
+    manual: Boolean = false,
+): List<ToolCandidate> {
+    val serversById = settings.mcpServers.associateBy { it.id }
+    return availableTools.mapNotNull { (serverId, discovered) ->
+        val tool = authorizedProactiveMcpTool(settings, assistantId, serverId, discovered.name, manual = manual)
+            ?: return@mapNotNull null
+        val wrapped = Tool(
+            name = ToolNaming.buildMcpToolName(serverId, tool.name),
+            description = tool.description.orEmpty(),
+            legacyNames = ToolNaming.legacyMcpToolNames(serverId, tool.name),
+            parameters = { tool.inputSchema },
+            needsApproval = tool.needsApproval,
+            execute = { args ->
+                currentCoroutineContext().ensureActive()
+                check(authorizedProactiveMcpTool(currentSettings(), assistantId, serverId, tool.name, manual = manual) != null) {
+                    "主动消息或该 MCP 工具已关闭，未执行。"
+                }
+                currentCoroutineContext().ensureActive()
+                call(serverId, tool.name, if (args is JsonObject) args else normalizeMcpArguments(args))
+            },
+        )
+        ToolCatalogBuilder.mcpCandidate(
+            serverId = serverId,
+            serverName = serversById[serverId]?.commonOptions?.name.orEmpty(),
+            rawName = tool.name,
+            tool = wrapped,
+        )
+    }.distinctBy { it.tool.name }
+}
+
 /** Wraps all assistant-enabled MCP tools with live revocation checks before execution. */
 internal fun buildProactiveMcpTools(
     settings: Settings,
@@ -38,25 +77,22 @@ internal fun buildProactiveMcpTools(
     currentSettings: suspend () -> Settings,
     call: suspend (Uuid, String, JsonObject) -> List<UIMessagePart>,
     manual: Boolean = false,
-): List<Tool> = availableTools.mapNotNull { (serverId, discovered) ->
-    val tool = authorizedProactiveMcpTool(settings, assistantId, serverId, discovered.name, manual = manual)
-        ?: return@mapNotNull null
-    Tool(
-        name = ToolNaming.buildMcpToolName(serverId, tool.name),
-        description = tool.description.orEmpty(),
-        legacyNames = ToolNaming.legacyMcpToolNames(serverId, tool.name),
-        parameters = { tool.inputSchema },
-        needsApproval = tool.needsApproval,
-        execute = { args ->
-            currentCoroutineContext().ensureActive()
-            check(authorizedProactiveMcpTool(currentSettings(), assistantId, serverId, tool.name, manual = manual) != null) {
-                "主动消息或该 MCP 工具已关闭，未执行。"
-            }
-            currentCoroutineContext().ensureActive()
-            call(serverId, tool.name, if (args is JsonObject) args else normalizeMcpArguments(args))
-        },
-    )
-}.distinctBy { it.name }
+): List<Tool> = buildProactiveMcpToolCandidates(
+    settings = settings,
+    assistantId = assistantId,
+    availableTools = availableTools,
+    currentSettings = currentSettings,
+    call = call,
+    manual = manual,
+).map { it.tool }
+
+internal fun selectProactiveToolCandidates(
+    candidates: List<ToolCandidate>,
+    authorizedMcp: List<ToolCandidate>,
+): List<ToolCandidate> = (
+    candidates.filter { isProactiveToolAllowed(it.tool.name) && !it.tool.name.startsWith("mcp_") } +
+        authorizedMcp.filter { isProactiveToolAllowed(it.tool.name) }
+    ).distinctBy { it.tool.name }
 
 /**
  * Filter candidate tools for proactive execution:

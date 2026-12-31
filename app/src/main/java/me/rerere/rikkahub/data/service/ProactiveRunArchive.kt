@@ -222,16 +222,21 @@ internal class ProactiveRunArchive(
                     run.finishedAt?.let { put("finished_at", java.time.Instant.ofEpochMilli(it).toString()) }
                     put("outcome", run.outcome)
                     if (run.note.isNotBlank()) put("note_to_verify_against_receipts", summaryText(run.note, 240))
-                    put("tool_states", JsonArray(run.tools.take(16).map { JsonPrimitive("${it.name.take(80)}[${it.status}]") }))
-                    put("additional_tools", (run.tools.size - 16).coerceAtLeast(0))
+                    val businessTools = run.tools.filterNot {
+                        it.name in me.rerere.rikkahub.data.ai.tools.loading.TOOL_LOADING_META_NAMES
+                    }
+                    put("tool_states", JsonArray(businessTools.take(16).map { JsonPrimitive("${it.name.take(80)}[${it.status}]") }))
+                    put("additional_tools", (businessTools.size - 16).coerceAtLeast(0))
                     put("dropped_tools", run.droppedTools)
                     // Silent / non-sent runs have no tool cards in chat history, so give a richer
                     // multi-step summary so the assistant remembers what it played or explored.
                     val isSilentOrUnsent = run.outcome != "sent"
                     val maxExcerptTools = if (isSilentOrUnsent) 8 else 4
                     val maxExcerptChars = if (isSilentOrUnsent) 450 else 200
-                    put("receipt_excerpts", JsonArray(run.tools.filter {
-                        it.name != "activity_history" && it.status in terminalStates && it.outputOmittedReason.isEmpty()
+                    put("receipt_excerpts", JsonArray(businessTools.filter {
+                        it.name != "activity_history" &&
+                            it.status in terminalStates &&
+                            it.outputOmittedReason.isEmpty()
                     }.takeLast(maxExcerptTools).mapNotNull { tool ->
                         val output = runCatching { json.parseToJsonElement(tool.output) as? JsonArray }.getOrNull()
                         val text = output?.mapNotNull { part ->

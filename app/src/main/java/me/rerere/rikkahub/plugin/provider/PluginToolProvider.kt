@@ -19,6 +19,8 @@ import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.data.ai.tools.ToolNaming
+import me.rerere.rikkahub.data.ai.tools.loading.ToolCandidate
+import me.rerere.rikkahub.data.ai.tools.loading.ToolCatalogBuilder
 import me.rerere.rikkahub.plugin.imagehub.ImageHubException
 import me.rerere.rikkahub.plugin.imagehub.ImageHubService
 import me.rerere.rikkahub.plugin.model.PluginInfo
@@ -45,15 +47,14 @@ class PluginToolProvider(
     }
 
     /**
-     * 获取所有插件提供的工具
-     * 会等待插件初始化完成，确保竞态条件下不会返回空列表
+     * 获取所有插件提供的工具（保留原始插件 ID、名称、描述和前置依赖，供按需工具目录使用）。
+     * 会等待插件初始化完成，确保竞态条件下不会返回空列表。
      */
-    suspend fun getTools(
+    suspend fun getToolCandidates(
         recentMessages: List<UIMessage> = emptyList(),
         conversationId: String? = null,
         turnImageScope: TurnImageScope? = null,
-    ): List<Tool> {
-        // 等待插件初始化完成，避免竞态条件导致工具列表为空
+    ): List<ToolCandidate> {
         pluginManager.awaitInitialization()
         val plugins = availablePlugins()
         val scope = when {
@@ -74,12 +75,42 @@ class PluginToolProvider(
                 tool.parameters.any { parameter -> parameter.source in HUB_IMAGE_SOURCES || parameter.name == "hub_image_id" }
             }
         }
-        return plugins.flatMap { plugin ->
-            plugin.manifest.tools.filterNot { plugin.manifest.id == "com.orangechat.plugin.ledger" && it.name == "chat_payment" }.map { toolDef ->
-                createTool(plugin, toolDef, recentMessages, conversationId, scope)
+        val chatImagesKey = ToolCatalogBuilder.builtinToolKey("media", "chat_images")
+        val imageHubKey = ToolCatalogBuilder.builtinToolKey("media", "image_hub")
+
+        val pluginCandidates = plugins.flatMap { plugin ->
+            val canReadChatImages = exposeChatImages && "conversation_sync" in plugin.manifest.permissions
+            val canReadImageHub = exposeImageHub && hubImages?.isAuthorizedForRead(plugin) == true
+            plugin.manifest.tools
+                .filterNot { plugin.manifest.id == "com.orangechat.plugin.ledger" && it.name == "chat_payment" }
+                .map { toolDef ->
+                    val deps = buildSet {
+                        if (canReadChatImages && toolDef.parameters.any { it.source in CHAT_IMAGE_SOURCES }) {
+                            add(chatImagesKey)
+                        }
+                        if (canReadImageHub && toolDef.parameters.any { it.source in HUB_IMAGE_SOURCES || it.name == "hub_image_id" }) {
+                            add(imageHubKey)
+                        }
+                    }
+                    ToolCatalogBuilder.pluginCandidate(
+                        pluginId = plugin.manifest.id,
+                        pluginName = plugin.manifest.name,
+                        pluginDescription = plugin.manifest.description,
+                        rawName = toolDef.name,
+                        tool = createTool(plugin, toolDef, recentMessages, conversationId, scope),
+                        dependencyToolKeys = deps,
+                    )
+                }
+        }
+        val helperCandidates = buildList {
+            if (exposeChatImages) {
+                add(
+                    ToolCatalogBuilder.builtinCandidate(
+                        tool = chatImages.browserTool(requireNotNull(scope)),
+                        moduleOverride = "media",
+                    ),
+                )
             }
-        } + buildList {
-            if (exposeChatImages) add(chatImages.browserTool(requireNotNull(scope)))
             if (exposeImageHub) {
                 val resolver = BranchHubChatImageResolver(
                     chatImages = chatImages,
@@ -87,10 +118,26 @@ class PluginToolProvider(
                     messages = recentMessages,
                     turnImageScope = scope,
                 )
-                add(requireNotNull(hubImages).browserTool(chatImageResolver = resolver) { availablePlugins() })
+                add(
+                    ToolCatalogBuilder.builtinCandidate(
+                        tool = requireNotNull(hubImages).browserTool(chatImageResolver = resolver) { availablePlugins() },
+                        moduleOverride = "media",
+                    ),
+                )
             }
         }
+        return pluginCandidates + helperCandidates
     }
+
+    /**
+     * 获取所有插件提供的工具
+     * 会等待插件初始化完成，确保竞态条件下不会返回空列表
+     */
+    suspend fun getTools(
+        recentMessages: List<UIMessage> = emptyList(),
+        conversationId: String? = null,
+        turnImageScope: TurnImageScope? = null,
+    ): List<Tool> = getToolCandidates(recentMessages, conversationId, turnImageScope).map { it.tool }
 
     /**
      * 获取指定插件的工具
@@ -320,19 +367,27 @@ class PluginToolProvider(
      * 获取插件的提示词注入
      *
      * 第一个元素: 自动生成的"插件能力总览"(当存在声明了工具的插件时),
-     *             让模型不仅"看见"插件工具, 还被明确提醒要主动使用.
+     *             在按需加载模式下仅列出本步已实际挂载的插件，不再宣称全部已装载。
      * 后续元素: 各插件 manifest.promptTemplate 中开启了 inject_as_prompt 的模板(保留原机制).
      */
-    suspend fun getPluginPromptInjections(): List<String> {
+    suspend fun getPluginPromptInjections(
+        mountedPluginIds: Set<String>? = null,
+        onDemandMode: Boolean = false,
+    ): List<String> {
         // 等待插件初始化完成，避免竞态条件
         pluginManager.awaitInitialization()
 
-        val pluginsWithTools = availablePlugins().filter { it.manifest.tools.isNotEmpty() }
+        val pluginsWithTools = availablePlugins()
+            .filter { it.manifest.tools.isNotEmpty() }
+            .let { list ->
+                if (onDemandMode) {
+                    val allowed = mountedPluginIds.orEmpty()
+                    list.filter { it.manifest.id in allowed }
+                } else {
+                    list
+                }
+            }
 
-        // 只保留"主动性引导"这句话 + 插件名字列表,
-        // 不再逐条重复每个工具的 name/description——完整的工具定义
-        // (含 name/description/参数 schema) 已独立存在于发给模型的 tools 参数里,
-        // 在这里重复列一遍是纯粹的体积浪费。
         val overview = if (pluginsWithTools.isNotEmpty()) {
             val pluginNames = pluginsWithTools.joinToString("、") { it.manifest.name }
             "你当前装载了以下插件提供的工具（完整工具列表和参数见 tools 定义）：${pluginNames}。" +

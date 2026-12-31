@@ -28,6 +28,8 @@ import me.rerere.rikkahub.data.ai.tools.buildProactiveWakeupTool
 import me.rerere.rikkahub.data.ai.tools.createSearchTools
 import me.rerere.rikkahub.data.ai.tools.createSkillTools
 import me.rerere.rikkahub.data.ai.tools.createWorkspaceTools
+import me.rerere.rikkahub.data.ai.tools.loading.ToolCandidate
+import me.rerere.rikkahub.data.ai.tools.loading.ToolCatalogBuilder
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.getCurrentAssistant
@@ -150,19 +152,24 @@ internal class ChatToolBuilder(
         }
     }
 
-    suspend fun buildProactivePluginTools(
+    suspend fun buildProactivePluginToolCandidates(
         conversation: Conversation,
         turnImageScope: TurnImageScope? = null,
-    ): List<Tool> = pluginToolProvider.getTools(
+    ): List<ToolCandidate> = pluginToolProvider.getToolCandidates(
         recentMessages = turnImageScope?.baseMessages ?: conversation.currentMessages,
         conversationId = conversation.id.toString(),
         turnImageScope = turnImageScope,
     )
 
+    suspend fun buildProactivePluginTools(
+        conversation: Conversation,
+        turnImageScope: TurnImageScope? = null,
+    ): List<Tool> = buildProactivePluginToolCandidates(conversation, turnImageScope).map { it.tool }
+
     fun buildProactiveLightSearchTools(settings: Settings): List<Tool> =
         if (settings.enableWebSearch) createSearchTools(settings).toList() else emptyList()
 
-    suspend fun buildAvailableTools(
+    suspend fun buildAvailableToolCandidates(
         settings: Settings,
         assistant: Assistant,
         conversationId: Uuid,
@@ -173,14 +180,21 @@ internal class ChatToolBuilder(
         momentsTurnAnchorUserId: Uuid? = null,
         turnImageScope: TurnImageScope? = null,
         suppressAppWebSearch: Boolean = false,
-    ): List<Tool> = buildList {
-        addAll(buildProactiveWakeupTools(settings, assistant, conversation))
-        addAll(me.rerere.rikkahub.data.ai.tools.buildProactiveHistoryTools(
-            context, assistant.id.toString(), conversation.id.toString(),
-        ))
-        addAll(gongduTools(settings, assistant.id))
+    ): List<ToolCandidate> = buildList {
+        fun addBuiltins(tools: Iterable<Tool>, moduleOverride: String? = null) {
+            tools.forEach { add(ToolCatalogBuilder.builtinCandidate(it, moduleOverride = moduleOverride)) }
+        }
+
+        addBuiltins(buildProactiveWakeupTools(settings, assistant, conversation), moduleOverride = "proactive")
+        addBuiltins(
+            me.rerere.rikkahub.data.ai.tools.buildProactiveHistoryTools(
+                context, assistant.id.toString(), conversation.id.toString(),
+            ),
+            moduleOverride = "proactive",
+        )
+        addBuiltins(gongduTools(settings, assistant.id), moduleOverride = "gongdu")
         if (settings.enableWebSearch && !suppressAppWebSearch) {
-            addAll(createSearchTools(settings))
+            addBuiltins(createSearchTools(settings), moduleOverride = "search")
         }
         val invocationContext = buildToolInvocationContext(
             settings = settings,
@@ -189,15 +203,15 @@ internal class ChatToolBuilder(
             conversation = conversation,
             headless = headless,
         )
-        addAll(listenTools(invocationContext))
-        addAll(readingTools(invocationContext))
+        addBuiltins(listenTools(invocationContext), moduleOverride = "gongdu")
+        addBuiltins(readingTools(invocationContext), moduleOverride = "gongdu")
         val momentsBudgetAnchorUserId = if (headless) {
             null
         } else {
             (momentsTurnAnchorUserId
                 ?: conversation.currentMessages.lastOrNull { it.role == MessageRole.USER }?.id)?.toString()
         }
-        addAll(
+        addBuiltins(
             localTools.getTools(
                 assistant.localTools.filterNot { it is LocalToolOption.RequestVoiceCall },
                 invocationContext,
@@ -205,7 +219,7 @@ internal class ChatToolBuilder(
                 momentsBudgetAnchorUserId = momentsBudgetAnchorUserId,
             ),
         )
-        addAll(
+        addBuiltins(
             buildLocalMomentsChatDraftTool(
                 context = context,
                 settingsStore = settingsStore,
@@ -217,16 +231,31 @@ internal class ChatToolBuilder(
                     messages = conversation.currentMessages,
                 ),
             ),
+            moduleOverride = "moments",
         )
+        val hostBrowser = if (allowImageGeneration) {
+            localTools.imageHubBrowserTool(
+                conversationId = conversation.id.toString(),
+                recentMessages = turnImageScope?.baseMessages ?: conversation.currentMessages,
+                turnImageScope = turnImageScope,
+            )
+        } else null
         if (allowImageGeneration) {
+            val imageGenDeps = if (hostBrowser != null) {
+                setOf(ToolCatalogBuilder.builtinToolKey("media", hostBrowser.name))
+            } else emptySet()
             add(
-                localTools.imageGenerationTool(
-                    settingsSnapshot = settings,
-                    assistant = assistant,
-                    conversationId = conversationId,
-                    conversation = conversation,
-                    turnImageScope = turnImageScope,
-                )
+                ToolCatalogBuilder.builtinCandidate(
+                    tool = localTools.imageGenerationTool(
+                        settingsSnapshot = settings,
+                        assistant = assistant,
+                        conversationId = conversationId,
+                        conversation = conversation,
+                        turnImageScope = turnImageScope,
+                    ),
+                    moduleOverride = "media",
+                    dependencyToolKeys = imageGenDeps,
+                ),
             )
         }
 
@@ -235,71 +264,77 @@ internal class ChatToolBuilder(
             systemToolsOptions.remove(SystemToolOption.AppUsage)
         }
         if (systemToolsOptions.isNotEmpty()) {
-            addAll(
+            addBuiltins(
                 SystemTools(context, settings).getTools(
                     systemToolsOptions,
                     conversation.currentMessages,
                     filesManager,
                 ),
+                moduleOverride = "device",
             )
         }
 
-        addAll(
+        addBuiltins(
             createWorkspaceTools(
                 assistant.workspaceId?.toString(),
                 workspaceRepository,
                 assistantId = assistant.id.toString(),
             ),
+            moduleOverride = "workspace",
         )
         if (assistant.enabledSkills.isNotEmpty()) {
-            addAll(
+            addBuiltins(
                 createSkillTools(
                     enabledSkills = assistant.enabledSkills,
                     allSkills = skillManager.listSkills(),
                     skillManager = skillManager,
                 ),
+                moduleOverride = "workspace",
             )
         }
+        val serversById = settings.mcpServers.associateBy { it.id }
         mcpManager.getAllAvailableTools(assistant).forEach { (serverId, tool) ->
+            val wrapped = Tool(
+                name = ToolNaming.buildMcpToolName(serverId, tool.name),
+                description = tool.description ?: "",
+                legacyNames = ToolNaming.legacyMcpToolNames(serverId, tool.name),
+                parameters = { tool.inputSchema },
+                needsApproval = tool.needsApproval,
+                execute = {
+                    mcpManager.callToolForModel(
+                        serverId,
+                        tool.name,
+                        if (it is JsonObject) it else normalizeMcpArguments(it),
+                        assistant.id,
+                    )
+                },
+            )
             add(
-                Tool(
-                    name = ToolNaming.buildMcpToolName(serverId, tool.name),
-                    description = tool.description ?: "",
-                    legacyNames = ToolNaming.legacyMcpToolNames(serverId, tool.name),
-                    parameters = { tool.inputSchema },
-                    needsApproval = tool.needsApproval,
-                    execute = {
-                        mcpManager.callToolForModel(
-                            serverId,
-                            tool.name,
-                            if (it is JsonObject) it else normalizeMcpArguments(it),
-                            assistant.id,
-                        )
-                    },
+                ToolCatalogBuilder.mcpCandidate(
+                    serverId = serverId,
+                    serverName = serversById[serverId]?.commonOptions?.name.orEmpty(),
+                    rawName = tool.name,
+                    tool = wrapped,
                 ),
             )
         }
-        val pluginTools = pluginToolProvider.getTools(
+        val pluginCandidates = pluginToolProvider.getToolCandidates(
             recentMessages = turnImageScope?.baseMessages ?: conversation.currentMessages,
             conversationId = conversation.id.toString(),
             turnImageScope = turnImageScope,
         )
         // A read-only plugin browser must not replace the host's own image management tool.
-        val hostBrowser = if (allowImageGeneration) {
-            localTools.imageHubBrowserTool(
-                conversationId = conversation.id.toString(),
-                recentMessages = turnImageScope?.baseMessages ?: conversation.currentMessages,
-                turnImageScope = turnImageScope,
-            )
-        } else null
-        addAll(pluginTools.filterNot { it.name == hostBrowser?.name })
-        hostBrowser?.let { add(it) }
-        addAll(
+        addAll(pluginCandidates.filterNot { it.tool.name == hostBrowser?.name })
+        hostBrowser?.let {
+            add(ToolCatalogBuilder.builtinCandidate(it, moduleOverride = "media"))
+        }
+        addBuiltins(
             buildAssistantSelfCustomizationTools(assistant) { patch ->
                 customizeCurrentAssistant(conversationId, assistant.id, patch)
             },
+            moduleOverride = "interaction",
         )
-        addAll(
+        addBuiltins(
             buildRichChatTools(
                 allowCalls = assistant.allowIncomingVoiceCalls,
                 pretendRich = assistant.pretendRich,
@@ -321,15 +356,14 @@ internal class ChatToolBuilder(
                 },
                 respond = { id, action -> respondChatInteraction(conversationId, id, "assistant", action) },
             ),
+            moduleOverride = "interaction",
         )
-        addAll(
+        addBuiltins(
             buildChatInteractionTools(
                 assistant = assistant,
                 reactionPresets = effectiveChatReactionPresets(settings.customReactionPresets),
                 onAvatar = { appendAssistantAvatarInteraction(conversationId, assistant) },
                 onReaction = { target, emoji, add, quote ->
-                    // Read presets at execution time: reaction_preset may have added one earlier in
-                    // this same turn, after the tool list (and its settings snapshot) was built.
                     chatInteractionRepository.react(
                         conversationId,
                         assistant,
@@ -344,6 +378,31 @@ internal class ChatToolBuilder(
                 },
                 onManageReactionPresets = manageReactionPresets,
             ),
+            moduleOverride = "interaction",
         )
     }
+
+    suspend fun buildAvailableTools(
+        settings: Settings,
+        assistant: Assistant,
+        conversationId: Uuid,
+        conversation: Conversation,
+        allowAppUsage: Boolean,
+        allowImageGeneration: Boolean = false,
+        headless: Boolean = false,
+        momentsTurnAnchorUserId: Uuid? = null,
+        turnImageScope: TurnImageScope? = null,
+        suppressAppWebSearch: Boolean = false,
+    ): List<Tool> = buildAvailableToolCandidates(
+        settings = settings,
+        assistant = assistant,
+        conversationId = conversationId,
+        conversation = conversation,
+        allowAppUsage = allowAppUsage,
+        allowImageGeneration = allowImageGeneration,
+        headless = headless,
+        momentsTurnAnchorUserId = momentsTurnAnchorUserId,
+        turnImageScope = turnImageScope,
+        suppressAppWebSearch = suppressAppWebSearch,
+    ).map { it.tool }
 }

@@ -100,34 +100,53 @@ class GenerationHandler(
     private val localSceneSettings: me.rerere.rikkahub.data.datastore.SettingsStore,
     private val usageRecorder: UsageRecorder,
 ) {
+    internal fun assembleChatTurnCandidates(
+        assistant: Assistant,
+        conversationId: String?,
+        candidates: List<me.rerere.rikkahub.data.ai.tools.loading.ToolCandidate>,
+    ): List<me.rerere.rikkahub.data.ai.tools.loading.ToolCandidate> = buildList {
+        if (!localSceneSettings.settingsFlow.value.sereinHook.usableBy(assistant.id.toString()) &&
+            candidates.none { it.tool.name == "local_scene_search" }) {
+            me.rerere.rikkahub.data.serein.buildLocalSceneTools(assistant, localScenes) {
+                localSceneSettings.settingsFlow.value.let { live ->
+                    !live.sereinHook.usableBy(assistant.id.toString()) &&
+                        live.assistants.any { it.id == assistant.id && it.enableLocalSceneTools }
+                }
+            }.forEach {
+                add(me.rerere.rikkahub.data.ai.tools.loading.ToolCatalogBuilder.builtinCandidate(it, moduleOverride = "memory"))
+            }
+        }
+        if (assistant.enableMemory) {
+            val memoryAssistantId = if (assistant.useGlobalMemory) {
+                MemoryRepository.GLOBAL_MEMORY_ID
+            } else {
+                assistant.id.toString()
+            }
+            buildMemoryTools(
+                json = json,
+                onCreation = { content -> memoryRepo.addMemory(memoryAssistantId, content) },
+                onUpdate = { id, content -> memoryRepo.updateContent(id, content) },
+                onDelete = { id -> memoryRepo.deleteMemory(id) },
+            ).forEach {
+                add(me.rerere.rikkahub.data.ai.tools.loading.ToolCatalogBuilder.builtinCandidate(it, moduleOverride = "memory"))
+            }
+        }
+        add(
+            me.rerere.rikkahub.data.ai.tools.loading.ToolCatalogBuilder.builtinCandidate(
+                buildWriteFilesTool(conversationId),
+                moduleOverride = "workspace",
+            ),
+        )
+        addAll(candidates)
+    }
+
     /** Both foreground generation and full proactive requests use this final schema assembly. */
     internal fun assembleChatTurnTools(assistant: Assistant, conversationId: String?, tools: List<Tool>): List<Tool> =
-        buildList {
-            if (!localSceneSettings.settingsFlow.value.sereinHook.usableBy(assistant.id.toString()) &&
-                tools.none { it.name == "local_scene_search" }) {
-                addAll(me.rerere.rikkahub.data.serein.buildLocalSceneTools(assistant, localScenes) {
-                    localSceneSettings.settingsFlow.value.let { live ->
-                        !live.sereinHook.usableBy(assistant.id.toString()) &&
-                            live.assistants.any { it.id == assistant.id && it.enableLocalSceneTools }
-                    }
-                })
-            }
-            if (assistant.enableMemory) {
-                val memoryAssistantId = if (assistant.useGlobalMemory) {
-                    MemoryRepository.GLOBAL_MEMORY_ID
-                } else {
-                    assistant.id.toString()
-                }
-                addAll(buildMemoryTools(
-                    json = json,
-                    onCreation = { content -> memoryRepo.addMemory(memoryAssistantId, content) },
-                    onUpdate = { id, content -> memoryRepo.updateContent(id, content) },
-                    onDelete = { id -> memoryRepo.deleteMemory(id) },
-                ))
-            }
-            add(buildWriteFilesTool(conversationId))
-            addAll(tools)
-        }
+        assembleChatTurnCandidates(
+            assistant = assistant,
+            conversationId = conversationId,
+            candidates = tools.map { me.rerere.rikkahub.data.ai.tools.loading.ToolCatalogBuilder.builtinCandidate(it) },
+        ).map { it.tool }
 
     fun generateText(
         settings: Settings,
@@ -190,6 +209,10 @@ class GenerationHandler(
          */
         appendedSystemContext: String? = null,
         listenRequestContext: ((List<UIMessage>) -> List<UIMessage>)? = null,
+        toolCandidatesProvider: (suspend () -> List<me.rerere.rikkahub.data.ai.tools.loading.ToolCandidate>)? = null,
+        toolLoadSession: me.rerere.rikkahub.data.ai.tools.loading.ToolLoadSession? = null,
+        activeScenarioToolNames: Set<String> = emptySet(),
+        pluginPromptInjectionsForStep: (suspend (me.rerere.rikkahub.data.ai.tools.loading.ToolStepSnapshot?) -> List<String>)? = null,
     ): Flow<GenerationChunk> = flow {
         val provider = model.findProvider(settings.providers) ?: error("Provider not found")
         val providerImpl = usageRecorder.wrap(
@@ -211,24 +234,41 @@ class GenerationHandler(
             emit(GenerationChunk.Messages(messages))
         }
  
+        var currentStepSnapshot: me.rerere.rikkahub.data.ai.tools.loading.ToolStepSnapshot? = null
         messages = runGenerationToolLoop(
             initialMessages = messages,
             maxSteps = maxSteps,
             resumeApprovedTools = true,
             toolsForStep = { stepIndex ->
                 Log.i(TAG, "streamText: build tools for step #$stepIndex (${model.id})")
-                assembleChatTurnTools(assistant, conversationId, tools)
+                if (toolLoadSession != null && toolCandidatesProvider != null) {
+                    val liveCandidates = assembleChatTurnCandidates(assistant, conversationId, toolCandidatesProvider())
+                    val snapshot = toolLoadSession.resolveStepSnapshot(
+                        candidates = liveCandidates,
+                        remainingToolSteps = (maxSteps - stepIndex - 1).coerceAtLeast(0),
+                        isFinalTurn = false,
+                        activeScenarioToolNames = activeScenarioToolNames,
+                    )
+                    currentStepSnapshot = snapshot
+                    snapshot.mountedTools
+                } else {
+                    currentStepSnapshot = null
+                    assembleChatTurnTools(assistant, conversationId, tools)
+                }
             },
             generateTurn = { turnMessages, toolsInternal, _ ->
                 // 视频通话指令的请求作用域：这一轮生成期间保存协议原文，
                 // 结束阶段用它执行礼物/留影；无论正常结束、取消还是打断都在 finally 清空。
                 val videoDirectives = VideoCallDirectiveSession()
+                val stepPluginPrompts = pluginPromptInjectionsForStep?.invoke(currentStepSnapshot) ?: pluginPromptInjections
+                val stepCatalogPrompt = currentStepSnapshot?.catalogPrompt.orEmpty()
                 try {
                 generateInternal(
                     assistant = assistant,
                     settings = settings,
                     messages = turnMessages,
-                    pluginPromptInjections = pluginPromptInjections,
+                    pluginPromptInjections = stepPluginPrompts,
+                    toolCatalogPrompt = stepCatalogPrompt,
                     onUpdateMessages = {
                         val pending = it.dropLast(1) + it.last().withoutGenerationCompletion()
                         messages = reactionTurn.markPending(pending.transforms(
@@ -300,12 +340,28 @@ class GenerationHandler(
                 }
             },
             prepareTools = { calls, definitions ->
-                prepareGenerationToolApproval(
+                val approval = prepareGenerationToolApproval(
                     calls = calls,
                     definitions = definitions,
                     autoApproveAllTools = settings.autoApproveAllTools,
                     forceConfirmToolCalls = settings.forceConfirmToolCalls,
                 )
+                val snapshot = currentStepSnapshot
+                if (snapshot == null || !approval.waitingForApproval) {
+                    approval
+                } else {
+                    approval.copy(
+                        calls = approval.calls.map { call ->
+                            if (call.isPending) {
+                                val version = snapshot.catalog.candidateByProviderName(call.toolName)
+                                    ?.descriptor?.definitionVersion
+                                if (version != null) call.withPinnedDefinitionVersion(version) else call
+                            } else {
+                                call
+                            }
+                        },
+                    )
+                }
             },
             executeTool = { call, definition, _ ->
                 executeGenerationToolBatch(
@@ -316,6 +372,11 @@ class GenerationHandler(
                         val checkpointed = reactionTurn.markPending(messages.replaceLastGenerationTools(listOf(checkpointedTool)))
                         withContext(NonCancellable) { onToolCheckpoint?.invoke(checkpointed) }
                         messages = checkpointed
+                    },
+                    definitionVersionCheck = toolLoadSession?.let { session ->
+                        { pausedCall, _ ->
+                            session.isDefinitionVersionUnchanged(pausedCall.toolName, pausedCall.pinnedDefinitionVersion)
+                        }
                     },
                 ).singleOrNull() ?: call
             },
@@ -355,6 +416,7 @@ class GenerationHandler(
         settings: Settings,
         messages: List<UIMessage>,
         pluginPromptInjections: List<String> = emptyList(),
+        toolCatalogPrompt: String = "",
         onUpdateMessages: suspend (List<UIMessage>) -> Unit,
         transformers: List<MessageTransformer>,
         model: Model,
@@ -434,10 +496,13 @@ class GenerationHandler(
                 appendLine()
                 append(buildCodeBlockPrompt())
  
-                // 工具prompt
+                // 工具prompt（仅针对本步已挂载工具）
                 tools.forEach { tool ->
-                    appendLine()
-                    append(tool.systemPrompt(model, messages))
+                    val toolPrompt = tool.systemPrompt(model, messages)
+                    if (toolPrompt.isNotBlank()) {
+                        appendLine()
+                        append(toolPrompt)
+                    }
                 }
  
                 // 插件提示词注入
@@ -447,6 +512,13 @@ class GenerationHandler(
                         appendLine()
                         append(injection)
                     }
+                }
+
+                // 按需加载工具目录（仅 ON_DEMAND 模式且本步有可发现工具时注入）
+                if (toolCatalogPrompt.isNotBlank() && tools.isNotEmpty()) {
+                    appendLine()
+                    appendLine()
+                    append(toolCatalogPrompt)
                 }
  
                 // 允许跳过回复

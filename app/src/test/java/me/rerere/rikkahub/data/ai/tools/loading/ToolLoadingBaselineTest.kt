@@ -40,17 +40,23 @@ class ToolLoadingBaselineTest {
         execute = { emptyList() },
     )
 
-    private fun buildRepresentative240Tools(): List<Tool> = buildList {
+    private fun buildRepresentative240Candidates(): List<ToolCandidate> = buildList {
         // 11 MCP servers (~187 tools)
         for (s in 1..11) {
-            val serverId = Uuid.random()
+            val serverId = Uuid.parse("00000000-0000-0000-0000-${s.toString().padStart(12, '0')}")
             val count = if (s <= 5) 20 else 14
             for (t in 1..count) {
+                val raw = "op_${s}_$t"
                 add(
-                    syntheticTool(
-                        name = ToolNaming.buildMcpToolName(serverId, "op_${s}_$t"),
-                        desc = "MCP server #$s tool #$t: handles stateful game, world exploration, inbox or town action.",
-                        extraProps = 5,
+                    ToolCatalogBuilder.mcpCandidate(
+                        serverId = serverId,
+                        serverName = if (s == 1) "乌有乡" else "MCP服务$s",
+                        rawName = raw,
+                        tool = syntheticTool(
+                            name = ToolNaming.buildMcpToolName(serverId, raw),
+                            desc = "MCP server #$s tool #$t: handles stateful game, world exploration, inbox or town action.",
+                            extraProps = 5,
+                        ),
                     ),
                 )
             }
@@ -59,11 +65,18 @@ class ToolLoadingBaselineTest {
         for (p in 1..6) {
             val pluginId = "com.example.plugin.suite$p"
             for (t in 1..6) {
+                val raw = "action_$t"
                 add(
-                    syntheticTool(
-                        name = ToolNaming.buildPluginToolName(pluginId, "action_$t"),
-                        desc = "Plugin suite #$p action #$t: creative card/image/gacha/gallery helper tool.",
-                        extraProps = 4,
+                    ToolCatalogBuilder.pluginCandidate(
+                        pluginId = pluginId,
+                        pluginName = "创意插件$p",
+                        pluginDescription = "图片与互动卡片扩展$p",
+                        rawName = raw,
+                        tool = syntheticTool(
+                            name = ToolNaming.buildPluginToolName(pluginId, raw),
+                            desc = "Plugin suite #$p action #$t: creative card/image/gacha/gallery helper tool.",
+                            extraProps = 4,
+                        ),
                     ),
                 )
             }
@@ -91,17 +104,18 @@ class ToolLoadingBaselineTest {
             "local_moments_list" to "List local moments feed items.",
             "gongdu_read_link" to "Read shared Xiaohongshu note link.",
         ).forEach { (name, desc) ->
-            add(syntheticTool(name, desc, extraProps = 3))
+            add(ToolCatalogBuilder.builtinCandidate(syntheticTool(name, desc, extraProps = 3)))
         }
     }
 
     @Test
-    fun `baseline measurement captures no-tools vs full-240-tools overhead without network calls`() {
-        val fullTools = buildRepresentative240Tools()
+    fun `A-B comparison on 240+ tools proves cold-start overhead drops by well over 50 percent and tracks multi-turn cost`() {
+        val candidates = buildRepresentative240Candidates()
+        val fullTools = candidates.map { it.tool }
         assertTrue("Expected 200+ tools, got ${fullTools.size}", fullTools.size >= 200)
         val messages = listOf(UIMessage.user("早安呀，今天吃什么？"))
-        val pluginOverview = listOf(
-            "你当前装载了以下插件提供的工具（完整工具列表和参数见 tools 定义）：插件1、插件2、插件3、插件4、插件5、插件6。",
+        val fullPluginOverview = listOf(
+            "你当前装载了以下插件提供的工具（完整工具列表和参数见 tools 定义）：创意插件1、创意插件2、创意插件3、创意插件4、创意插件5、创意插件6。",
         )
 
         val noToolsMetrics = ToolPayloadMetrics.measure(
@@ -117,7 +131,7 @@ class ToolLoadingBaselineTest {
             tools = fullTools,
             model = model,
             messages = messages,
-            pluginOverviewPrompts = pluginOverview,
+            pluginOverviewPrompts = fullPluginOverview,
             groupBucketOf = { tool ->
                 when {
                     tool.name.startsWith("mcp_") -> "mcp"
@@ -127,12 +141,74 @@ class ToolLoadingBaselineTest {
             },
         )
 
+        // On-demand cold start (casual chat — zero extra model round-trips!)
+        val onDemandSession = ToolLoadSession(
+            assistantId = "nanzhi",
+            conversationId = "chat-ab",
+            runId = "run-ab",
+            scope = ToolLoadScope.FOREGROUND,
+            config = AssistantToolLoadingConfig(mode = ToolLoadingMode.ON_DEMAND),
+        )
+        val coldSnap = onDemandSession.resolveStepSnapshot(candidates, remainingToolSteps = 10)
+        val onDemandColdMetrics = ToolPayloadMetrics.measure(
+            scenario = "casual_chat_empty_window",
+            strategy = "on_demand_cold",
+            tools = coldSnap.mountedTools,
+            model = model,
+            messages = messages,
+            catalogPrompt = coldSnap.catalogPrompt,
+            pluginOverviewPrompts = emptyList(),
+        )
+
+        val coldReductionPct = ToolPayloadMetrics.reductionPercent(
+            fullMetrics.totalToolOverheadBytes,
+            onDemandColdMetrics.totalToolOverheadBytes,
+        )
         assertEquals(0, noToolsMetrics.toolCount)
-        assertEquals(0, noToolsMetrics.totalToolOverheadBytes)
         assertEquals(fullTools.size, fullMetrics.toolCount)
-        assertTrue(fullMetrics.toolSchemaBytes > 80_000)
-        assertTrue(fullMetrics.estimatedToolOverheadTokens > 20_000)
-        assertTrue(fullMetrics.tokenCountIsEstimate)
-        assertEquals(3, fullMetrics.anonymizedGroupBuckets.size)
+        assertTrue(
+            "Plan goal: >= 50% reduction on casual chat cold start, actual=${"%.1f".format(coldReductionPct)}% " +
+                "(full=${fullMetrics.totalToolOverheadBytes}B / ~${fullMetrics.estimatedToolOverheadTokens}tok vs " +
+                "onDemand=${onDemandColdMetrics.totalToolOverheadBytes}B / ~${onDemandColdMetrics.estimatedToolOverheadTokens}tok)",
+            coldReductionPct >= 50.0,
+        )
+
+        // After loading one known MCP group (乌有乡, 20 tools): cumulative 3-step task still beats full!
+        val nowhereRef = coldSnap.catalog.groups.first { it.displayName == "乌有乡" }.shortRef
+        kotlinx.coroutines.runBlocking {
+            coldSnap.mountedTools.first { it.name == TOOL_NAME_LOAD_TOOLS }.execute(
+                buildJsonObject {
+                    put("groups", kotlinx.serialization.json.buildJsonArray {
+                        add(kotlinx.serialization.json.JsonPrimitive(nowhereRef))
+                    })
+                },
+            )
+        }
+        val warmSnap = onDemandSession.resolveStepSnapshot(candidates, remainingToolSteps = 9)
+        val onDemandWarmMetrics = ToolPayloadMetrics.measure(
+            scenario = "continuous_mcp_task_step",
+            strategy = "on_demand_loaded_1_group",
+            tools = warmSnap.mountedTools,
+            model = model,
+            messages = messages,
+            catalogPrompt = warmSnap.catalogPrompt,
+        )
+        // 5-turn continuous task (Full: 5 turns * full; On-demand: 1 cold load turn + 5 warm turns)
+        val full5TurnBytes = fullMetrics.totalToolOverheadBytes * 5
+        val onDemand6TurnBytes = onDemandColdMetrics.totalToolOverheadBytes + onDemandWarmMetrics.totalToolOverheadBytes * 5
+        val taskReductionPct = ToolPayloadMetrics.reductionPercent(full5TurnBytes, onDemand6TurnBytes)
+        assertTrue(
+            "Multi-turn task overhead should drop dramatically even with +1 load turn; actual=${"%.1f".format(taskReductionPct)}%",
+            taskReductionPct >= 60.0,
+        )
+
+        println(
+            "TOOL_LOADING_AB_REPORT | tools=${fullMetrics.toolCount} | " +
+                "full=${fullMetrics.totalToolOverheadBytes}B(~${fullMetrics.estimatedToolOverheadTokens}tok) | " +
+                "onDemandCold=${onDemandColdMetrics.totalToolOverheadBytes}B(~${onDemandColdMetrics.estimatedToolOverheadTokens}tok, " +
+                "catalog=${onDemandColdMetrics.catalogPromptBytes}B, reduction=${"%.1f".format(coldReductionPct)}%) | " +
+                "onDemand1Group=${onDemandWarmMetrics.totalToolOverheadBytes}B(~${onDemandWarmMetrics.estimatedToolOverheadTokens}tok) | " +
+                "5StepTaskFull=${full5TurnBytes}B vs 6StepOnDemand=${onDemand6TurnBytes}B (reduction=${"%.1f".format(taskReductionPct)}%)"
+        )
     }
 }

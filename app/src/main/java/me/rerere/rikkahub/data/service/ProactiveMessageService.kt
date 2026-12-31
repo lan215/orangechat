@@ -761,47 +761,91 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                                             .computeLogicalTurnAnchor(activeConversation.currentMessages),
                                     )
                                 } else null
-                                val candidateTools = if (fullTools) {
-                                    chatService.assembleChatTurnTools(
-                                        assistant = assistant,
-                                        conversationId = conversationId.toString(),
-                                        tools = chatService.buildAvailableTools(
-                                            settings = settings,
-                                            assistant = assistant,
-                                            conversationId = conversationId,
-                                            conversation = activeConversation,
-                                            allowAppUsage = appUsageToolAllowed,
-                                            allowImageGeneration = true,
-                                            headless = false,
-                                            momentsTurnAnchorUserId = latestUserMessage.id,
-                                            turnImageScope = turnImageScope,
-                                        ),
-                                    )
-                                } else if (modelSupportsTools) {
-                                    // 加强版轻量轮次：记忆读写 + 本地场景 + 联网搜索 + 主动约定 + 全部已启用 MCP 与插件，
-                                    // 省掉生图/语音/工作区/系统工具等重型或付费工具。
-                                    chatService.assembleChatTurnTools(
-                                        assistant = assistant,
-                                        conversationId = null,
-                                        tools = chatService.buildProactiveMemoryTools(assistant) +
-                                            chatService.buildProactiveWakeupTools(settings, assistant, activeConversation) +
-                                            chatService.buildProactiveLightSearchTools(settings) +
-                                            chatService.buildProactivePluginTools(activeConversation, turnImageScope),
-                                    ).filterNot { it.name == "write_files" }
-                                } else emptyList()
-                                val activityHistoryTools = if (modelSupportsTools) {
-                                    chatService.buildProactiveActivityTools(assistant, activeConversation) +
-                                        chatService.buildProactiveMemoTools(assistant, activeConversation)
-                                } else emptyList()
-                                // All enabled MCP tools assigned to this assistant are wrapped with live revocation checks.
-                                val backgroundMcpTools = if (modelSupportsTools) {
-                                    chatService.buildProactiveMcpTools(
-                                        settings = settings,
-                                        assistant = assistant,
+                                suspend fun buildCurrentProactiveCandidates(): List<me.rerere.rikkahub.data.ai.tools.loading.ToolCandidate> {
+                                    if (!modelSupportsTools) return emptyList()
+                                    val liveSettings = settingsStore.settingsFlow.first().withConversationConfig(activeConversation)
+                                    val liveAssistant = liveSettings.getAssistantOf(activeConversation)
+                                    val liveAppUsageAllowed = liveSettings.proactiveMessageSetting.allowProactiveAppUsage &&
+                                        me.rerere.rikkahub.data.ai.tools.SystemToolOption.AppUsage in
+                                        liveSettings.systemToolsSetting.getEnabledOptions()
+                                    val baseCandidates = if (fullTools) {
+                                        chatService.assembleChatTurnCandidates(
+                                            assistant = liveAssistant,
+                                            conversationId = conversationId.toString(),
+                                            candidates = chatService.buildAvailableToolCandidates(
+                                                settings = liveSettings,
+                                                assistant = liveAssistant,
+                                                conversationId = conversationId,
+                                                conversation = activeConversation,
+                                                allowAppUsage = liveAppUsageAllowed,
+                                                allowImageGeneration = true,
+                                                headless = false,
+                                                momentsTurnAnchorUserId = latestUserMessage.id,
+                                                turnImageScope = turnImageScope,
+                                            ),
+                                        )
+                                    } else {
+                                        // 加强版轻量轮次：记忆读写 + 本地场景 + 联网搜索 + 主动约定 + 全部已启用 MCP 与插件，
+                                        // 省掉生图/语音/工作区/系统工具等重型或付费工具。
+                                        val lightBuiltins = (
+                                            chatService.buildProactiveMemoryTools(liveAssistant) +
+                                                chatService.buildProactiveWakeupTools(liveSettings, liveAssistant, activeConversation) +
+                                                chatService.buildProactiveLightSearchTools(liveSettings)
+                                            ).map { me.rerere.rikkahub.data.ai.tools.loading.ToolCatalogBuilder.builtinCandidate(it) }
+                                        val lightPlugins = chatService.buildProactivePluginToolCandidates(activeConversation, turnImageScope)
+                                        chatService.assembleChatTurnCandidates(
+                                            assistant = liveAssistant,
+                                            conversationId = null,
+                                            candidates = lightBuiltins + lightPlugins,
+                                        ).filterNot { it.tool.name == "write_files" }
+                                    }
+                                    val proactiveNativeCandidates = (
+                                        chatService.buildProactiveActivityTools(liveAssistant, activeConversation) +
+                                            chatService.buildProactiveMemoTools(liveAssistant, activeConversation)
+                                        ).map {
+                                        me.rerere.rikkahub.data.ai.tools.loading.ToolCatalogBuilder.builtinCandidate(
+                                            it,
+                                            moduleOverride = "proactive",
+                                        )
+                                    }
+                                    val mcpCandidates = chatService.buildProactiveMcpToolCandidates(
+                                        settings = liveSettings,
+                                        assistant = liveAssistant,
                                         manual = task.trigger == "manual",
                                     )
-                                } else emptyList()
-                                val tools = selectProactiveTools(candidateTools + activityHistoryTools, backgroundMcpTools)
+                                    return selectProactiveToolCandidates(
+                                        baseCandidates + proactiveNativeCandidates,
+                                        mcpCandidates,
+                                    )
+                                }
+                                val initialCandidates = buildCurrentProactiveCandidates()
+                                val backgroundMcpTools = initialCandidates
+                                    .filter { it.descriptor.sourceKind == me.rerere.rikkahub.data.ai.tools.loading.ToolSourceKind.MCP }
+                                    .map { it.tool }
+                                val useProactiveOnDemand = modelSupportsTools &&
+                                    assistant.toolLoading.mode == me.rerere.rikkahub.data.ai.tools.loading.ToolLoadingMode.ON_DEMAND
+                                val proactiveDiscoveryStore = if (useProactiveOnDemand) {
+                                    me.rerere.rikkahub.data.ai.tools.loading.ToolDiscoveryStore(
+                                        context = this@ProactiveMessageTriggerService,
+                                        assistantId = assistant.id.toString(),
+                                        scope = "bg",
+                                    )
+                                } else null
+                                val proactiveToolLoadSession = if (useProactiveOnDemand) {
+                                    me.rerere.rikkahub.data.ai.tools.loading.ToolLoadSession(
+                                        assistantId = assistant.id.toString(),
+                                        conversationId = conversationId.toString(),
+                                        runId = task.taskId,
+                                        scope = me.rerere.rikkahub.data.ai.tools.loading.ToolLoadScope.PROACTIVE,
+                                        config = assistant.toolLoading,
+                                        newGroupsNoticeProvider = { catalog ->
+                                            val pending = proactiveDiscoveryStore?.pendingNewGroups(catalog).orEmpty()
+                                            val notice = proactiveDiscoveryStore?.formatNotice(pending).orEmpty()
+                                            notice to pending.map { it.groupKey }
+                                        },
+                                    )
+                                } else null
+                                val tools = initialCandidates.map { it.tool }
                                 val timeline = if (appUsageToolAllowed && proactiveSetting.includeAppTimeline) {
                                     AppUsageService(this@ProactiveMessageTriggerService).getRecentProactiveTimeline()
                                 } else ""
@@ -982,6 +1026,16 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                                                 System.currentTimeMillis(),
                                             )
                                         }.getOrDefault(Int.MAX_VALUE)
+                                    },
+                                    stepSnapshotProvider = proactiveToolLoadSession?.let { loadSession ->
+                                        { step, isFinalTurn ->
+                                            val liveCandidates = if (step == 0) initialCandidates else buildCurrentProactiveCandidates()
+                                            loadSession.resolveStepSnapshot(
+                                                candidates = liveCandidates,
+                                                remainingToolSteps = (MAX_TOOL_STEPS - step).coerceAtLeast(0),
+                                                isFinalTurn = isFinalTurn,
+                                            )
+                                        }
                                     },
                                 )
 
@@ -1178,6 +1232,9 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                                         decision.waitMinutes != null -> "wait"
                                         else -> "pass"
                                     }
+                                    proactiveToolLoadSession?.pendingDiscoveryGroupKeys()?.takeIf { it.isNotEmpty() }?.let { ackKeys ->
+                                        runCatching { proactiveDiscoveryStore?.acknowledge(ackKeys) }
+                                    }
                                     Log.d(ProactiveMessageService.TAG, "AI chose to skip proactive message")
                                     executor.store.finish(task.taskId, ProactiveTaskStatus.Completed, outcome)
                                 } else {
@@ -1217,6 +1274,9 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                                     }
                                     appointmentMessageSaved = true
                                     outcome = "sent"
+                                    proactiveToolLoadSession?.pendingDiscoveryGroupKeys()?.takeIf { it.isNotEmpty() }?.let { ackKeys ->
+                                        runCatching { proactiveDiscoveryStore?.acknowledge(ackKeys) }
+                                    }
                                     reactionTurn.onGenerationSucceeded(completedMessages.last())
                                     stateStore.recordSent(
                                         state = proactiveState,
@@ -1436,6 +1496,7 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
         task: ProactiveTask,
         startedAtMillis: Long = System.currentTimeMillis(),
         remainingDailyTurns: suspend () -> Int = { Int.MAX_VALUE },
+        stepSnapshotProvider: (suspend (step: Int, isFinalTurn: Boolean) -> me.rerere.rikkahub.data.ai.tools.loading.ToolStepSnapshot)? = null,
     ): Triple<List<UIMessage>, Boolean, Boolean> = toolGenerationRunner.generateWithTools(
         conversationId = conversationId,
         providerImpl = providerImpl,
@@ -1454,6 +1515,7 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
         task = task,
         startedAtMillis = startedAtMillis,
         remainingDailyTurns = remainingDailyTurns,
+        stepSnapshotProvider = stepSnapshotProvider,
     )
 
     override fun onBind(intent: Intent?): android.os.IBinder? = null

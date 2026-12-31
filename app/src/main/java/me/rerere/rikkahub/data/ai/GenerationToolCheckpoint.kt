@@ -11,10 +11,21 @@ import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.canResumeToolExecution
 
 private const val TOOL_EXECUTION_CHECKPOINT = "orange_tool_execution"
+private const val TOOL_DEFINITION_VERSION_META = "orange_tool_def_version"
 
 internal val UIMessagePart.Tool.executionCheckpointState: String?
     get() = ((metadata?.get(TOOL_EXECUTION_CHECKPOINT) as? JsonObject)
         ?.get("state") as? JsonPrimitive)?.content
+
+internal val UIMessagePart.Tool.pinnedDefinitionVersion: String?
+    get() = (metadata?.get(TOOL_DEFINITION_VERSION_META) as? JsonPrimitive)?.content
+
+internal fun UIMessagePart.Tool.withPinnedDefinitionVersion(version: String): UIMessagePart.Tool = copy(
+    metadata = buildJsonObject {
+        metadata?.forEach { (key, value) -> put(key, value) }
+        put(TOOL_DEFINITION_VERSION_META, version)
+    },
+)
 
 internal val UIMessagePart.Tool.hasDurableToolEvidence: Boolean
     get() = metadata?.containsKey(TOOL_EXECUTION_CHECKPOINT) == true

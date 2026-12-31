@@ -70,6 +70,9 @@ internal class ProactiveLoopGuard {
         private set
 
     fun record(call: UIMessagePart.Tool) {
+        if (call.toolName in me.rerere.rikkahub.data.ai.tools.loading.TOOL_LOADING_META_NAMES) {
+            return
+        }
         val displayName = me.rerere.rikkahub.data.ai.tools.ToolNaming.toDisplayName(call.toolName).lowercase()
         if (displayName in POLLING_EXEMPT_DISPLAY_NAMES) {
             lastSignature = null
@@ -167,6 +170,7 @@ internal class ProactiveToolGenerationRunner(
         startedAtMillis: Long = System.currentTimeMillis(),
         softWrapUpMillis: Long = PROACTIVE_SOFT_WRAP_UP_MILLIS,
         remainingDailyTurns: suspend () -> Int = { Int.MAX_VALUE },
+        stepSnapshotProvider: (suspend (step: Int, isFinalTurn: Boolean) -> me.rerere.rikkahub.data.ai.tools.loading.ToolStepSnapshot)? = null,
     ): Triple<List<UIMessage>, Boolean, Boolean> {
         var messages = initialMessages
         var hasToolCalls = false
@@ -174,6 +178,7 @@ internal class ProactiveToolGenerationRunner(
         val loopGuard = ProactiveLoopGuard()
         val runArchive = ProactiveRunArchive(context, assistant.id.toString(), conversationId.toString())
         var pendingNotice: String? = null
+        var currentStepCatalogPrompt: String = ""
 
         suspend fun persistToolCheckpoint(call: UIMessagePart.Tool) {
             // Persist the full tool receipt before changing the UI projection or continuing.
@@ -243,10 +248,14 @@ internal class ProactiveToolGenerationRunner(
                     }
                     else -> null
                 }
-                if (step == maxToolSteps || loopGuard.shouldStopTools || timeoutWrapUp || lowDailyWrapUp) {
-                    emptyList()
+                val cutTools = step == maxToolSteps || loopGuard.shouldStopTools || timeoutWrapUp || lowDailyWrapUp
+                if (stepSnapshotProvider != null) {
+                    val snapshot = stepSnapshotProvider(step, cutTools)
+                    currentStepCatalogPrompt = if (cutTools) "" else snapshot.catalogPrompt
+                    if (cutTools) emptyList() else snapshot.mountedTools
                 } else {
-                    tools
+                    currentStepCatalogPrompt = ""
+                    if (cutTools) emptyList() else tools
                 }
             },
             onStep = { step, finalTurn ->
@@ -258,29 +267,35 @@ internal class ProactiveToolGenerationRunner(
                     val requestedIds = turnMessages.mapTo(hashSetOf()) { it.id }
                     source.take(source.indexOfLast { it.id in requestedIds } + 1)
                 }
-                val requestMessages = appendRequestSystemNotice(
-                    filesManager.validAttachments(
-                        mergeAdjacentSameRoleMessages(
-                            prepareProactiveToolContinuation(
-                                chatInteractionRepository.decorate(
-                                    turnMessages.withoutHistoricalCameraImages(),
-                                    conversationId.toString(),
-                                    assistant,
-                                    sourceMessages = sourceMessages,
-                                    turn = reactionTurn,
-                                ).recoverToolHistoryForRequest(json, allowLastMessageResume = false),
-                            ),
+                val baseRequestMessages = filesManager.validAttachments(
+                    mergeAdjacentSameRoleMessages(
+                        prepareProactiveToolContinuation(
+                            chatInteractionRepository.decorate(
+                                turnMessages.withoutHistoricalCameraImages(),
+                                conversationId.toString(),
+                                assistant,
+                                sourceMessages = sourceMessages,
+                                turn = reactionTurn,
+                            ).recoverToolHistoryForRequest(json, allowLastMessageResume = false),
                         ),
-                        forSending = true,
-                    ).filterNot { it.parts.isEmpty() }.transforms(
-                        transformers = listOf(GongduToolResultTransformer),
-                        context = context,
-                        model = model,
-                        assistant = assistant,
-                        settings = settings,
-                    ).withoutHistoricalCameraImages(),
-                    pendingNotice,
-                )
+                    ),
+                    forSending = true,
+                ).filterNot { it.parts.isEmpty() }.transforms(
+                    transformers = listOf(GongduToolResultTransformer),
+                    context = context,
+                    model = model,
+                    assistant = assistant,
+                    settings = settings,
+                ).withoutHistoricalCameraImages()
+                val mountedToolPrompts = turnTools
+                    .map { it.systemPrompt(model, baseRequestMessages).trim() }
+                    .filter { it.isNotBlank() }
+                    .joinToString("\n\n")
+                val combinedDynamicNotice = listOf(mountedToolPrompts, currentStepCatalogPrompt, pendingNotice.orEmpty())
+                    .filter { it.isNotBlank() }
+                    .joinToString("\n\n")
+                    .ifBlank { null }
+                val requestMessages = appendRequestSystemNotice(baseRequestMessages, combinedDynamicNotice)
                 var streamMessages = beginProactiveAssistantTurn(turnMessages, model.id)
                 trace.event(
                     "assistant_turn",

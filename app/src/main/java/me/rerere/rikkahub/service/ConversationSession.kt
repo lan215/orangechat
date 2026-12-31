@@ -204,6 +204,29 @@ class ConversationSession(
     private var idleCheckJob: Job? = null
     // 人工工具审批暂停期间保留同轮临时图片作用域；完成/取消/重生成/切分支/清理时关闭。
     private var pausedTurnImageScope: TurnImageScope? = null
+    // 人工工具审批暂停期间保留同轮按需加载的工具引用与定义版本；切分支/取消/清理时同步清空。
+    private var pausedToolLoadCheckpoint: me.rerere.rikkahub.data.ai.tools.loading.ToolLoadSessionCheckpoint? = null
+
+    fun parkToolLoadCheckpoint(checkpoint: me.rerere.rikkahub.data.ai.tools.loading.ToolLoadSessionCheckpoint) {
+        synchronized(this) {
+            if (!isDeleted && !cleanedUp) {
+                pausedToolLoadCheckpoint = checkpoint
+            }
+        }
+    }
+
+    fun takePausedToolLoadCheckpoint(expectedBranchAnchor: String): me.rerere.rikkahub.data.ai.tools.loading.ToolLoadSessionCheckpoint? =
+        synchronized(this) {
+            val current = pausedToolLoadCheckpoint
+            pausedToolLoadCheckpoint = null
+            current?.takeIf { it.branchAnchorId == expectedBranchAnchor }
+        }
+
+    fun clearPausedToolLoadCheckpoint() {
+        synchronized(this) {
+            pausedToolLoadCheckpoint = null
+        }
+    }
 
     fun parkTurnImageScope(scope: TurnImageScope) {
         val replaced = synchronized(this) {
@@ -236,6 +259,7 @@ class ConversationSession(
 
     fun clearPausedTurnImageScope() {
         val current = synchronized(this) {
+            pausedToolLoadCheckpoint = null
             pausedTurnImageScope.also { pausedTurnImageScope = null }
         }
         current?.close()
@@ -458,6 +482,7 @@ class ConversationSession(
             idleCheckJob = null
             val scopeToClose = pausedTurnImageScope
             pausedTurnImageScope = null
+            pausedToolLoadCheckpoint = null
             activeJobs.toList() to scopeToClose
         }
         parkedScope?.close()

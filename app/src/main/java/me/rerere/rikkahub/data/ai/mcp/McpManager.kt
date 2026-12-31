@@ -22,6 +22,8 @@ import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequest
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequestParams
 import io.modelcontextprotocol.kotlin.sdk.types.ImageContent
 import io.modelcontextprotocol.kotlin.sdk.types.Implementation
+import io.modelcontextprotocol.kotlin.sdk.types.ListToolsRequest
+import io.modelcontextprotocol.kotlin.sdk.types.PaginatedRequestParams
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import io.modelcontextprotocol.kotlin.sdk.types.ToolSchema
 import kotlinx.coroutines.CancellationException
@@ -351,8 +353,24 @@ class McpManager(
         if (client.transport == null) {
             client.connect(getTransport(config))
         }
-        val serverTools = client.listTools()?.tools ?: emptyList()
-        Log.i(TAG, "sync: tools: $serverTools")
+        val serverTools = mutableListOf<io.modelcontextprotocol.kotlin.sdk.types.Tool>()
+        val seenCursors = mutableSetOf<String>()
+        var cursor: String? = null
+        var pageCount = 0
+        while (pageCount < 50) {
+            pageCount++
+            val request = if (cursor == null) {
+                ListToolsRequest()
+            } else {
+                ListToolsRequest(PaginatedRequestParams(cursor = cursor))
+            }
+            val page = client.listTools(request) ?: break
+            serverTools.addAll(page.tools)
+            val next = page.nextCursor?.takeIf { it.isNotBlank() }
+            if (next == null || !seenCursors.add(next)) break
+            cursor = next
+        }
+        Log.i(TAG, "sync: tools (${serverTools.size} across $pageCount page(s)): $serverTools")
 
         // 在 lambda 外构建新的 tools 列表
         val common = config.commonOptions
