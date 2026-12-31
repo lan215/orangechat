@@ -1,8 +1,15 @@
 package me.rerere.rikkahub.service
 
 import kotlinx.coroutines.runBlocking
+import kotlinx.datetime.LocalDateTime
+import me.rerere.rikkahub.data.ai.transformers.readGroupDeviceSnapshot
+import me.rerere.rikkahub.data.ai.transformers.isExtraInfoInjectionPart
+import me.rerere.rikkahub.data.datastore.SystemToolsSetting
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.ProviderSetting
+import me.rerere.ai.provider.ModelType
 import me.rerere.ai.ui.GroupReceipt
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
@@ -27,6 +34,81 @@ class GroupTurnTest {
         groupEpochs = mapOf(a.id to Uuid.random(), b.id to Uuid.random()))
     private val user = UIMessage.user("hi").copy(groupAudience = card.audience())
     private val first = UIMessage.assistant("first").copy(groupAudience = card.audience(), groupSpeaker = a.id, groupSpeakerName = "A")
+
+    @Test fun groupSnapshotIsOptInAndDoesNotRereadOnFollowUp() {
+        var clockReads = 0
+        var batteryReads = 0
+        val on = SystemToolsSetting(extraInfoInjectionEnabled = true, timeContextInjectionEnabled = true,
+            batteryContextInjectionEnabled = true)
+        fun read(settings: SystemToolsSetting) = readGroupDeviceSnapshot(settings,
+            { clockReads++; "13:00" }, { batteryReads++; "电量：40%\n状态：未充电\n温度：24°C" })
+        assertNull(read(on.copy(extraInfoInjectionEnabled = false)).forRequest(on, false))
+        val other = on.copy(timeContextInjectionEnabled = false, batteryContextInjectionEnabled = false,
+            notificationsContextInjectionEnabled = true, screenTextContextInjectionEnabled = true,
+            locationContextInjectionEnabled = true, weatherContextInjectionEnabled = true)
+        assertNull(read(other).forRequest(on, false))
+        assertEquals(0, clockReads + batteryReads)
+        val once = read(on)
+        repeat(2) { assertEquals("13:00；电量40% 未充电 24°C", once.forRequest(on, false)) }
+        assertEquals("13:00", once.forRequest(on, true))
+        assertNull(once.forRequest(on.copy(extraInfoInjectionEnabled = false), false))
+        assertNull(once.forRequest(other, false))
+        assertEquals(1, clockReads)
+        assertEquals(1, batteryReads)
+    }
+
+    @Test fun disabledAndFailedSourcesDoNotLeakIntoRequests() {
+        val on = SystemToolsSetting(extraInfoInjectionEnabled = true, timeContextInjectionEnabled = true,
+            batteryContextInjectionEnabled = true)
+        val partial = readGroupDeviceSnapshot(on, { "10:00" }, { error("private error") })
+        assertEquals("10:00", partial.forRequest(on, false))
+        val battery = readGroupDeviceSnapshot(on.copy(timeContextInjectionEnabled = false), { "wrong" }, { "70%" })
+        assertEquals("70%", battery.forRequest(on, false))
+        assertNull(battery.forRequest(on, true))
+        val failure = runCatching {
+            readGroupDeviceSnapshot(on, { throw kotlinx.coroutines.CancellationException("stop") }, { "70%" })
+        }.exceptionOrNull()
+        assertTrue(failure is kotlinx.coroutines.CancellationException)
+    }
+
+    @Test fun groupHintStaysOnCurrentRealUserOnlyAndOutOfStoredHistory() {
+        val earlier = user.copy(id = Uuid.random())
+        val raw = listOf(earlier, user, first)
+        val request = groupHistory(raw, card, b, inputId = user.id, hint = "14:00")
+        assertEquals(3, request.size)
+        assertEquals(1, request.flatMap { it.parts }.count { it.isExtraInfoInjectionPart() })
+        assertTrue(request[1].toText().contains("14:00"))
+        assertFalse(request.last().toText().contains("14:00"))
+        assertFalse(groupHistory(raw, card, b, inputId = first.id, hint = "14:00").any { it.toText().contains("14:00") })
+        assertFalse(groupHistory(raw, card, b, inputId = null, hint = "14:00").any { it.toText().contains("14:00") })
+        assertTrue(raw.none { it.toText().contains("14:00") })
+        assertFalse(floorContext(card, listOf("A", "B"), raw).contains("14:00"))
+        val rejoined = card.copy(groupEpochs = card.groupEpochs + (b.id to Uuid.random()))
+        assertTrue(groupHistory(raw, rejoined, b, inputId = user.id, hint = "14:00").isEmpty())
+    }
+
+    @Test fun replyIntervalUsesOwnFinishTimeAndNeverMistakesAPeerForTheUser() {
+        val actor = a.copy(enableTimeReminder = true, timeReminderIntervalMinutes = 5)
+        val sent = first.copy(createdAt = LocalDateTime(2026, 12, 1, 12, 0), finishedAt = LocalDateTime(2026, 12, 1, 12, 2))
+        val peer = first.copy(id = Uuid.random(), groupSpeaker = b.id, createdAt = LocalDateTime(2026, 12, 1, 12, 6))
+        val later = user.copy(createdAt = LocalDateTime(2026, 12, 1, 12, 7))
+        val turn = listOf(sent, peer, later)
+        assertEquals("距你上次群回复5分钟", groupGapHint(turn, card, actor))
+        assertNull(groupGapHint(turn, card, actor.copy(enableTimeReminder = false)))
+        assertNull(groupGapHint(turn, card, actor.copy(timeReminderIntervalMinutes = 6)))
+        assertNull(groupGapHint(turn, card, b.copy(enableTimeReminder = true, timeReminderIntervalMinutes = 5)))
+        assertNull(groupGapHint(listOf(sent, peer), card, actor))
+        assertNull(groupGapHint(turn + later.copy(id = Uuid.random()), card, actor))
+        assertNull(groupGapHint(listOf(sent.copy(groupAudience = emptyList()), later), card, actor))
+    }
+
+    @Test fun groupedToolLabelsKeepVisibilityAndDisambiguateSameName() {
+        val room = card.copy(groupToolVisibility = mapOf("x" to "action", "y" to "public"))
+        val left = ToolNaming.buildMcpToolName(Uuid.random(), "read")
+        val right = ToolNaming.buildMcpToolName(Uuid.random(), "read")
+        val summary = groupToolSummary(room, linkedMapOf("one" to "x", "two" to "x", left to "y", right to null))
+        assertEquals("仅动作：one、two；公开参数与结果：$left；私密：$right", summary)
+    }
 
     @Test fun cardsAndMembersSerializeAsOrdinaryAssistants() {
         val restored = Json.decodeFromString<Assistant>(Json.encodeToString(card))
@@ -285,6 +367,33 @@ class GroupTurnTest {
         assertFalse(floor.maySkip())
         floor.finish(true, false)
         assertEquals(-1, floor.next(false))
+    }
+
+    @Test fun editsReplaceOrClearMentionsAndPreserveOriginalAudience() {
+        val roster = listOf(a.id to "A", b.id to "B")
+        val old = user.copy(groupMentionIds = listOf(a.id))
+        fun edit(text: String): UIMessage {
+            val parts = listOf(UIMessagePart.Text(text))
+            return old.copy(parts = parts, groupMentionIds = groupInputMentions(old.role, parts, roster))
+        }
+        val changed = edit("> @A\n＠B hello @B")
+        assertEquals(listOf(1), checkedMentionTargets(card, changed))
+        assertEquals(listOf(0), checkedMentionTargets(card, old))
+        assertTrue(checkedMentionTargets(card, edit("hi everyone")).isEmpty())
+        assertTrue(groupInputMentions(MessageRole.ASSISTANT, changed.parts, roster).isEmpty())
+        val rejoined = card.copy(groupEpochs = card.groupEpochs + (b.id to Uuid.random()))
+        assertTrue(runCatching { checkedMentionTargets(rejoined, changed) }.isFailure)
+        assertTrue(runCatching { checkedMentionTargets(card.copy(groupMembers = listOf(a.id)), changed) }.isFailure)
+    }
+
+    @Test fun plannerAvailabilityMatchesChatModelAndProvider() {
+        val model = Model(modelId = "planner")
+        val provider = ProviderSetting.OpenAI(models = listOf(model))
+        assertEquals(model, groupPlanner(model.id, listOf(provider))?.first)
+        assertNull(groupPlanner(null, listOf(provider)))
+        assertNull(groupPlanner(model.id, emptyList()))
+        assertNull(groupPlanner(model.id, listOf(provider.copy(enabled = false))))
+        assertNull(groupPlanner(model.id, listOf(provider.copy(models = listOf(model.copy(type = ModelType.IMAGE))))))
     }
 
     @Test fun ignoreQuotedMentionsMailAndCode() {

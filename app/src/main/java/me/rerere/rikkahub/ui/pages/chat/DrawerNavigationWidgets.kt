@@ -7,7 +7,6 @@
 package me.rerere.rikkahub.ui.pages.chat
 
 import androidx.compose.foundation.border
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,7 +32,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.res.stringResource
@@ -237,20 +235,21 @@ internal fun DrawerAction(
 internal fun DrawerFolderRow(
     folder: Folder,
     expanded: Boolean,
+    drawerItemAlpha: Float,
+    materialMode: DisplayMaterialMode,
     onToggle: () -> Unit,
     onRename: (Folder) -> Unit,
     onDelete: (Folder) -> Unit,
 ) {
     var menu by remember(folder.id) { mutableStateOf(false) }
     Box(Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                .combinedClickable(
-                    onClickLabel = stringResource(if (expanded) R.string.code_block_collapse else R.string.code_block_expand),
-                    onClick = onToggle, onLongClick = { menu = true },
-                )
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        ConversationRowSurface(
+            drawerItemAlpha = drawerItemAlpha,
+            materialMode = materialMode,
+            selected = false,
+            onClickLabel = stringResource(if (expanded) R.string.code_block_collapse else R.string.code_block_expand),
+            onClick = onToggle,
+            onLongClick = { menu = true },
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(if (expanded) "▾" else "▸", color = MaterialTheme.colorScheme.primary)

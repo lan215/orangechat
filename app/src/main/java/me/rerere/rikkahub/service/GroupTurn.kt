@@ -11,6 +11,8 @@ import me.rerere.ai.ui.GroupReceipt
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.rikkahub.data.interaction.avatarInteraction
 import me.rerere.ai.provider.Modality
+import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.ModelType
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.rikkahub.data.datastore.Settings
@@ -31,14 +33,43 @@ import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.datastore.getAssistantById
 import me.rerere.rikkahub.data.datastore.getChatModelForAssistant
 import me.rerere.rikkahub.data.model.Assistant
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toInstant
+import kotlinx.datetime.toLocalDateTime
+import kotlin.time.Clock
+import me.rerere.rikkahub.data.ai.transformers.ExtraInfoInjectionCollector
+import me.rerere.rikkahub.data.ai.transformers.GroupDeviceSnapshot
+import me.rerere.rikkahub.data.ai.transformers.extraInfoMessagePart
 import java.time.Instant
 import kotlin.uuid.Uuid
 
 internal fun Assistant.audience(): List<Uuid>? = groupMembers?.map { groupEpochs[it] ?: it }
 
+// Use original roles, not groupHistory: a peer is represented as USER in a model request.
+internal fun groupGapHint(initial: List<UIMessage>, group: Assistant, actor: Assistant): String? {
+    if (!actor.enableTimeReminder || actor.id !in group.groupMembers.orEmpty()) return null
+    val user = initial.lastOrNull()?.takeIf { it.role == MessageRole.USER } ?: return null
+    val epoch = group.groupEpochs[actor.id] ?: actor.id
+    if (epoch !in user.groupAudience.orEmpty()) return null
+    for (i in initial.lastIndex - 1 downTo 0) {
+        val line = initial[i]
+        if (epoch !in line.groupAudience.orEmpty()) continue
+        if (line.role == MessageRole.USER) return null // Only the first user message after a pause.
+        if (line.role != MessageRole.ASSISTANT || line.groupSpeaker != actor.id || line.toText().isBlank()) continue
+        val zone = TimeZone.currentSystemDefault()
+        val minutes = (user.createdAt.toInstant(zone) -
+            (line.finishedAt ?: line.createdAt).toInstant(zone)).inWholeMinutes
+        if (minutes < actor.timeReminderIntervalMinutes.coerceAtLeast(1).toLong()) return null
+        val elapsed = if (minutes < 60) "${minutes}分钟" else "${minutes / 60}小时${minutes % 60}分"
+        return "距你上次群回复$elapsed"
+    }
+    return null
+}
+
 // Rebuild fresh request objects; do not copy local records, raw metadata or private threads.
 internal fun groupHistory(
     history: List<UIMessage>, group: Assistant, actor: Assistant, vision: Boolean = false,
+    inputId: Uuid? = null, hint: String? = null,
 ): List<UIMessage> {
     require(actor.id in group.groupMembers.orEmpty() && actor.groupMembers == null)
     val epoch = group.groupEpochs[actor.id] ?: actor.id
@@ -60,7 +91,10 @@ internal fun groupHistory(
             line.role == MessageRole.USER -> UIMessage.user("[用户] $caption")
             else -> UIMessage.user("[群成员 · ${line.groupSpeakerName ?: "其他成员"}] $caption")
         }
-        msg.copy(parts = msg.parts + included)
+        // Only annotate a projected original user line, never another member or a stored message.
+        if (line.role == MessageRole.USER && line.id == inputId && !hint.isNullOrBlank()) {
+            msg.copy(parts = msg.parts + included + extraInfoMessagePart("[本轮背景，非用户发言] $hint"))
+        } else msg.copy(parts = msg.parts + included)
     }.take(limit).toList().asReversed().dropWhile { it.role == MessageRole.ASSISTANT }
 }
 
@@ -76,6 +110,34 @@ internal fun mentionRoster(group: Assistant, settings: Settings): List<Pair<Uuid
 
 internal fun mentionedMembers(text: String, roster: List<Pair<Uuid, String>>): List<Uuid> =
     GroupFloor.mentions(text, roster.map { it.second }).map { roster[it].first }
+
+// Use the same raw user prose for new messages and edits, before regex replacement.
+internal fun groupInputMentions(
+    role: MessageRole, parts: List<UIMessagePart>, roster: List<Pair<Uuid, String>>,
+): List<Uuid> {
+    if (role != MessageRole.USER) return emptyList()
+    val prose = parts.filterIsInstance<UIMessagePart.Text>().firstOrNull()?.text ?: return emptyList()
+    return mentionedMembers(prose, roster)
+}
+
+internal fun checkedMentionTargets(group: Assistant, input: UIMessage?): List<Int> {
+    if (input == null || input.role != MessageRole.USER || input.avatarInteraction() != null) return emptyList()
+    val members = group.groupMembers.orEmpty()
+    return input.groupMentionIds.distinct().map { id ->
+        val index = members.indexOf(id)
+        require(index >= 0 && (group.groupEpochs[id] ?: id) in input.groupAudience.orEmpty()) {
+            "被 @ 的成员已变化，请重新选择"
+        }
+        index
+    }
+}
+
+internal fun groupPlanner(id: Uuid?, providers: List<ProviderSetting>): Pair<Model, ProviderSetting>? {
+    if (id == null) return null
+    val model = providers.findModelById(id)?.takeIf { it.type == ModelType.CHAT } ?: return null
+    val provider = model.findProvider(providers)?.takeIf { it.enabled } ?: return null
+    return model to provider
+}
 
 internal fun groupPatMember(group: Assistant, line: UIMessage, people: List<Assistant>): Assistant? {
     val id = line.groupSpeaker ?: return null
@@ -136,9 +198,8 @@ private suspend fun suggestOpener(
     group: Assistant, settings: Settings, history: List<UIMessage>, session: ConversationSession,
     providers: ProviderManager, usage: UsageRecorder,
 ): Int {
-    val planner = group.groupPlannerId ?: return -1
-    val model = settings.findModelById(planner)?.takeIf { it.type == ModelType.CHAT }?.copy(tools = emptySet()) ?: return -1
-    val provider = model.findProvider(settings.providers)?.takeIf { it.enabled } ?: return -1
+    val (configured, provider) = groupPlanner(group.groupPlannerId, settings.providers) ?: return -1
+    val model = configured.copy(tools = emptySet())
     val members = group.groupMembers.orEmpty()
     val names = members.map { settings.getAssistantById(it)?.name.orEmpty().ifBlank { "成员" } }
     session.processingStatus.value = "正在安排发言顺序…"
@@ -167,6 +228,7 @@ private suspend fun suggestOpener(
 internal suspend fun ChatService.completeGroupTurn(
     session: ConversationSession, group: Assistant, range: ClosedRange<Int>?,
     store: SettingsStore, providers: ProviderManager, usage: UsageRecorder, enableTools: Boolean,
+    collector: ExtraInfoInjectionCollector,
 ): Boolean {
     val members = group.groupMembers.orEmpty()
     require(members.distinct().size == members.size && members.size >= 2) { "请在群聊卡里选择至少两位成员" }
@@ -190,13 +252,7 @@ internal suspend fun ChatService.completeGroupTurn(
             }
         }
         val raw = if (pat == null) lastInput?.toText().orEmpty() else ""
-        val selected = if (pat != null) emptyList() else lastInput?.groupMentionIds.orEmpty()
-        val targets = if (selected.isEmpty()) emptyList() else selected.map { id ->
-            require(id in members && (group.groupEpochs[id] ?: id) in lastInput?.groupAudience.orEmpty()) {
-                "被 @ 的成员已变化，请重新选择"
-            }
-            members.indexOf(id)
-        }
+        val targets = checkedMentionTargets(group, lastInput)
         val direct = patMember?.let { members.indexOf(it.id) } ?: GroupFloor.directAddress(raw, roster.map { it.second })
         val choice = if (targets.isNotEmpty()) -1 else if (direct >= 0) direct
         else if (retry == null && group.groupPlannerId != null &&
@@ -207,6 +263,10 @@ internal suspend fun ChatService.completeGroupTurn(
         currentCoroutineContext().ensureActive()
         check(session.state.value.currentMessages == start.currentMessages &&
             session.state.value.compressionRevision == start.compressionRevision) { "会话已变化，发言已停止" }
+        // One snapshot per new user turn; a regeneration must not sample the device again.
+        val snapshot = if (lastInput == null) GroupDeviceSnapshot() else withContext(Dispatchers.IO) {
+            collector.groupSnapshot(store.settingsFlow.value.systemToolsSetting)
+        }
         val lastOpener = if (group.groupOrder == "rotate") previousOpener(initial, group) else -1
         val floor = if (targets.isNotEmpty()) GroupFloor(members.size, targets)
         else GroupFloor(members.size, group.groupOrder, lastOpener, choice,
@@ -235,8 +295,12 @@ internal suspend fun ChatService.completeGroupTurn(
             require(lastUser != null && lastUser.parts.all { it is UIMessagePart.Text } && lastUser.toText().isNotBlank()) {
                 "群聊输入暂时只支持文字消息"
             }
+            val followUp = floor.isFollowUp()
+            val device = snapshot.forRequest(live.systemToolsSetting, followUp)
             val history = withContext(Dispatchers.Default) {
-                groupHistory(visible, group, actor, Modality.IMAGE in model.inputModalities)
+                val gap = if (!followUp && lastInput != null) groupGapHint(initial, group, actor) else null
+                val hint = listOfNotNull(device, gap).joinToString("；")
+                groupHistory(visible, group, actor, Modality.IMAGE in model.inputModalities, lastInput?.id, hint)
             }
             if (history.isEmpty() || (group.groupEpochs[id] ?: id) !in lastUser.groupAudience.orEmpty()) {
                 floor.finish(false, false)
@@ -277,12 +341,19 @@ internal suspend fun ChatService.completeGroupTurn(
                     latest.currentMessages == expected &&
                     latest.compressionRevision == previous.compressionRevision) { "群聊或会话已变化，回复已停止" }
             }
-            suspend fun publish(parts: List<UIMessagePart>, receipts: List<GroupReceipt>) {
+            fun checkDeviceSettings() {
+                // Check again before each model request, including tool continuations.
+                if (device != null) check(snapshot.forRequest(store.settingsFlow.value.systemToolsSetting, followUp) == device) {
+                    "额外信息设置已更改，请重新发送"
+                }
+            }
+            suspend fun publish(parts: List<UIMessagePart>, receipts: List<GroupReceipt>, finalReply: Boolean = false) {
                 session.withStateLock {
                     currentCoroutineContext().ensureActive()
                     validate()
                     val latest = session.state.value
-                    val reply = draft.copy(parts = parts, groupReceipts = receipts)
+                    val reply = draft.copy(parts = parts, groupReceipts = receipts,
+                        finishedAt = if (finalReply) Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()) else null)
                     val destination = if (target == null) emptyMap() else mapOf(reply.id to target.id)
                     val updated = latest.updateCurrentMessages(listOf(reply), destination)
                     saveConversationLocked(session.id, updated.copy(updateAt = Instant.now(),
@@ -297,7 +368,7 @@ internal suspend fun ChatService.completeGroupTurn(
                     withContext(Dispatchers.IO) {
                         val api = usage.wrap(providers.getProviderByType(provider), UsageTag(UsageSource.CHAT, actor.id, session.id))
                         generateGroupReply(session, group, actor, label, system, history, attachments, model, provider, api,
-                            enableTools && capable, retry != null, floor.isFollowUp(), ::validate) { publish(emptyList(), it) }
+                            enableTools && capable, retry != null, followUp, ::validate, ::checkDeviceSettings) { publish(emptyList(), it) }
                     }
                 }
             } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
@@ -314,7 +385,7 @@ internal suspend fun ChatService.completeGroupTurn(
                 continue
             }
             val visibleOutput = if (skip) emptyList() else output
-            publish(visibleOutput, records)
+            publish(visibleOutput, records, finalReply = true)
             floor.finish(visibleOutput.isNotEmpty() || records.any { it.state == "done" }, false)
         }
         return floor.completedNormally()

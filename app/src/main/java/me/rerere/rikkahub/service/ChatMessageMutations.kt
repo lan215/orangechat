@@ -69,6 +69,8 @@ internal class ChatMessageMutations(
                             groupSpeaker = node.currentMessage.groupSpeaker,
                             groupSpeakerName = node.currentMessage.groupSpeakerName,
                             groupAudience = node.currentMessage.groupAudience,
+                            groupMentionIds = if (assistant.groupMembers == null) emptyList()
+                                else groupInputMentions(node.role, parts, mentionRoster(assistant, settings)),
                         ),
                         selectIndex = node.messages.size,
                     )

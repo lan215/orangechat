@@ -88,6 +88,7 @@ class DrawerSelectionUiTest {
         val chats = listOf("考公学习交流", "宝宝有话要说").map {
             Conversation(assistantId = Uuid.random(), title = it, messageNodes = emptyList())
         }
+        val folder = Folder(assistantId = chats.first().assistantId, name = "Folder")
         val painter = object : Painter() {
             override val intrinsicSize = Size(300f, 300f)
             override fun DrawScope.onDraw() {
@@ -103,6 +104,12 @@ class DrawerSelectionUiTest {
                         .padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         DateHeaderItem(label = "昨天", drawerItemAlpha = 1f,
                             materialMode = DisplayMaterialMode.GLASS)
+                        var expanded by remember { mutableStateOf(false) }
+                        DrawerFolderRow(
+                            folder = folder, expanded = expanded, drawerItemAlpha = 1f,
+                            materialMode = DisplayMaterialMode.GLASS,
+                            onToggle = { expanded = !expanded }, onRename = {}, onDelete = {},
+                        )
                         chats.forEach { chat ->
                             ConversationItem(conversation = chat, selected = chat.id == selected, loading = false,
                                 materialMode = DisplayMaterialMode.GLASS, onClick = { selected = it.id })
@@ -111,6 +118,9 @@ class DrawerSelectionUiTest {
                 }
             }
         }
+        val folderRow = compose.onNodeWithText(folder.name)
+        folderRow.assertHeightIsEqualTo(36.dp).assertWidthIsEqualTo(284.dp).performClick()
+        folderRow.assertHeightIsEqualTo(36.dp).assertWidthIsEqualTo(284.dp)
         compose.onNodeWithText(chats[0].title).assertIsSelected()
         compose.onNodeWithText(chats[0].title).assertHeightIsEqualTo(36.dp)
         compose.onNodeWithText(chats[1].title).assertHeightIsEqualTo(36.dp)

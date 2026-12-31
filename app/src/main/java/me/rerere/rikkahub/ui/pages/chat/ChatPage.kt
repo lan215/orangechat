@@ -121,7 +121,7 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null, au
     val groupToolPrompt by vm.groupToolPrompt.collectAsStateWithLifecycle()
     groupToolPrompt?.let { request ->
         key(request) {
-            androidx.compose.material3.AlertDialog(
+            me.rerere.rikkahub.ui.theme.AlertDialog(
                 onDismissRequest = { request.decide(false) },
                 title = { androidx.compose.material3.Text("${request.speaker} 请求调用工具") },
                 text = { androidx.compose.material3.Text(request.details, Modifier.verticalScroll(rememberScrollState())) },

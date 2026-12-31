@@ -19,12 +19,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.AlertDialog
+import me.rerere.rikkahub.ui.theme.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.TextButton
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.service.groupMcpKey
+import me.rerere.rikkahub.service.groupPlanner
 import me.rerere.rikkahub.service.groupPluginKey
 import me.rerere.rikkahub.service.sharedPlugins
 import me.rerere.rikkahub.plugin.manager.PluginManager
@@ -143,9 +144,18 @@ fun AssistantDetailPage(id: String) {
                             onClick = { panel = "members" },
                             leadingContent = { Icon(HugeIcons.Puzzle, null) },
                             headlineContent = { Text("群成员与发言顺序") },
-                            supportingContent = { Text(assistant.groupMembers.orEmpty().joinToString(" → ") { member ->
-                                settings.assistants.find { it.id == member }?.name?.ifBlank { "默认助手" } ?: "已移除"
-                            }, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                            supportingContent = {
+                                val members = assistant.groupMembers.orEmpty()
+                                val summary = when {
+                                    groupPlanner(assistant.groupPlannerId, settings.providers) != null -> "${members.size} 位成员 · 混合规划"
+                                    assistant.groupOrder == "random" -> "${members.size} 位成员 · 随机发言"
+                                    assistant.groupOrder == "rotate" -> "${members.size} 位成员 · 交替发言"
+                                    else -> members.joinToString(" → ") { member ->
+                                        settings.assistants.find { it.id == member }?.name?.ifBlank { "默认助手" } ?: "已移除"
+                                    }
+                                }
+                                Text(summary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            },
                             trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                         )
                         item(

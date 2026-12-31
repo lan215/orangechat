@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -187,7 +188,15 @@ fun ColumnScope.ConversationList(
         for (folder in folders) {
             val pages = openPages[folder.id]
             item(key = "folder:${folder.id}") {
-                DrawerFolderRow(folder, pages != null, { onToggleFolder(folder.id) }, onRenameFolder, onDeleteFolder)
+                DrawerFolderRow(
+                    folder = folder,
+                    expanded = pages != null,
+                    drawerItemAlpha = drawerItemAlpha,
+                    materialMode = materialMode,
+                    onToggle = { onToggleFolder(folder.id) },
+                    onRename = onRenameFolder,
+                    onDelete = onDeleteFolder,
+                )
             }
             if (pages == null) continue
             if (pages.itemCount == 0) {
@@ -343,24 +352,18 @@ private fun PinnedHeader(
     }
 }
 
+/** A folder expands without becoming the selected conversation. */
 @Composable
-internal fun ConversationItem(
-    conversation: Conversation,
-    assistantLabel: String? = null,
-    showCompressedHistory: Boolean = false,
-    onToggleHistory: (Uuid) -> Unit = {},
-    onOpenSummary: (Uuid) -> Unit = {},
-    selected: Boolean,
-    loading: Boolean,
-    modifier: Modifier = Modifier,
-    drawerItemAlpha: Float = 1f,
+internal fun ConversationRowSurface(
+    drawerItemAlpha: Float,
     materialMode: DisplayMaterialMode,
-    onDelete: (Conversation) -> Unit = {},
-    onRegenerateTitle: (Conversation) -> Unit = {},
-    onPin: (Conversation) -> Unit = {},
-    onMoveToAssistant: (Conversation) -> Unit = {},
-    onMoveToFolder: (Conversation) -> Unit = {},
-    onClick: (Conversation) -> Unit
+    selected: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    onClickLabel: String? = null,
+    horizontalArrangement: Arrangement.Horizontal = Arrangement.Start,
+    content: @Composable RowScope.() -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val itemShape = ConversationRowShape
@@ -370,20 +373,15 @@ internal fun ConversationItem(
     } else {
         Color.Transparent
     }
-    var showDropdownMenu by remember {
-        mutableStateOf(false)
-    }
     ConversationListMaterialContainer(
         modifier = modifier
             .clip(itemShape)
-            .semantics { this.selected = selected }
             .combinedClickable(
                 interactionSource = interactionSource,
                 indication = LocalIndication.current,
-                onClick = { onClick(conversation) },
-                onLongClick = {
-                    showDropdownMenu = true
-                }
+                onClickLabel = onClickLabel,
+                onClick = onClick,
+                onLongClick = onLongClick,
             ),
         shape = itemShape,
         color = backgroundColor,
@@ -404,139 +402,173 @@ internal fun ConversationItem(
                     shape = ConversationRowShape,
                 )
                 .padding(start = 12.dp, end = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (assistantLabel != null) {
-                Text(
-                    text = assistantLabel.ifBlank { stringResource(R.string.assistant_page_default_assistant) },
-                    modifier = Modifier.widthIn(max = 74.dp).padding(end = 7.dp),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = horizontalArrangement,
+            content = content,
+        )
+    }
+}
+
+@Composable
+internal fun ConversationItem(
+    conversation: Conversation,
+    assistantLabel: String? = null,
+    showCompressedHistory: Boolean = false,
+    onToggleHistory: (Uuid) -> Unit = {},
+    onOpenSummary: (Uuid) -> Unit = {},
+    selected: Boolean,
+    loading: Boolean,
+    modifier: Modifier = Modifier,
+    drawerItemAlpha: Float = 1f,
+    materialMode: DisplayMaterialMode,
+    onDelete: (Conversation) -> Unit = {},
+    onRegenerateTitle: (Conversation) -> Unit = {},
+    onPin: (Conversation) -> Unit = {},
+    onMoveToAssistant: (Conversation) -> Unit = {},
+    onMoveToFolder: (Conversation) -> Unit = {},
+    onClick: (Conversation) -> Unit
+) {
+    var showDropdownMenu by remember {
+        mutableStateOf(false)
+    }
+    ConversationRowSurface(
+        modifier = modifier.semantics { this.selected = selected },
+        selected = selected,
+        drawerItemAlpha = drawerItemAlpha,
+        materialMode = materialMode,
+        onClick = { onClick(conversation) },
+        onLongClick = { showDropdownMenu = true },
+    ) {
+        if (assistantLabel != null) {
             Text(
-                text = conversation.title.ifBlank { stringResource(id = R.string.chat_page_new_message) },
-                modifier = Modifier.weight(1f),
+                text = assistantLabel.ifBlank { stringResource(R.string.assistant_page_default_assistant) },
+                modifier = Modifier.widthIn(max = 74.dp).padding(end = 7.dp),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                color = MaterialTheme.colorScheme.onSurface,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             )
-            if (selected && conversation.activeCompressedMessageNodeIds.isNotEmpty() && conversation.compressedSummary.isNotBlank()) {
-                val action = stringResource(if (showCompressedHistory) R.string.compression_hide_original else R.string.compression_show_original)
-                Tooltip(tooltip = { Text(action) }) {
-                    CompactRowAction(onClick = { onToggleHistory(conversation.id) }) {
-                        Icon(if (showCompressedHistory) HugeIcons.View else HugeIcons.ViewOff,
-                            action, modifier = Modifier.size(ConversationRowIconSize))
-                    }
+        }
+        Text(
+            text = conversation.title.ifBlank { stringResource(id = R.string.chat_page_new_message) },
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            color = MaterialTheme.colorScheme.onSurface,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+        )
+        if (selected && conversation.activeCompressedMessageNodeIds.isNotEmpty() && conversation.compressedSummary.isNotBlank()) {
+            val action = stringResource(if (showCompressedHistory) R.string.compression_hide_original else R.string.compression_show_original)
+            Tooltip(tooltip = { Text(action) }) {
+                CompactRowAction(onClick = { onToggleHistory(conversation.id) }) {
+                    Icon(if (showCompressedHistory) HugeIcons.View else HugeIcons.ViewOff,
+                        action, modifier = Modifier.size(ConversationRowIconSize))
                 }
             }
-            if (selected && conversation.hasCompressionState) {
-                val action = stringResource(R.string.compression_summary_title)
-                Tooltip(tooltip = { Text(action) }) {
-                    CompactRowAction(onClick = { onOpenSummary(conversation.id) }) {
-                        Icon(HugeIcons.File02, action, modifier = Modifier.size(ConversationRowIconSize))
-                    }
+        }
+        if (selected && conversation.hasCompressionState) {
+            val action = stringResource(R.string.compression_summary_title)
+            Tooltip(tooltip = { Text(action) }) {
+                CompactRowAction(onClick = { onOpenSummary(conversation.id) }) {
+                    Icon(HugeIcons.File02, action, modifier = Modifier.size(ConversationRowIconSize))
                 }
             }
+        }
 
-            // 置顶图标
-            AnimatedVisibility(conversation.isPinned) {
-                Icon(
-                    imageVector = HugeIcons.Pin,
-                    contentDescription = "Pinned",
-                    modifier = Modifier.size(12.dp),
-                    tint = MaterialTheme.colorScheme.primary
-                )
-            }
-            AnimatedVisibility(loading) {
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(MaterialTheme.extendColors.green6)
-                        .size(4.dp)
-                        .semantics {
-                            contentDescription = "Loading"
-                        }
-                )
-            }
-            DropdownMenu(
-                expanded = showDropdownMenu,
-                onDismissRequest = { showDropdownMenu = false },
-                border = materialModeBorderStroke(),
-            ) {
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            if (conversation.isPinned) stringResource(R.string.unpin_chat) else stringResource(R.string.pin_chat)
-                        )
-                    },
-                    onClick = {
-                        onPin(conversation)
-                        showDropdownMenu = false
-                    },
-                    leadingIcon = {
-                        Icon(
-                            if (conversation.isPinned) HugeIcons.PinOff else HugeIcons.Pin,
-                            null
-                        )
+        // 置顶图标
+        AnimatedVisibility(conversation.isPinned) {
+            Icon(
+                imageVector = HugeIcons.Pin,
+                contentDescription = "Pinned",
+                modifier = Modifier.size(12.dp),
+                tint = MaterialTheme.colorScheme.primary
+            )
+        }
+        AnimatedVisibility(loading) {
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(MaterialTheme.extendColors.green6)
+                    .size(4.dp)
+                    .semantics {
+                        contentDescription = "Loading"
                     }
-                )
+            )
+        }
+        DropdownMenu(
+            expanded = showDropdownMenu,
+            onDismissRequest = { showDropdownMenu = false },
+            border = materialModeBorderStroke(),
+        ) {
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        if (conversation.isPinned) stringResource(R.string.unpin_chat) else stringResource(R.string.pin_chat)
+                    )
+                },
+                onClick = {
+                    onPin(conversation)
+                    showDropdownMenu = false
+                },
+                leadingIcon = {
+                    Icon(
+                        if (conversation.isPinned) HugeIcons.PinOff else HugeIcons.Pin,
+                        null
+                    )
+                }
+            )
 
-                DropdownMenuItem(
-                    text = {
-                        Text(stringResource(id = R.string.chat_page_regenerate_title))
-                    },
-                    onClick = {
-                        onRegenerateTitle(conversation)
-                        showDropdownMenu = false
-                    },
-                    leadingIcon = {
-                        Icon(HugeIcons.Refresh01, null)
-                    }
-                )
+            DropdownMenuItem(
+                text = {
+                    Text(stringResource(id = R.string.chat_page_regenerate_title))
+                },
+                onClick = {
+                    onRegenerateTitle(conversation)
+                    showDropdownMenu = false
+                },
+                leadingIcon = {
+                    Icon(HugeIcons.Refresh01, null)
+                }
+            )
 
-                DropdownMenuItem(
-                    text = {
-                        Text(stringResource(R.string.chat_page_move_to_assistant))
-                    },
-                    onClick = {
-                        onMoveToAssistant(conversation)
-                        showDropdownMenu = false
-                    },
-                    leadingIcon = {
-                        Icon(HugeIcons.Forward02, null)
-                    }
-                )
+            DropdownMenuItem(
+                text = {
+                    Text(stringResource(R.string.chat_page_move_to_assistant))
+                },
+                onClick = {
+                    onMoveToAssistant(conversation)
+                    showDropdownMenu = false
+                },
+                leadingIcon = {
+                    Icon(HugeIcons.Forward02, null)
+                }
+            )
 
-                DropdownMenuItem(
-                    text = {
-                        Text(stringResource(R.string.chat_page_move_to_folder))
-                    },
-                    onClick = {
-                        onMoveToFolder(conversation)
-                        showDropdownMenu = false
-                    },
-                    leadingIcon = {
-                        Icon(HugeIcons.Folder01, null)
-                    }
-                )
+            DropdownMenuItem(
+                text = {
+                    Text(stringResource(R.string.chat_page_move_to_folder))
+                },
+                onClick = {
+                    onMoveToFolder(conversation)
+                    showDropdownMenu = false
+                },
+                leadingIcon = {
+                    Icon(HugeIcons.Folder01, null)
+                }
+            )
 
-                DropdownMenuItem(
-                    text = {
-                        Text(stringResource(id = R.string.chat_page_delete))
-                    },
-                    onClick = {
-                        onDelete(conversation)
-                        showDropdownMenu = false
-                    },
-                    leadingIcon = {
-                        Icon(HugeIcons.Delete01, null)
-                    }
-                )
-            }
+            DropdownMenuItem(
+                text = {
+                    Text(stringResource(id = R.string.chat_page_delete))
+                },
+                onClick = {
+                    onDelete(conversation)
+                    showDropdownMenu = false
+                },
+                leadingIcon = {
+                    Icon(HugeIcons.Delete01, null)
+                }
+            )
         }
     }
 }

@@ -1028,7 +1028,15 @@ class ChatService(
                     session.withStateLock {
                         val conversation = session.state.value
                         conversation.requireEditableMessage(message.id)
-                        val node = conversation.getMessageNodeByMessage(message)
+                        val node = checkNotNull(conversation.getMessageNodeByMessage(message)) { "消息已不存在" }
+                        check(node.currentMessage.id == message.id) { "消息版本已更改，请重新选择" }
+                        // Reject stale @ targets before truncating later messages for regeneration.
+                        if (node.currentMessage.groupMentionIds.isNotEmpty()) {
+                            val room = checkNotNull(settingsStore.settingsFlow.value.getAssistantById(conversation.assistantId)) {
+                                "群聊卡已失效，请检查后重试"
+                            }
+                            checkedMentionTargets(room, node.currentMessage)
+                        }
                         val indexAt = conversation.messageNodes.indexOf(node)
                         val newConversation = conversation.copy(
                             messageNodes = conversation.messageNodes.subList(0, indexAt + 1)
@@ -1154,7 +1162,8 @@ class ChatService(
         val active = getOrCreateSession(conversationId)
         val owner = settingsStore.settingsFlow.value.getAssistantById(active.state.value.assistantId)
         if (owner?.groupMembers != null) {
-            return completeGroupTurn(active, owner, messageRange, settingsStore, providerManager, usageRecorder, enableTools)
+            return completeGroupTurn(active, owner, messageRange, settingsStore, providerManager, usageRecorder,
+                enableTools, extraInfoInjectionCollector)
         }
         check(owner != null || active.state.value.currentMessages.none { it.groupAudience != null }) {
             "未找到原群聊卡，已停止发送。"

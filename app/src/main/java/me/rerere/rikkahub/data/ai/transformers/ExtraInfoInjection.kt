@@ -37,6 +37,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.datastore.SystemToolsSetting
 import me.rerere.rikkahub.data.service.AmapService
 import me.rerere.rikkahub.data.service.AppUsageService
 import me.rerere.rikkahub.data.service.LocationService
@@ -65,6 +66,37 @@ fun extraInfoMessagePart(content: String): UIMessagePart.Text = UIMessagePart.Te
     text = content,
     metadata = buildJsonObject { put(EXTRA_INFO_METADATA_KEY, JsonPrimitive(true)) },
 )
+
+// Request-local allowlist. Never pass the personal collector's full result to a room.
+internal data class GroupDeviceSnapshot(val time: String? = null, val battery: String? = null) {
+    fun forRequest(option: SystemToolsSetting, followUp: Boolean): String? {
+        if (!option.extraInfoInjectionEnabled) return null
+        return listOfNotNull(
+            time?.takeIf { option.shouldInjectTimeContext() },
+            battery?.takeIf { option.batteryContextInjectionEnabled && !followUp },
+        ).joinToString("；").takeIf { it.isNotBlank() }
+    }
+}
+
+internal fun readGroupDeviceSnapshot(
+    option: SystemToolsSetting,
+    readTime: () -> String,
+    readBattery: () -> String,
+): GroupDeviceSnapshot {
+    if (!option.extraInfoInjectionEnabled) return GroupDeviceSnapshot()
+    fun optional(read: () -> String): String? = try {
+        read().takeIf { it.isNotBlank() }
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null // A failed local read must not block chat or include the exception in the prompt.
+    }
+    return GroupDeviceSnapshot(
+        time = if (option.shouldInjectTimeContext()) optional(readTime) else null,
+        battery = if (option.batteryContextInjectionEnabled) optional(readBattery)
+            ?.replace("电量：", "电量")?.replace("\n状态：", " ")?.replace("\n温度：", " ") else null,
+    )
+}
 
 class ExtraInfoInjectionCollector(
     private val context: Context,
@@ -172,6 +204,9 @@ class ExtraInfoInjectionCollector(
             append("</extra_info_context>")
         }
     }
+
+    internal fun groupSnapshot(option: SystemToolsSetting): GroupDeviceSnapshot =
+        readGroupDeviceSnapshot(option, ::currentTime, ::battery)
 
     private fun currentTime(): String =
         SimpleDateFormat("yyyy-MM-dd HH:mm:ss EEEE z", Locale.getDefault()).format(Date())

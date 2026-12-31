@@ -167,8 +167,7 @@ internal class ChatQueuedGenerationRunner(
                                 id = queued.id,
                                 groupAudience = assistant.audience(),
                                 groupMentionIds = if (assistant.groupMembers == null || interaction != null) emptyList()
-                                    else mentionedMembers(content.filterIsInstance<UIMessagePart.Text>().firstOrNull()?.text.orEmpty(),
-                                        mentionRoster(assistant, settings)),
+                                    else groupInputMentions(MessageRole.USER, content, mentionRoster(assistant, settings)),
                                 role = MessageRole.USER,
                                 parts = processedContent,
                                 annotations = listOfNotNull(interaction),

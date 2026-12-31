@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
+import me.rerere.rikkahub.ui.theme.AlertDialog
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -90,7 +91,7 @@ internal fun GroupMembersDialog(
                         Text(if (planner == null) "不使用 · 仅本地规划" else
                             choices.find { it.first == planner }?.second ?: "不可用 · 回退本地",
                             color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodyMedium)
-                        if (planner != null) Text("每轮额外请求一次，发送成员名和最近 6 条全员可见的群聊正文，不发送工具记录。只建议谁先说，超时或无建议按本地顺序。",
+                        if (choices.any { it.first == planner }) Text("未指定对象时每轮最多额外请求一次，只发送成员名和最近最多 6 条全员可见的群聊正文，不发送工具记录。只建议谁先说，超时或无建议按本地顺序。",
                             style = MaterialTheme.typography.bodySmall)
                     }
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -115,15 +116,25 @@ internal fun GroupMembersDialog(
                     HorizontalDivider(Modifier.padding(vertical = 10.dp))
                     Text("输入 @ 或长按头像指定本轮回答者；双击头像让对方优先回复。群内拍一拍沿用个人卡设置。",
                         style = MaterialTheme.typography.bodySmall)
-                    Text("成员顺序", style = MaterialTheme.typography.titleSmall)
+                    Text(when (mode) {
+                        "random" -> "群成员"
+                        "rotate" -> "轮换顺序"
+                        else -> "发言顺序"
+                    }, style = MaterialTheme.typography.titleSmall)
                 }
                 items(order.size, key = { "in:${order[it]}" }) { i ->
                     val id = order[i]
+                    val label = roles[id]?.name?.ifBlank { "默认助手" } ?: "已失效"
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text("${i + 1}. ${roles[id]?.name?.ifBlank { "默认助手" } ?: "已失效"}",
-                            Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        IconButton(onClick = { swap(i, i - 1) }, enabled = i > 0) { Text("↑") }
-                        IconButton(onClick = { swap(i, i + 1) }, enabled = i < order.lastIndex) { Text("↓") }
+                        Text(when (mode) {
+                            "random" -> label
+                            "rotate" -> "↻  $label"
+                            else -> "${i + 1}. $label"
+                        }, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (mode != "random") {
+                            IconButton(onClick = { swap(i, i - 1) }, enabled = i > 0) { Text("↑") }
+                            IconButton(onClick = { swap(i, i + 1) }, enabled = i < order.lastIndex) { Text("↓") }
+                        }
                         IconButton(onClick = { order = order - id }) { Text("移出", style = MaterialTheme.typography.labelMedium) }
                     }
                 }
