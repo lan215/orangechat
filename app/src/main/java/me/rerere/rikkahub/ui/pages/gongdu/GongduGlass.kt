@@ -530,27 +530,27 @@ internal fun WaxSealConnectionBadge(
         prevConnected = connected
         if (justConnected) {
             underlayAlpha.snapTo(0.92f)
-            stampScale.snapTo(1.92f)
-            stampOffsetY.snapTo(-16f)
-            stampRotation.snapTo(-20f)
-            stampAlpha.snapTo(0.24f)
+            stampScale.snapTo(1.42f)
+            stampOffsetY.snapTo(-8f)
+            stampRotation.snapTo(-14f)
+            stampAlpha.snapTo(0.65f)
             impactRipple.snapTo(0f)
 
-            launch { stampAlpha.animateTo(1f, tween(durationMillis = 105)) }
-            launch { stampRotation.animateTo(-4f, tween(durationMillis = 220, easing = FastOutSlowInEasing)) }
+            launch { stampAlpha.animateTo(1f, tween(durationMillis = 90)) }
+            launch { stampRotation.animateTo(-4f, tween(durationMillis = 200, easing = FastOutSlowInEasing)) }
             launch {
-                stampOffsetY.animateTo(2.0f, tween(durationMillis = 155, easing = FastOutLinearInEasing))
-                stampOffsetY.animateTo(0f, spring(dampingRatio = 0.48f, stiffness = 540f))
+                stampOffsetY.animateTo(1.5f, tween(durationMillis = 145, easing = FastOutLinearInEasing))
+                stampOffsetY.animateTo(0f, spring(dampingRatio = 0.50f, stiffness = 560f))
             }
             launch {
-                delay(140)
+                delay(135)
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                launch { underlayAlpha.animateTo(0f, tween(durationMillis = 140)) }
-                impactRipple.animateTo(1f, tween(durationMillis = 390, easing = FastOutSlowInEasing))
+                launch { underlayAlpha.animateTo(0f, tween(durationMillis = 120)) }
+                impactRipple.animateTo(1f, tween(durationMillis = 360, easing = FastOutSlowInEasing))
                 impactRipple.snapTo(0f)
             }
-            stampScale.animateTo(0.85f, tween(durationMillis = 155, easing = FastOutLinearInEasing))
-            stampScale.animateTo(1f, spring(dampingRatio = 0.46f, stiffness = 520f))
+            stampScale.animateTo(0.88f, tween(durationMillis = 145, easing = FastOutLinearInEasing))
+            stampScale.animateTo(1f, spring(dampingRatio = 0.50f, stiffness = 560f))
         } else {
             underlayAlpha.snapTo(0f)
             stampScale.snapTo(1f)

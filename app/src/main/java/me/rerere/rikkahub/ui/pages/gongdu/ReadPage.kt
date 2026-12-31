@@ -109,11 +109,12 @@ internal fun ReadPage(
     var layouts by remember(book.id, chapterIndex, settings) { mutableStateOf<List<ReadLayoutPage>?>(null) }
     var settledFrame by remember(book.id) { mutableStateOf<ReadTurnFrame?>(null) }
     var columns by remember { mutableIntStateOf(1) }
+    var activePagedStyle by remember(bodyStyle) { mutableStateOf(bodyStyle) }
     val pageIndex = readPageForPosition(layouts.orEmpty(), progress)
     val spreadStart = if (columns == 2) pageIndex / 2 * 2 else pageIndex
     val pageTotal = layouts?.size ?: 0
     val pageSettled = settledFrame?.let { it.chapterIndex == chapterIndex && it.pages == layouts &&
-        it.start == spreadStart && it.columns == columns && it.style == bodyStyle } == true
+        it.start == spreadStart && it.columns == columns && it.style == activePagedStyle } == true
     LaunchedEffect(layouts, spreadStart, columns, trackProgress, progress, settings, pageSettled) {
         val visible = layouts?.drop(spreadStart)?.take(columns)
         if (!scrolling && trackProgress && pageSettled && !visible.isNullOrEmpty()) {
@@ -170,23 +171,22 @@ internal fun ReadPage(
                 detectTapGestures(onTap = { latestTap(it.x / size.width) })
             }) {
             if (scrolling) {
-                val baseScrollMargin = 16.dp
-                val scrollHorizontalMargin = remember(maxWidth, bodyStyle, density) {
-                    symmetricReadHorizontalMargin(
+                val scrollHorizontalMargin = if (chrome) 20.dp else 16.dp
+                val scrollTextWidth = with(density) { (maxWidth - scrollHorizontalMargin * 2).roundToPx() }.coerceAtLeast(1)
+                val scrollBodyStyle = remember(scrollTextWidth, bodyStyle, density) {
+                    fittedReadBodyStyle(
                         measurer = measurer,
                         style = bodyStyle,
-                        containerWidthPx = with(density) { maxWidth.roundToPx() },
-                        baseMarginPx = with(density) { baseScrollMargin.roundToPx() },
+                        contentWidthPx = scrollTextWidth,
                         density = density,
                     )
                 }
                 val state = rememberLazyListState(initialFirstVisibleItemIndex = paragraphIndex)
                 var initialLayout by remember(chapterIndex) { mutableStateOf(true) }
-                LaunchedEffect(book.id, chapterIndex, scrollHorizontalMargin) {
+                LaunchedEffect(book.id, chapterIndex, scrollBodyStyle, scrollTextWidth) {
                     if (progress.offset > 0 && !chapter.images.containsKey(paragraphIndex)) {
-                        val width = with(density) { (maxWidth - scrollHorizontalMargin * 2).roundToPx() }.coerceAtLeast(1)
-                        val result = measurer.measure(chapter.paragraphs[paragraphIndex], bodyStyle,
-                            constraints = androidx.compose.ui.unit.Constraints(maxWidth = width))
+                        val result = measurer.measure(chapter.paragraphs[paragraphIndex], scrollBodyStyle,
+                            constraints = androidx.compose.ui.unit.Constraints(maxWidth = scrollTextWidth))
                         val offset = progress.offset.coerceIn(0, chapter.paragraphs[paragraphIndex].lastIndex)
                         state.scrollToItem(paragraphIndex, result.getLineTop(result.getLineForOffset(offset)).roundToInt())
                     }
@@ -212,7 +212,7 @@ internal fun ReadPage(
                             val imageId = chapter.images[index]
                             if (imageId != null) ReadBookImage(book.images[imageId], Modifier.fillMaxWidth().heightIn(min = 130.dp, max = 320.dp))
                             else ReadParagraphText(text, annotations.filter { it.chapter == chapterIndex && it.paragraph == index },
-                                0, text.length, bodyStyle, Modifier.fillMaxWidth().testTag("read-paragraph-$index"),
+                                0, text.length, scrollBodyStyle, Modifier.fillMaxWidth().testTag("read-paragraph-$index"),
                                 enabled = trackProgress, onLayout = { lineOffsets[index] = it },
                                 onSliceBounds = { measured, coords ->
                                     renderedSlices[ReadRenderedSliceKey(index, 0)] =
@@ -231,20 +231,19 @@ internal fun ReadPage(
                 val count = if (settings.mode == "spread" && maxWidth >= 680.dp) 2 else 1
                 SideEffect { columns = count }
                 val pageWidth = ((maxWidth - if (count == 2) 16.dp else 0.dp) / count).coerceAtMost(560.dp)
-                val basePageMargin = if (chrome) 20.dp else 16.dp
-                // Fit CJK character columns symmetrically so leftover fractional-character space
-                // doesn't accumulate exclusively on the right edge (even on Android < 15 where
-                // JUSTIFICATION_MODE_INTER_WORD does not stretch CJK-only lines).
-                val pageHorizontalMargin = remember(pageWidth, bodyStyle, basePageMargin, density) {
-                    symmetricReadHorizontalMargin(
+                val pageHorizontalMargin = if (chrome) 20.dp else 16.dp
+                val width = with(density) { (pageWidth - pageHorizontalMargin * 2).roundToPx() }.coerceAtLeast(1)
+                // Keep the crisp left/right margins fixed at pageHorizontalMargin and micro-adjust
+                // inter-character letterSpacing so full CJK lines flush-align symmetrically on both sides.
+                val effectiveBodyStyle = remember(width, bodyStyle, density) {
+                    fittedReadBodyStyle(
                         measurer = measurer,
                         style = bodyStyle,
-                        containerWidthPx = with(density) { pageWidth.roundToPx() },
-                        baseMarginPx = with(density) { basePageMargin.roundToPx() },
+                        contentWidthPx = width,
                         density = density,
                     )
                 }
-                val width = with(density) { (pageWidth - pageHorizontalMargin * 2).roundToPx() }.coerceAtLeast(1)
+                SideEffect { activePagedStyle = effectiveBodyStyle }
                 val height = with(density) {
                     maxHeight.roundToPx() - paperTop.roundToPx() - paperBottom.roundToPx() -
                         if (chrome) paperTopInset.roundToPx() + paperBottomInset.roundToPx() +
@@ -252,14 +251,14 @@ internal fun ReadPage(
                 }.coerceAtLeast(1)
                 val gap = with(density) { settings.paragraphSpacing.dp.roundToPx() }
                 val imageHeight = minOf(height, (width * .85f).roundToInt())
-                val adjacentLayouts = remember(book.id, settings, width, height, count) {
+                val adjacentLayouts = remember(book.id, settings, effectiveBodyStyle, width, height, count) {
                     mutableStateMapOf<Int, List<ReadLayoutPage>>()
                 }
-                LaunchedEffect(chapter, settings, bodyStyle, width, height, gap) {
+                LaunchedEffect(chapter, settings, effectiveBodyStyle, width, height, gap) {
                     layouts = null
                     latestViewport(null)
                     layouts = adjacentLayouts[chapterIndex] ?: withContext(Dispatchers.Default) {
-                        paginateReadChapter(chapter, measurer, bodyStyle, width, height, gap, imageHeight)
+                        paginateReadChapter(chapter, measurer, effectiveBodyStyle, width, height, gap, imageHeight)
                     }
                     adjacentLayouts[chapterIndex] = checkNotNull(layouts)
                     adjacentLayouts.keys.filter { kotlin.math.abs(it - chapterIndex) > 1 }.forEach { adjacentLayouts.remove(it) }
@@ -267,7 +266,7 @@ internal fun ReadPage(
                 val ready = layouts
                 val frame = ready?.takeIf { it.isNotEmpty() }?.let {
                     ReadTurnFrame(chapterIndex, chapter, it, spreadStart, count, pageWidth,
-                        with(density) { imageHeight.toDp() }, bodyStyle, settings.paragraphSpacing, height)
+                        with(density) { imageHeight.toDp() }, effectiveBodyStyle, settings.paragraphSpacing, height)
                 }
                 LaunchedEffect(frame, settings.pageTurn) {
                     if (frame == null || settings.pageTurn != "curl") return@LaunchedEffect
@@ -277,7 +276,7 @@ internal fun ReadPage(
                     }
                     targets.filterNot { adjacentLayouts.containsKey(it) }.forEach { index ->
                         adjacentLayouts[index] = withContext(Dispatchers.Default) {
-                            paginateReadChapter(book.chapters[index], measurer, bodyStyle, width, height, gap, imageHeight)
+                            paginateReadChapter(book.chapters[index], measurer, effectiveBodyStyle, width, height, gap, imageHeight)
                         }
                     }
                 }
@@ -456,33 +455,106 @@ private fun ReadPaperFooter(label: String, interactive: Boolean, previousEnabled
 }
 
 /**
- * Balances left and right reading margins when a full-width CJK column leaves fractional-character
- * dead space on the right edge. Distributes half of the leftover width to each side while preserving
- * the exact same maximum character count per line.
+ * Keeps left and right page margins fixed at the clean base margin while micro-adjusting
+ * letterSpacing (and matching the 2-character first-line indent) so full-width CJK lines reach the
+ * right margin cleanly instead of leaving an asymmetric fractional-character dead gap on the right.
  */
-internal fun symmetricReadHorizontalMargin(
+internal fun fittedReadBodyStyle(
     measurer: TextMeasurer,
     style: TextStyle,
-    containerWidthPx: Int,
-    baseMarginPx: Int,
+    contentWidthPx: Int,
     density: androidx.compose.ui.unit.Density,
-): Dp {
-    val rawWidth = containerWidthPx - baseMarginPx * 2
-    if (rawWidth <= 0) return with(density) { baseMarginPx.toDp() }
-    val sampleStyle = style.copy(textIndent = TextIndent.None, textAlign = TextAlign.Start)
-    val oneCharWidth = measurer.measure("国", sampleStyle, maxLines = 1, softWrap = false).size.width
-    if (oneCharWidth <= 0 || rawWidth < oneCharWidth * 4) {
-        return with(density) { baseMarginPx.toDp() }
+): TextStyle {
+    if (contentWidthPx <= 0) return style
+    val sampleBase = style.copy(textIndent = TextIndent.None, textAlign = TextAlign.Start)
+    val oneCharWidth = measurer.measure("国", sampleBase, maxLines = 1, softWrap = false).size.width
+    if (oneCharWidth <= 0 || contentWidthPx < oneCharWidth * 4) return style
+
+    fun lineVisibleRight(measured: TextLayoutResult): Float {
+        val lastIdx = (measured.getLineEnd(0, visibleEnd = true) - 1).coerceAtLeast(0)
+        return maxOf(measured.getBoundingBox(lastIdx).right, measured.getLineRight(0).takeIf {
+            measured.layoutInput.style.textIndent == null || measured.layoutInput.style.textIndent == TextIndent.None
+        } ?: 0f)
     }
-    var count = (rawWidth / oneCharWidth).coerceIn(1, 80)
-    fun widthOf(n: Int): Int =
-        measurer.measure("国".repeat(n), sampleStyle, maxLines = 1, softWrap = false).size.width
-    while (count > 1 && widthOf(count) > rawWidth) count--
-    while (count < 80 && widthOf(count + 1) <= rawWidth) count++
-    // Keep 2px slack so subpixel glyph rounding never wraps the final character onto a new line.
-    val fittedWidth = (widthOf(count) + 2).coerceAtMost(rawWidth)
-    val extraPerSide = ((rawWidth - fittedWidth) / 2).coerceIn(0, oneCharWidth / 2)
-    return with(density) { (baseMarginPx + extraPerSide).toDp() }
+
+    fun fitsSingleLine(sample: String, candidate: TextStyle): Boolean {
+        val measured = measurer.measure(
+            sample,
+            candidate,
+            constraints = androidx.compose.ui.unit.Constraints(maxWidth = contentWidthPx),
+        )
+        return measured.lineCount == 1 && lineVisibleRight(measured) <= contentWidthPx
+    }
+
+    var count = (contentWidthPx / oneCharWidth).coerceIn(4, 80)
+    while (count > 4 && !fitsSingleLine("国".repeat(count), sampleBase)) count--
+    while (count < 80 && fitsSingleLine("国".repeat(count + 1), sampleBase)) count++
+
+    val fullLine = "国".repeat(count)
+    val baseLineRight = lineVisibleRight(
+        measurer.measure(
+            fullLine,
+            sampleBase,
+            constraints = androidx.compose.ui.unit.Constraints(maxWidth = contentWidthPx),
+        ),
+    )
+    val leftoverPx = contentWidthPx - baseLineRight
+    if (leftoverPx <= 2f) return style
+
+    val baseLetterSp = if (style.letterSpacing.isSp) style.letterSpacing.value else 0f
+    val fontSizeSp = if (style.fontSize.isSp) style.fontSize.value else 18f
+    val maxDeltaSp = (fontSizeSp * 0.14f).coerceAtLeast(0.5f)
+    val estimatedDeltaSp = with(density) { (leftoverPx / count.toFloat()).toSp().value }
+    var low = 0f
+    var high = (estimatedDeltaSp * 1.5f).coerceIn(0.25f, maxDeltaSp)
+
+    // Expand high if still fitting with spare room, up to maxDeltaSp.
+    if (high < maxDeltaSp && fitsSingleLine(fullLine, sampleBase.copy(letterSpacing = (baseLetterSp + high).sp))) {
+        high = maxDeltaSp
+    }
+    var bestDelta = 0f
+    repeat(10) {
+        val mid = (low + high) / 2f
+        val candidate = sampleBase.copy(letterSpacing = (baseLetterSp + mid).sp)
+        val measured = measurer.measure(
+            fullLine,
+            candidate,
+            constraints = androidx.compose.ui.unit.Constraints(maxWidth = contentWidthPx),
+        )
+        if (measured.lineCount == 1 && lineVisibleRight(measured) <= contentWidthPx - 1f) {
+            bestDelta = mid
+            low = mid
+        } else {
+            high = mid
+        }
+    }
+    if (bestDelta <= 0.01f) return style
+
+    val fittedLetterSpacing = (baseLetterSp + bestDelta).sp
+    val fittedSample = sampleBase.copy(letterSpacing = fittedLetterSpacing)
+    // Align 2-character first-line indent to the exact width of two fitted CJK characters so
+    // indented paragraph opening lines terminate flush with body lines on the right edge too.
+    val twoCharWidthPx = (measurer.measure("国国", fittedSample, maxLines = 1, softWrap = false).size.width - 1).coerceAtLeast(0)
+    val fittedIndent = if (style.textIndent != null && style.textIndent != TextIndent.None) {
+        val candidateIndent = TextIndent(firstLine = with(density) { twoCharWidthPx.toSp() })
+        val firstLineSample = "国".repeat((count - 2).coerceAtLeast(1))
+        val firstMeasured = measurer.measure(
+            firstLineSample,
+            fittedSample.copy(textIndent = candidateIndent),
+            constraints = androidx.compose.ui.unit.Constraints(maxWidth = contentWidthPx),
+        )
+        if (firstMeasured.lineCount == 1) {
+            candidateIndent
+        } else {
+            style.textIndent
+        }
+    } else {
+        style.textIndent
+    }
+    return style.copy(
+        letterSpacing = fittedLetterSpacing,
+        textIndent = fittedIndent,
+    )
 }
 
 @Composable

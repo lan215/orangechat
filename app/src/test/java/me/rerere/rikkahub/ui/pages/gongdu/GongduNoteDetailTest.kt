@@ -117,10 +117,11 @@ class GongduNoteDetailTest {
     @Test fun waterGlassSearchDisconnectedSealRendersAtPhoneWidth() {
         compose.setContent { MaterialTheme { GongduWaterBackdrop { Column {
             RoomHeader("一起逛", "小红书 · 一起看，也一起聊", false, {})
-            RoomTabs(listOf("推荐", "搜索", "消息", "设置"), 1, {}, Modifier.padding(16.dp))
-            FeedGrid(emptyList(), false, { SearchHeader("", {}, false, {}) }, "", {})
+            RoomTabs(listOf("推荐", "搜索", "消息", "设置"), 0, {}, Modifier.padding(16.dp))
+            FeedGrid(emptyList(), false, { RecommendationHeader(false, {}) }, "点「换一批」，把今天想逛的灵感贴进剪贴簿。", {})
         } } } }
         compose.onNodeWithText("未连接").assertIsDisplayed()
+        compose.onNodeWithText("挑一篇，带回聊天").assertIsDisplayed()
         snapshot("search-glass-disconnected")
     }
 

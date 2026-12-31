@@ -177,6 +177,7 @@ fun ChatMessage(
                         else assistant?.name?.takeIf { it.isNotBlank() } ?: model?.displayName ?: "AI")
             } else {
                 RichChatCard(card, conversationId, readOnly,
+                    modifier = Modifier.padding(top = 10.dp),
                     senderName = if (card.actor == "user") settings.userNickname.ifBlank { "我" }
                         else assistant?.name?.takeIf { it.isNotBlank() } ?: model?.displayName ?: "AI")
                 val headerShowsTime = settings.showDateBelowName && when (message.role) {

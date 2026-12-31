@@ -155,6 +155,12 @@ internal fun GongduLookRoom(conversationId: String, onNavigateBack: () -> Unit) 
     val id = remember(conversationId) { runCatching { Uuid.parse(conversationId) }.getOrNull() }
     var assistantId by remember(id) { mutableStateOf<Uuid?>(null) }
     var tab by rememberSaveable { mutableIntStateOf(if (config.configured) 0 else 3) }
+    var userPickedTab by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(config.configured) {
+        if (config.configured && !userPickedTab && tab == 3) {
+            tab = 0
+        }
+    }
     var keyword by rememberSaveable { mutableStateOf(cachedSearchKeyword) }
     var feeds by remember(cachedFeeds) { mutableStateOf(cachedFeeds) }
     var results by remember(cachedSearchResults) { mutableStateOf(cachedSearchResults) }
@@ -213,7 +219,7 @@ internal fun GongduLookRoom(conversationId: String, onNavigateBack: () -> Unit) 
                 RoomTabs(
                     GongduTabs,
                     tab,
-                    onSelect = { tab = it },
+                    onSelect = { userPickedTab = true; tab = it },
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
                 if (busy) {
@@ -883,7 +889,17 @@ internal fun InboxTab(
             }
         }
         item {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .gongduGlass(
+                        RoundedCornerShape(4.dp),
+                        raised = true,
+                        paperColor = p.paperCream.copy(alpha = 0.94f),
+                    )
+                    .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 val pending = pendingEvents.size
                 SectionTitle("消息", if (pending > 0) "$pending 条待送到聊天" else "暂无待送到聊天的消息", Modifier.weight(1f))
                 if (events.isNotEmpty()) {
@@ -1153,6 +1169,12 @@ internal fun GongduSetup(
     var token by remember(config.token) { mutableStateOf(config.token) }
     // Service fields stay folded away once configured; first-time setup opens them directly.
     var advanced by rememberSaveable { mutableStateOf(!config.configured) }
+    var userToggledAdvanced by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(config.configured) {
+        if (config.configured && !userToggledAdvanced) {
+            advanced = false
+        }
+    }
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -1198,7 +1220,10 @@ internal fun GongduSetup(
             ) {
                 Column {
                     Row(
-                        Modifier.fillMaxWidth().clickable { advanced = !advanced }.padding(16.dp),
+                        Modifier.fillMaxWidth().clickable {
+                            userToggledAdvanced = true
+                            advanced = !advanced
+                        }.padding(16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f)) {
@@ -1256,12 +1281,21 @@ internal fun GongduSetup(
             }
         }
         item {
-            Text(
-                "发帖、评论等公开操作沿用聊天里的工具确认设置。服务地址与小红书账号登录是两步，连接成功后仍需检查登录状态。",
-                style = MaterialTheme.typography.bodySmall,
-                color = p.inkSoft,
-                modifier = Modifier.padding(horizontal = 4.dp),
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .gongduGlass(
+                        RoundedCornerShape(4.dp),
+                        paperColor = p.paperCream.copy(alpha = 0.92f),
+                    )
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+            ) {
+                Text(
+                    "发帖、评论等公开操作沿用聊天里的工具确认设置。服务地址与小红书账号登录是两步，连接成功后仍需检查登录状态。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = p.inkSoft,
+                )
+            }
         }
     }
 }
@@ -1363,7 +1397,16 @@ internal fun CoverPlaceholder(title: String) {
 @Composable
 internal fun RecommendationHeading(modifier: Modifier = Modifier) {
     val p = gongduCollagePalette()
-    Column(modifier.padding(vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+    Column(
+        modifier
+            .gongduGlass(
+                RoundedCornerShape(4.dp),
+                raised = true,
+                paperColor = p.paperCream.copy(alpha = 0.94f),
+            )
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
         Text(
             "CURATED CLIPPINGS",
             fontFamily = GongduBook,
@@ -1384,7 +1427,11 @@ internal fun RecommendationHeading(modifier: Modifier = Modifier) {
 
 @Composable
 internal fun RecommendationHeader(busy: Boolean, onRefresh: () -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
         RecommendationHeading(Modifier.weight(1f))
         GongduButton(
             enabled = !busy,

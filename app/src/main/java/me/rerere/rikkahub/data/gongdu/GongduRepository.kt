@@ -8,6 +8,7 @@ import kotlinx.serialization.json.*
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.data.ai.mcp.*
+import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import kotlin.uuid.Uuid
@@ -51,11 +52,16 @@ class GongduRepository(private val store: SettingsStore, private val transport: 
     val cachedSearchKeyword: StateFlow<String> = mutableCachedSearchKeyword.asStateFlow()
     val setting = store.settingsFlow.map { it.gongdu }.distinctUntilChanged()
         .stateIn(scope, SharingStarted.Eagerly, store.settingsFlow.value.gongdu)
-    val configuration = store.settingsFlow.map { settings ->
+    private fun configurationOf(settings: Settings): GongduConfiguration {
         val server = settings.mcpServers.find { it.id == settings.gongdu.serverId } as? McpServerConfig.StreamableHTTPServer
-        GongduConfiguration(server?.url.orEmpty(), server?.commonOptions?.headers
-            ?.firstOrNull { it.first.equals("Authorization", true) }?.second?.removePrefix("Bearer ").orEmpty())
-    }.distinctUntilChanged().stateIn(scope, SharingStarted.Eagerly, GongduConfiguration())
+        return GongduConfiguration(
+            server?.url.orEmpty(),
+            server?.commonOptions?.headers
+                ?.firstOrNull { it.first.equals("Authorization", true) }?.second?.removePrefix("Bearer ").orEmpty(),
+        )
+    }
+    val configuration = store.settingsFlow.map(::configurationOf).distinctUntilChanged()
+        .stateIn(scope, SharingStarted.Eagerly, configurationOf(store.settingsFlow.value))
     val status = MutableStateFlow("尚未连接")
     val connected = MutableStateFlow(false)
 
