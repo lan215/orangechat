@@ -143,7 +143,7 @@ internal class ChatQueuedGenerationRunner(
                         val assistant = settings.getAssistantOf(latestConversation)
                         if (assistant.groupMembers != null) {
                             require(content.isNotEmpty() && content.all { it is UIMessagePart.Text } && interaction == null) {
-                                "群聊目前仅支持文字"
+                                "群聊输入暂时只支持文字消息"
                             }
                         }
                         val processedContent = if (interaction == null) {

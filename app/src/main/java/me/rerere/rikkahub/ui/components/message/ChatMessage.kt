@@ -100,6 +100,7 @@ fun ChatMessage(
     hasAssistantResponse: Boolean? = null,
     hasUserRead: Boolean? = null,
     hideVideoCallTranscriptText: Boolean = false,
+    showGroupRecords: Boolean = false,
 ) {
     val sourceMessage = node.messages[node.selectIndex]
     val renderedMessage = me.rerere.rikkahub.data.ai.transformers.interactionTranscript(sourceMessage, streaming = loading).withoutJumpControl().let { original ->
@@ -119,7 +120,8 @@ fun ChatMessage(
     val message = if (hideVideoCallTranscriptText) {
         renderedMessage.withoutVideoCallTranscriptText()
     } else renderedMessage
-    if (message.parts.isEmptyUIMessage() && !loading &&
+    val records = if (showGroupRecords && sourceMessage.groupSpeaker != null) sourceMessage.groupReceipts else emptyList()
+    if (records.isEmpty() && message.parts.isEmptyUIMessage() && !loading &&
         message.annotations.none { it is me.rerere.ai.ui.UIMessageAnnotation.VideoCallGift }
     ) return
     if (message.avatarInteraction() != null) {
@@ -240,6 +242,49 @@ fun ChatMessage(
         horizontalAlignment = if (message.role == MessageRole.USER) Alignment.End else Alignment.Start,
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
+        records.forEachIndexed { index, receipt ->
+            var expanded by remember(sourceMessage.id, index) { mutableStateOf(false) }
+            val mode = when (receipt.visibility) {
+                "public" -> "公开"
+                "action" -> "仅动作可见"
+                else -> "私密"
+            }
+            val state = when (receipt.state) {
+                "done" -> ""
+                "denied" -> " · 未执行"
+                else -> " · 结果未确认"
+            }
+            androidx.compose.material3.TextButton(onClick = { expanded = !expanded }) {
+                Text("${sourceMessage.groupSpeakerName.orEmpty()} · ${receipt.action} · $mode$state " +
+                    if (expanded) "▴" else "▾", style = MaterialTheme.typography.labelLarge)
+            }
+            if (!expanded && receipt.state == "done" && receipt.visibility == "public") {
+                val inlineImages = receipt.output.filterIsInstance<UIMessagePart.Image>()
+                if (inlineImages.isNotEmpty()) {
+                    MessagePartsBlock(assistant = assistant, model = model, role = MessageRole.ASSISTANT,
+                        parts = inlineImages, annotations = emptyList(), loading = false,
+                        bubbleAvatar = { ChatBubbleAvatar(false, model, assistant, avatarGesture) })
+                }
+            }
+            if (expanded) {
+                androidx.compose.material3.Surface(shape = MaterialTheme.shapes.medium,
+                    color = colorScheme.surfaceContainerLow) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("参数", style = MaterialTheme.typography.labelMedium)
+                        Text(receipt.args, style = MaterialTheme.typography.bodySmall)
+                        Text("返回内容", style = MaterialTheme.typography.labelMedium)
+                        receipt.output.forEach { part ->
+                            when (part) {
+                                is UIMessagePart.Text -> Text(part.text, style = MaterialTheme.typography.bodySmall)
+                                is UIMessagePart.Image -> MessagePartsBlock(assistant = assistant, model = model,
+                                    role = MessageRole.ASSISTANT, parts = listOf(part), annotations = emptyList(), loading = false)
+                                else -> Unit
+                            }
+                        }
+                    }
+                }
+            }
+        }
         if (!everyday && !message.parts.isEmptyUIMessage()) {
             Row(
                 modifier = Modifier

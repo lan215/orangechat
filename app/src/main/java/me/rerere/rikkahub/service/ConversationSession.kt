@@ -146,6 +146,7 @@ class ConversationSession(
     private val refCount = AtomicInteger(0)
 
     // 处理状态（如 OCR 识别中）
+    internal val groupToolPrompt = MutableStateFlow<GroupToolPrompt?>(null)
     val processingStatus = MutableStateFlow<String?>(null)
 
     // 生成任务（内聚在 session 中）

@@ -6,6 +6,7 @@
 
 package me.rerere.rikkahub.ui.pages.chat
 
+import kotlinx.coroutines.flow.asStateFlow
 import android.app.Application
 import android.content.Context
 import androidx.compose.runtime.Composable
@@ -167,6 +168,7 @@ class ChatVM(
             .getGenerationJobStateFlow(_conversationId)
             .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
+    internal val groupToolPrompt = chatService.getOrCreateSession(_conversationId).groupToolPrompt.asStateFlow()
     val processingStatus: StateFlow<String?> =
         chatService
             .getProcessingStatusFlow(_conversationId)

@@ -74,6 +74,8 @@ data class Assistant(
     val groupMembers: List<Uuid>? = null,
     // New membership token on join/rejoin; moving up or down preserves prior visibility.
     val groupEpochs: Map<Uuid, Uuid> = emptyMap(),
+    // Rules belong to the room, never to the source assistant or the global plugin.
+    val groupToolVisibility: Map<String, String> = emptyMap(),
 )
  
 @Serializable

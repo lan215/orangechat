@@ -36,9 +36,13 @@ internal fun filterAttachments(
     var changed = false
     val result = messages.map { message ->
         val parts = filter(message.parts)
-        if (parts === message.parts) message else {
+        val records = message.groupReceipts.map { receipt ->
+            val output = filter(receipt.output)
+            if (output === receipt.output) receipt else receipt.copy(output = output)
+        }
+        if (parts === message.parts && records == message.groupReceipts) message else {
             changed = true
-            message.copy(parts = parts)
+            message.copy(parts = parts, groupReceipts = records)
         }
     }
     return if (changed) result else messages
@@ -53,7 +57,7 @@ internal fun hasAttachmentParts(messages: List<UIMessage>): Boolean {
         return false
     }
     for (message in messages) {
-        if (hasInParts(message.parts)) return true
+        if (hasInParts(message.parts) || message.groupReceipts.any { hasInParts(it.output) }) return true
     }
     return false
 }
@@ -65,5 +69,5 @@ internal fun attachmentUrls(messages: List<UIMessage>): Set<String> = buildSet {
             if (part is UIMessagePart.Tool) visit(part.output)
         }
     }
-    messages.forEach { visit(it.parts) }
+    messages.forEach { msg -> visit(msg.parts); msg.groupReceipts.forEach { visit(it.output) } }
 }

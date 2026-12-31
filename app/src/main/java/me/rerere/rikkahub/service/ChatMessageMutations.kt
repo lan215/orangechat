@@ -103,6 +103,9 @@ internal class ChatMessageMutations(
                     id = Uuid.random(),
                     messages = node.messages.map { message ->
                         message.copy(
+                            groupReceipts = message.groupReceipts.map { receipt ->
+                                receipt.copy(output = receipt.output.map { it.copyWithForkedFileUrl() })
+                            },
                             parts = message.parts.map { part ->
                                 part.copyWithForkedFileUrl()
                             },
@@ -291,7 +294,7 @@ internal fun buildConversationAfterDeleteToolCalls(
         }
         val activeIdx = node.selectIndex.coerceIn(0, node.messages.lastIndex)
         val activeMsg = node.messages[activeIdx]
-        val toolCount = activeMsg.parts.count { it is UIMessagePart.Tool }
+        val toolCount = activeMsg.groupReceipts.size + activeMsg.parts.count { it is UIMessagePart.Tool }
         if (toolCount == 0) {
             return@mapNotNull node
         }
@@ -314,7 +317,7 @@ internal fun buildConversationAfterDeleteToolCalls(
             }
         } else {
             val nextMessages = node.messages.mapIndexed { i, msg ->
-                if (i == activeIdx) msg.copy(parts = remainingParts) else msg
+                if (i == activeIdx) msg.copy(parts = remainingParts, groupReceipts = emptyList()) else msg
             }
             node.copy(messages = nextMessages)
         }

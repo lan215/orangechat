@@ -16,6 +16,19 @@ import me.rerere.hugeicons.stroke.Settings03
 import me.rerere.hugeicons.stroke.Puzzle
 import me.rerere.hugeicons.stroke.Wrench01
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.TextButton
+import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.service.groupMcpKey
+import me.rerere.rikkahub.service.groupPluginKey
+import me.rerere.rikkahub.service.sharedPlugins
+import me.rerere.rikkahub.plugin.manager.PluginManager
+import org.koin.compose.koinInject
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -70,6 +83,9 @@ fun AssistantDetailPage(id: String) {
     if (assistant.groupMembers != null) {
         when (panel) {
             "members" -> GroupMembersDialog(settings.assistants, assistant, { panel = "" }) {
+                vm.update(assistant, it); panel = ""
+            }
+            "tools" -> GroupVisibilityDialog(assistant, settings, { panel = "" }) {
                 vm.update(assistant, it); panel = ""
             }
             "prompt" -> GroupPromptDialog(assistant, { panel = "" }) {
@@ -137,6 +153,13 @@ fun AssistantDetailPage(id: String) {
                             leadingContent = { Icon(HugeIcons.Message02, null) },
                             headlineContent = { Text("群聊提示词") },
                             supportingContent = { Text("共同场景与规则，不改动成员人设") },
+                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+                        )
+                        item(
+                            onClick = { panel = "tools" },
+                            leadingContent = { Icon(HugeIcons.Wrench01, null) },
+                            headlineContent = { Text("群聊工具与可见性") },
+                            supportingContent = { Text("成员的 MCP 与共享插件，按服务设置") },
                             trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                         )
                     }
@@ -236,4 +259,64 @@ private fun AssistantHeader(
             )
         }
     }
+}
+
+@Composable
+private fun GroupVisibilityDialog(card: Assistant, settings: Settings, close: () -> Unit, save: (Assistant) -> Unit) {
+    val manager: PluginManager = koinInject()
+    val plugins by manager.plugins.collectAsStateWithLifecycle()
+    var rules by remember(card.id, card.groupToolVisibility) { mutableStateOf(card.groupToolVisibility) }
+    val choices = mapOf("private" to "私密", "action" to "仅动作可见", "public" to "公开")
+    val sections = card.groupMembers.orEmpty().mapNotNull { id ->
+        val actor = settings.assistants.find { it.id == id && it.groupMembers == null } ?: return@mapNotNull null
+        val servers = settings.mcpServers.filter { it.id in actor.mcpServers }.map { server ->
+            groupMcpKey(card, id, server.id) to (server.commonOptions.name.ifBlank { "MCP ${server.id.toString().take(6)}" } +
+                if (server.commonOptions.enable) "" else "（已关闭）")
+        }
+        actor.name.ifBlank { "默认助手" } to servers
+    } + listOf("共享插件" to plugins.filter {
+        it.isEnabled && it.loadError == null && it.manifest.id in sharedPlugins && it.manifest.tools.isNotEmpty()
+    }.map { groupPluginKey(it.manifest.id) to it.manifest.name })
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text("群聊工具与可见性") },
+        text = {
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 460.dp)) {
+                item {
+                    Text("其他成员能看到什么？私密：不提示。仅动作可见：只显示工具名。公开：共享参数、返回文字和图片。你可以展开查看原始记录。",
+                        style = MaterialTheme.typography.bodySmall)
+                }
+                sections.forEach { (title, rows) ->
+                    item { Text(title, Modifier.padding(top = 16.dp, bottom = 4.dp),
+                        color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall) }
+                    if (rows.isEmpty()) item { Text("暂无可用服务", style = MaterialTheme.typography.bodySmall) }
+                    rows.forEach { (key, name) ->
+                        item(key = key) {
+                            var expanded by remember { mutableStateOf(false) }
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                                Box {
+                                    TextButton(onClick = { expanded = true }) {
+                                        Text((choices[rules[key] ?: "action"] ?: "私密") + " ▾")
+                                    }
+                                    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                                        choices.forEach { (mode, text) ->
+                                            DropdownMenuItem(text = { Text(text) }, onClick = {
+                                                rules = rules + (key to mode)
+                                                expanded = false
+                                            })
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                item { Text("公开会把内容发送给其他成员的模型。放宽设置不会公开之前的私密记录。",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
+        },
+        confirmButton = { TextButton(onClick = { save(card.copy(groupToolVisibility = rules)) }) { Text("保存") } },
+        dismissButton = { TextButton(onClick = close) { Text("取消") } },
+    )
 }

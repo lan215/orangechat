@@ -28,6 +28,17 @@ private fun UIMessagePart.hasThoughtSignature(): Boolean =
         (metadata?.get(key) as? JsonPrimitive)?.contentOrNull?.isNotBlank() == true
     }
 
+// Local group transcript only. Never insert receipts as executable model Tool parts.
+@Serializable
+data class GroupReceipt(
+    val source: String,
+    val visibility: String,
+    val action: String,
+    val args: String,
+    val output: List<UIMessagePart>,
+    val state: String,
+)
+
 // 公共消息抽象, 具体的Provider实现会转换为API接口需要的DTO
 @Serializable
 data class UIMessage(
@@ -46,6 +57,7 @@ data class UIMessage(
     val groupSpeaker: Uuid? = null,
     val groupSpeakerName: String? = null,
     val groupAudience: List<Uuid>? = null,
+    val groupReceipts: List<GroupReceipt> = emptyList(),
 ) {
     private fun appendChunk(chunk: MessageChunk): UIMessage {
         val choice = chunk.choices.getOrNull(0)

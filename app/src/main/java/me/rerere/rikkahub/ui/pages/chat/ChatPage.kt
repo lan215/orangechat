@@ -8,6 +8,8 @@ package me.rerere.rikkahub.ui.pages.chat
 
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -111,6 +113,26 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null, au
     }
     val loadingJob by vm.conversationJob.collectAsStateWithLifecycle()
     val processingStatus by vm.processingStatus.collectAsStateWithLifecycle()
+    val groupToolPrompt by vm.groupToolPrompt.collectAsStateWithLifecycle()
+    groupToolPrompt?.let { request ->
+        key(request) {
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { request.decide(false) },
+                title = { androidx.compose.material3.Text("${request.speaker} 请求调用工具") },
+                text = { androidx.compose.material3.Text(request.details, Modifier.verticalScroll(rememberScrollState())) },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = { request.decide(true) }) {
+                        androidx.compose.material3.Text("允许这一次")
+                    }
+                },
+                dismissButton = {
+                    androidx.compose.material3.TextButton(onClick = { request.decide(false) }) {
+                        androidx.compose.material3.Text("拒绝")
+                    }
+                },
+            )
+        }
+    }
     val currentChatModel by vm.currentChatModel.collectAsStateWithLifecycle()
     val enableWebSearch by vm.enableWebSearch.collectAsStateWithLifecycle()
     val errors by vm.errors.collectAsStateWithLifecycle()
@@ -427,7 +449,7 @@ private fun ChatPageContent(
                                 },
                                 onSendClick = {
                                     if (group != null && inputState.getContents().any { it !is UIMessagePart.Text }) {
-                                        toaster.show("群聊目前仅支持文字", type = ToastType.Warning)
+                                        toaster.show("群聊输入暂时只支持文字消息", type = ToastType.Warning)
                                         return@ChatInput
                                     }
                                     if (group != null && !inputState.isEditing()) {
@@ -468,7 +490,7 @@ private fun ChatPageContent(
                                 },
                                 onStickerSend = { imageUri ->
                                     if (group != null) {
-                                        toaster.show("群聊目前仅支持文字", type = ToastType.Warning)
+                                        toaster.show("群聊输入暂时只支持文字消息", type = ToastType.Warning)
                                         return@ChatInput
                                     }
                                     if (currentChatModel == null) {
@@ -485,7 +507,7 @@ private fun ChatPageContent(
                                 },
                                 onVoiceMessage = { url, duration, transcript, sendAudio ->
                                     if (group != null) {
-                                        toaster.show("群聊目前仅支持文字", type = ToastType.Warning)
+                                        toaster.show("群聊输入暂时只支持文字消息", type = ToastType.Warning)
                                         return@ChatInput
                                     }
                                     if (currentChatModel == null) {

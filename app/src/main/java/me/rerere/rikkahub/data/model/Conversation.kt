@@ -49,7 +49,7 @@ data class Conversation(
 ) {
     val files: List<Uri>
         get() = messageNodes
-            .flatMap { node -> node.messages.flatMap { it.parts } }
+            .flatMap { node -> node.messages.flatMap { msg -> msg.parts + msg.groupReceipts.flatMap { it.output } } }
             .collectAllParts()
             .mapNotNull { it.fileUri() }
 

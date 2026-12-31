@@ -1154,7 +1154,7 @@ class ChatService(
         val active = getOrCreateSession(conversationId)
         val owner = settingsStore.settingsFlow.value.getAssistantById(active.state.value.assistantId)
         if (owner?.groupMembers != null) {
-            return completeGroupTurn(active, owner, messageRange, settingsStore, providerManager, usageRecorder)
+            return completeGroupTurn(active, owner, messageRange, settingsStore, providerManager, usageRecorder, enableTools)
         }
         check(owner != null || active.state.value.currentMessages.none { it.groupAudience != null }) {
             "未找到原群聊卡，已停止发送。"

@@ -68,7 +68,9 @@ internal fun mapChatAttachments(conversation: Conversation, map: (UIMessagePart)
         }
     }
     return conversation.copy(messageNodes = conversation.messageNodes.map { node ->
-        node.copy(messages = node.messages.map { it.copy(parts = parts(it.parts)) })
+        node.copy(messages = node.messages.map { msg ->
+            msg.copy(parts = parts(msg.parts), groupReceipts = msg.groupReceipts.map { it.copy(output = parts(it.output)) })
+        })
     })
 }
 

@@ -98,6 +98,35 @@ class PluginToolProvider(
     /**
      * 创建Tool对象
      */
+    internal fun groupImageScope(id: String, visible: List<UIMessage>): TurnImageScope =
+        TurnImageScope.create(id, visible, allowedRoots = chatImages.attachmentRootDirs())
+
+    // Only explicitly shared plugins. No wallet, app-wide image hub or private chat fallback.
+    internal suspend fun groupTools(allowed: Set<String>, scope: TurnImageScope): List<Tool> {
+        pluginManager.awaitInitialization()
+        val enabled = availablePlugins().filter { it.manifest.id in allowed }
+        val result = mutableListOf<Tool>()
+        var browse = false
+        for (plugin in enabled) {
+            for (definition in plugin.manifest.tools) {
+                if (definition.parameters.any { it.source in HUB_IMAGE_SOURCES || it.name == "hub_image_id" }) continue
+                if (definition.parameters.any { it.source in CHAT_IMAGE_SOURCES }) {
+                    if ("conversation_sync" !in plugin.manifest.permissions) continue
+                    browse = true
+                }
+                val tool = createTool(plugin, definition, scope.baseMessages, scope.conversationId, scope)
+                result.add(tool.copy(legacyNames = emptySet(), execute = { args ->
+                    check(!scope.isClosed && plugin in availablePlugins())
+                    val output = tool.execute(args)
+                    check(!scope.isClosed && plugin in availablePlugins())
+                    output
+                }))
+            }
+        }
+        if (browse) result.add(chatImages.browserTool(scope))
+        return result
+    }
+
     private fun availablePlugins(): List<PluginInfo> = pluginManager.plugins.value.filter {
         it.isEnabled && it.loadError == null
     }

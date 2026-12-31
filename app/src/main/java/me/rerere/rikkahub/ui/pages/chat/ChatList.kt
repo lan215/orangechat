@@ -594,6 +594,7 @@ private fun ChatListNormal(
                         ) {
                             ChatMessage(
                                 node = node,
+                                showGroupRecords = true,
                                 hideVideoCallTranscriptText = node.currentMessage.id in videoCallCovered,
                                 inlineCards = inlineCards,
                                 conversationId = conversation.id,
@@ -845,7 +846,7 @@ private fun ChatListNormal(
                                         ChatMultiSelectMode.DELETE_TOOL_CALLS -> {
                                             val toolCount = conversation.messageNodes
                                                 .filter { it.id in chosenIds && it.id !in compressedNodeIds }
-                                                .sumOf { n -> n.currentMessage.parts.count { it is UIMessagePart.Tool } }
+                                                .sumOf { n -> n.currentMessage.groupReceipts.size + n.currentMessage.parts.count { it is UIMessagePart.Tool } }
                                             if (chosenIds.isEmpty()) {
                                                 toaster.show("请先选择至少一条消息", type = ToastType.Warning)
                                             } else if (toolCount == 0) {
