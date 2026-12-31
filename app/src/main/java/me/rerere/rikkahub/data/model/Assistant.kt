@@ -14,6 +14,7 @@ import me.rerere.ai.provider.CustomHeader
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.rikkahub.data.ai.tools.LocalToolOption
+import me.rerere.rikkahub.data.ai.tools.loading.AssistantToolLoadingConfig
 import kotlin.uuid.Uuid
  
 @Serializable
@@ -70,6 +71,7 @@ data class Assistant(
     val externalMemoryIds: Set<Uuid> = emptySet(),      // 关联的外置记忆库 ID
     val splitBubbleByLine: Boolean = false,             // 按模型自己写的换行拆分成多个独立气泡
     val splitUserBubbleByLine: Boolean = false,         // 用户消息按换行拆分成多个独立气泡
+    val toolLoading: AssistantToolLoadingConfig = AssistantToolLoadingConfig(),
 )
  
 @Serializable
