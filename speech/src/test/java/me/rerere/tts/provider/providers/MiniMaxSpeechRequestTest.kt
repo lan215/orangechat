@@ -51,7 +51,7 @@ class MiniMaxSpeechRequestTest {
     }
 
     @Test fun `old and unknown models never receive unsupported new controls`() {
-        val request = TTSRequest("你好(sighs)<#0.3#>呀", SpeechStyle("whisper", .8f, 2, 1f))
+        val request = TTSRequest("[whispers]你好(sighs)<#0.3#>呀[short pause]", SpeechStyle("whisper", .8f, 2, 1f))
         val old = miniMaxRequestBody(setting.copy(model = "speech-02-hd"), request)
         assertFalse(old["voice_setting"]!!.jsonObject.containsKey("emotion"))
         assertEquals("你好<#0.3#>呀", old["text"]!!.jsonPrimitive.content)

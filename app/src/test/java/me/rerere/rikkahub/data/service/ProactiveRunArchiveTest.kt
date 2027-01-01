@@ -64,6 +64,44 @@ class ProactiveRunArchiveTest {
         assertTrue(restored.recentSummary().contains("nowhere_walk[completed]"))
     }
 
+    @Test fun privateMemosDoNotDisplaceBusinessHistoryOrInflateDroppedCounts() {
+        val store = archive()
+        store.recordTool("run", call("first").withExecutionCheckpoint("completed"))
+        repeat(ProactiveRunArchive.MAX_TOOLS_PER_RUN) { index ->
+            val memo = call("memo-$index", """{"title":"privateMarker"}""").copy(toolName = "proactive_memo")
+            store.recordTool("run", memo.withExecutionCheckpoint("started"))
+            store.recordTool("run", memo.withExecutionCheckpoint("completed"))
+        }
+        store.finish("run", "silent", "")
+        val listed = store.list().getValue("runs").jsonArray.single().jsonObject
+        assertEquals(0, listed.getValue("dropped_tools").jsonPrimitive.int)
+        val tools = full(store, "run").getValue("tools").jsonArray
+        assertEquals("first", tools.single().jsonObject.getValue("callId").jsonPrimitive.content)
+        assertTrue(store.recentSummary().contains("nowhere_walk"))
+        val disk = File(context.filesDir, "proactive_run_archive_v1").listFiles()!!.single().readText()
+        assertFalse(disk.contains("privateMarker"))
+    }
+
+    @Test fun legacyPrivateReceiptsRemainHiddenOnEveryHistorySurface() {
+        val store = archive()
+        store.recordTool("run", call("first").withExecutionCheckpoint("completed"))
+        // Seed an earlier build's disk representation independently of the current write policy.
+        store.recordTool("run", call("old", """{"title":"privateMarker"}""")
+            .copy(toolName = "legacy_memo").withExecutionCheckpoint("completed"))
+        store.finish("run", "silent", "")
+        val file = File(context.filesDir, "proactive_run_archive_v1").listFiles()!!.single()
+        val legacy = file.readText().replace("legacy_memo", "proactive_memo")
+        assertTrue(legacy.contains("proactive_memo"))
+        file.writeText(legacy)
+        val restored = archive()
+        for (view in listOf(restored.list().toString(), full(restored, "run").toString(), restored.recentSummary())) {
+            assertTrue(view.contains("nowhere_walk"))
+            assertFalse(view.contains("privateMarker"))
+            assertFalse(view.contains("proactive_memo"))
+        }
+        assertEquals(legacy, file.readText())
+    }
+
     @Test fun `same call updates once preserves action order and checkpoint history`() {
         val store = archive()
         store.recordTool("run", call("one").withExecutionCheckpoint("started"))

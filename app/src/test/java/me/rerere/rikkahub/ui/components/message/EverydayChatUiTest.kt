@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.ui.components.message
 
 import android.app.Application
+import android.content.ClipboardManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
@@ -15,6 +16,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.MutableStateFlow
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.ToolApprovalState
@@ -23,11 +25,14 @@ import org.koin.dsl.module
 import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.ai.transformers.speechText
 import me.rerere.rikkahub.data.datastore.*
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.ui.context.*
+import me.rerere.rikkahub.ui.hooks.CustomTtsState
 import me.rerere.rikkahub.ui.theme.LocalMaterialMode
 import me.rerere.rikkahub.ui.theme.Typography
+import me.rerere.tts.model.PlaybackState
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -36,12 +41,87 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import java.util.Locale
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [28])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class EverydayChatUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun standardQuickActionsCleanLegacySpeechOnlyForCopyAndTranslation() =
+        checkLegacySpeechActions(ChatDisplayMode.STANDARD)
+
+    @Test fun everydayQuickActionsCleanLegacySpeechOnlyForCopyAndTranslation() =
+        checkLegacySpeechActions(ChatDisplayMode.EVERYDAY)
+
+    private fun checkLegacySpeechActions(mode: ChatDisplayMode) {
+        val raw = "[whispers]晚安[short pause]啦"
+        val words = "晚安啦"
+        val original = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(UIMessagePart.Text(raw)))
+        val node = MessageNode(messages = listOf(original))
+        val display = DisplaySetting(chatDisplayMode = mode)
+        val tts = RecordingTts()
+        var translation: Pair<UIMessage, Locale>? = null
+        compose.setContent {
+            MaterialTheme {
+                CompositionLocalProvider(
+                    LocalDisplaySettings provides display,
+                    LocalSettings provides Settings(displaySetting = display),
+                    LocalNavController provides Navigator(mutableListOf()),
+                    LocalTTSState provides tts,
+                ) {
+                    ChatMessage(
+                        node = node, onFork = {}, onRegenerate = {}, onEdit = {},
+                        onShare = {}, onDelete = {}, onUpdate = {},
+                        onTranslate = { message, locale -> translation = message to locale },
+                    )
+                }
+            }
+        }
+        compose.waitUntil(5000) { compose.onAllNodesWithText(words).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(raw).assertDoesNotExist()
+        if (mode == ChatDisplayMode.EVERYDAY) {
+            compose.onNodeWithText(words).performTouchInput { doubleClick() }
+        }
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.copy)).performClick()
+        compose.runOnIdle {
+            val clipboard = compose.activity.getSystemService(ClipboardManager::class.java)
+            assertEquals(words, clipboard?.primaryClip?.getItemAt(0)?.text?.toString())
+        }
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.tts)).performClick()
+        compose.runOnIdle { assertEquals(raw, tts.spoken) }
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.translate)).performClick()
+        compose.onNodeWithText(compose.activity.getString(R.string.language_english)).performClick()
+        compose.runOnIdle {
+            val (message, locale) = requireNotNull(translation)
+            assertEquals(Locale.ENGLISH, locale)
+            assertEquals(original.id, message.id)
+            assertEquals(words, message.toText())
+            assertEquals(raw, message.speechText())
+            assertEquals(listOf(UIMessagePart.Text(raw)), original.parts)
+        }
+    }
+
+    private class RecordingTts : CustomTtsState {
+        var spoken: String? = null
+        override val isAvailable = MutableStateFlow(true)
+        override val isSpeaking = MutableStateFlow(false)
+        override val error = MutableStateFlow<String?>(null)
+        override val currentChunk = MutableStateFlow(0)
+        override val totalChunks = MutableStateFlow(0)
+        override val playbackState = MutableStateFlow(PlaybackState())
+        override fun speak(text: String, flushCalled: Boolean) { spoken = text }
+        override fun stop() = Unit
+        override fun pause() = Unit
+        override fun resume() = Unit
+        override fun skipNext() = Unit
+        override fun fastForward(ms: Long) = Unit
+        override fun setSpeed(speed: Float) = Unit
+        override fun cleanup() = Unit
+        override fun enqueueText(text: String) = Unit
+        override suspend fun awaitCompletion() = Unit
+    }
 
     @Test fun eachBubbleHasAvatarAndLongPressWorksAcrossMaterialsAndRoles() {
         var role by mutableStateOf(MessageRole.USER)

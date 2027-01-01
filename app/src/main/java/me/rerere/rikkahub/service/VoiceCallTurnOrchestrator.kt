@@ -362,6 +362,7 @@ internal class VoiceCallTurnOrchestrator(
                             entry,
                             queuedSpeechReplyText(host.conversation().value.currentMessages, entry.id)
                                 .ifBlank { finalText },
+                            streaming = false,
                         )
                         onGenerationDone(entry)
                     }
@@ -464,19 +465,20 @@ internal class VoiceCallTurnOrchestrator(
                 ) return@collect
 
                 val entry = activeVoiceMessage ?: return@collect
-                val currentText = queuedSpeechReplyText(conv.currentMessages, entry.id)
-                if (currentText.isNotBlank()) publishVoiceReply(entry, currentText)
+                if (entry.reply.isCompleted) return@collect
+                val currentText = queuedSpeechReplyText(conv.currentMessages, entry.id, streaming = true)
+                if (currentText.isNotBlank()) publishVoiceReply(entry, currentText, streaming = true)
             }
         }
     }
 
-    private fun publishVoiceReply(entry: QueuedMessage, currentText: String) {
+    private fun publishVoiceReply(entry: QueuedMessage, currentText: String, streaming: Boolean) {
         if (activeVoiceMessage !== entry || host.uiState.value.status !in
             setOf(VoiceCallStatus.Processing, VoiceCallStatus.Speaking)
         ) return
         // 防御：任何协议标签都不允许进入气泡/字幕/TTS。
         val text = VideoGiftProtocol.strip(currentText)
-        host.uiState.update { it.copy(assistantText = SpeechMarkup.transcript(text, streaming = true)) }
+        host.uiState.update { it.copy(assistantText = SpeechMarkup.transcript(text, streaming)) }
         host.callTranscript.record(
             "assistant:" + entry.id,
             "assistant",
@@ -484,6 +486,7 @@ internal class VoiceCallTurnOrchestrator(
                 it.id == host.conversation().value.assistantId
             }?.name?.ifBlank { "对方" } ?: "对方",
             text,
+            streaming = streaming,
         )
         host.videoCoordinator?.onAssistantText(text)
         host.currentTts?.let { tts ->

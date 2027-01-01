@@ -5,6 +5,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SpeechMarkupTest {
+    @Test fun `only a streaming preview hides a possible ElevenLabs tag at the end`() {
+        for (suffix in listOf("[", "[s", "[sad", "[slow", "[sig", "[exc", "[pause", "[rus", "[whisp")) {
+            val raw = "log $suffix"
+            assertEquals("log ", SpeechMarkup.transcript(raw, streaming = true))
+            assertEquals(raw, SpeechMarkup.transcript(raw))
+            assertFalse(SpeechMarkup.hasControls(raw))
+        }
+    }
+
     @Test fun `ElevenLabs instructions are audible but not visible and normal brackets survive`() {
         val raw = "[Whispers]晚安[short pause]呀[laughs]。"
         assertEquals("晚安呀。", SpeechMarkup.transcript(raw))
@@ -95,6 +104,13 @@ class SpeechMarkupTest {
         val mixedCut = SpeechMarkup.streamPrefixLength(mixed)
         assertTrue(mixedCut > "你好。".length)
         assertTrue(mixed.take(mixedCut).endsWith("，"))
+    }
+
+    @Test fun `ElevenLabs directions do not make a short clause speak early or shift raw offsets`() {
+        assertEquals(0, SpeechMarkup.streamPrefixLength("[short pause]嗯，"))
+        assertEquals("好。".length, SpeechMarkup.streamPrefixLength("好。[whispers]嗯，"))
+        val clause = "[short pause]我今天走了很长很长的一段路，"
+        assertEquals(clause.length, SpeechMarkup.streamPrefixLength(clause + "[sad]好，"))
     }
 
     @Test fun `streaming never splits inside markup`() {

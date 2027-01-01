@@ -8,6 +8,7 @@ package me.rerere.rikkahub.ui.components.message
 
 import me.rerere.rikkahub.data.ai.transformers.interactionTranscript
 import me.rerere.rikkahub.data.ai.transformers.speechTranscript
+import me.rerere.rikkahub.data.service.withoutPrivateMemoCards
 import me.rerere.rikkahub.data.interaction.withoutVideoCallTranscriptText
 import me.rerere.rikkahub.data.interaction.withoutJumpControl
 import me.rerere.rikkahub.utils.quotedBubbleSelection
@@ -106,7 +107,9 @@ fun ChatMessage(
 ) {
     val sourceMessage = node.messages[node.selectIndex]
     // Also cover messages saved by older versions, without rewriting history or user input.
-    val spoken = remember(sourceMessage, loading) { speechTranscript(sourceMessage, streaming = loading) }
+    val spoken = remember(sourceMessage, loading) {
+        speechTranscript(sourceMessage.withoutPrivateMemoCards(), streaming = loading)
+    }
     val renderedMessage = interactionTranscript(spoken, streaming = loading).withoutJumpControl().let { original ->
         if (original.role == MessageRole.USER && original.parts.any {
                 it is UIMessagePart.Text && it.text.startsWith("\u2063[orange-watch-auto]")
@@ -201,7 +204,7 @@ fun ChatMessage(
             }
             if (message.role == MessageRole.USER && !everyday) {
                 Column(Modifier.align(Alignment.End).padding(top = 4.dp)) {
-                    InteractionMessageActions(sourceMessage, node, readOnly, model, onUpdate, onRegenerate,
+                    InteractionMessageActions(spoken, node, readOnly, model, onUpdate, onRegenerate,
                         onEdit, onDelete, onShare, onFork, isFavorite, onToggleFavorite)
                 }
             }
@@ -368,7 +371,7 @@ fun ChatMessage(
             ) {
                 ChatMessageActionButtons(
                     readOnly = readOnly,
-                    message = sourceMessage,
+                    message = spoken,
                     onRegenerate = onRegenerate,
                     node = node,
                     onUpdate = onUpdate,
@@ -431,7 +434,7 @@ fun ChatMessage(
                     Column {
                         ChatMessageActionButtons(
                             readOnly = readOnly,
-                            message = sourceMessage,
+                            message = spoken,
                             node = node,
                             onUpdate = onUpdate,
                             onRegenerate = { showActionsSheet = false; onRegenerate() },

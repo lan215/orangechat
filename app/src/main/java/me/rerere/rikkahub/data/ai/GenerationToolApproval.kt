@@ -101,6 +101,15 @@ internal suspend fun executeGenerationToolBatch(
     return results
 }
 
+/** Receipt replay must accept the same argument format as the original tool execution. */
+internal fun String.normalizedGenerationToolInput(): String = trim()
+    .removePrefix("```json")
+    .removePrefix("```JSON")
+    .removePrefix("```")
+    .removeSuffix("```")
+    .trim()
+    .ifBlank { "{}" }
+
 private suspend fun executeGenerationTool(
     call: UIMessagePart.Tool,
     definitions: List<Tool>,
@@ -123,14 +132,8 @@ private suspend fun executeGenerationTool(
             ),
         ).withExecutionCheckpoint("stale_schema")
     }
-    val cleanedInput = call.input.trim()
-        .removePrefix("```json")
-        .removePrefix("```JSON")
-        .removePrefix("```")
-        .removeSuffix("```")
-        .trim()
     val args = try {
-        json.parseToJsonElement(cleanedInput.ifBlank { "{}" })
+        json.parseToJsonElement(call.input.normalizedGenerationToolInput())
     } catch (error: Exception) {
         return call.copy(output = toolError(json, "Invalid tool arguments JSON for ${call.toolName}: ${error.message}"))
             .withExecutionCheckpoint("invalid")

@@ -19,9 +19,10 @@ internal fun miniMaxRequestBody(setting: TTSProviderSetting.MiniMax, request: TT
     val emotion = request.style.emotion ?: setting.emotion
     val allowedEmotion = emotion in setOf("happy", "sad", "angry", "fearful", "disgusted", "surprised", "calm") ||
         is26 && emotion in setOf("fluent", "whisper")
+    val words = SpeechMarkup.withoutElevenLabsTags(request.text)
     return buildJsonObject {
         put("model", model)
-        put("text", if (knownModel) SpeechMarkup.miniMaxText(request.text, is28) else SpeechMarkup.plainText(request.text))
+        put("text", if (knownModel) SpeechMarkup.miniMaxText(words, is28) else SpeechMarkup.plainText(words))
         put("stream", true)
         put("output_format", "hex")
         put("stream_options", buildJsonObject { put("exclude_aggregated_audio", true) })

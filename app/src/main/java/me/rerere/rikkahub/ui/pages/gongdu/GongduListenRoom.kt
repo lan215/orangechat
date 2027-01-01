@@ -54,6 +54,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
@@ -239,10 +240,13 @@ fun GongduListenRoom(conversationId: String, onNavigateBack: () -> Unit, onShare
                                     message = listOf("我的听歌手记", notes.notes, notes.feeling).filter(String::isNotBlank).joinToString("\n"))) } })
                             else -> ListenConnection(config, conversationId, assistantId, busy, account, login, loginMessage,
                                 onSave = { url, token -> action { repo.saveConfiguration(url, token); account = repo.account(); login = null; notify("音乐服务已连接") } },
-                                onAuthorize = { enabled -> assistantId?.let {
+                                onAuthorize = { enabled -> assistantId?.let { id ->
                                     // Consent must remain revocable while an unrelated network operation is running.
-                                    try { repo.authorize(conversationId, it, enabled) }
-                                    catch (error: Exception) { message = error.message ?: "陪听授权未能更改"; messageIsError = true }
+                                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                        try { repo.authorize(conversationId, id, enabled) }
+                                        catch (cancelled: CancellationException) { throw cancelled }
+                                        catch (error: Exception) { message = error.message ?: "陪听授权未能更改"; messageIsError = true }
+                                    }
                                 } },
                                 onAccount = { action { account = repo.account() } },
                                 onLogin = { action { login = repo.loginStart(); loginMessage = "用网易云音乐扫一扫，或截图后从相册识别" } },

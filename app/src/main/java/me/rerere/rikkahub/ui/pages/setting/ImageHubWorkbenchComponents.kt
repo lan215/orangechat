@@ -59,6 +59,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -193,7 +194,10 @@ internal fun GeneratedImageDeleteDialog(
             }
         },
         confirmButton = {
-            TextButton(enabled = !busy && refs != null, onClick = { refs?.let(onDelete) }) { Text("删除") }
+            val enabled = !busy && refs != null
+            TextButton(enabled = enabled, onClick = { refs?.let(onDelete) }) {
+                Text("删除", color = if (enabled) MaterialTheme.colorScheme.error else Color.Unspecified)
+            }
         },
         dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("取消") } },
     )
@@ -908,9 +912,11 @@ internal fun WorkbenchDetails(
     var editDescription by remember(shared?.id) { mutableStateOf<String?>(null) }
     var confirming by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
-    var original by remember(shared) { mutableStateOf<ByteArray?>(null) }
-    var problem by remember(shared) { mutableStateOf(shared?.problem) }
-    LaunchedEffect(shared) {
+    // Metadata changes from recognition don't change the original image.
+    val previewKey = shared?.let { Triple(it.id, it.digest, it.effectiveState) }
+    var original by remember(previewKey) { mutableStateOf<ByteArray?>(null) }
+    var problem by remember(previewKey) { mutableStateOf(shared?.problem) }
+    LaunchedEffect(previewKey) {
         if (shared != null && shared.isAvailable) {
             try {
                 original = service.resolveOriginal(shared.id).bytes

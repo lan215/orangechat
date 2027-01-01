@@ -10,8 +10,10 @@ import android.app.Application
 import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -19,13 +21,16 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.room.Room
 import com.dokar.sonner.rememberToasterState
 import kotlinx.coroutines.CompletableDeferred
@@ -214,13 +219,19 @@ class SettingFilesPageImageHubTest {
     fun generatedDeletionWaitsForSuccessfulCheckIncludingAfterRetry() {
         val first = CompletableDeferred<Int>()
         val retry = CompletableDeferred<Int>()
+        val colors = lightColorScheme()
+        val busy = mutableStateOf(false)
         var checks = 0
         var confirmed: Int? = null
+        fun deleteColor() = mutableListOf<TextLayoutResult>().also { results ->
+            compose.onNodeWithText("删除", useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+        }.single().layoutInput.style.color
         compose.setContent {
-            MaterialTheme {
+            MaterialTheme(colorScheme = colors) {
                 GeneratedImageDeleteDialog(
                     targets = setOf("photo.png"),
-                    busy = false,
+                    busy = busy.value,
                     countRefs = { if (++checks == 1) first.await() else retry.await() },
                     onDelete = { confirmed = it },
                     onDismiss = {},
@@ -229,6 +240,8 @@ class SettingFilesPageImageHubTest {
         }
         compose.onNodeWithText("正在检查共享引用…").assertExists()
         compose.onNodeWithText("删除").assertIsNotEnabled()
+        val disabledColor = deleteColor()
+        assertFalse(disabledColor == colors.error)
         first.completeExceptionally(IllegalStateException("query failed"))
         awaitText("重试")
         compose.onNodeWithText("删除").assertIsNotEnabled()
@@ -238,6 +251,11 @@ class SettingFilesPageImageHubTest {
         assertNull(confirmed)
         retry.complete(2)
         awaitText("其中有 2 条“跟随原图”的已共享引用会失效，已独立保存的副本不受影响。")
+        assertEquals(colors.error, deleteColor())
+        compose.runOnIdle { busy.value = true }
+        compose.onNodeWithText("删除").assertIsNotEnabled()
+        assertEquals(disabledColor, deleteColor())
+        compose.runOnIdle { busy.value = false }
         compose.onNodeWithText("删除").assertIsEnabled().performClick()
         assertEquals(2, confirmed)
     }
@@ -252,17 +270,40 @@ class SettingFilesPageImageHubTest {
         tap("photo.png")
         sheetTap("编辑名称和描述")
         compose.onNodeWithText("图片名称").performScrollTo().performTextReplacement("我的草稿")
+        awaitText("状态　可用")
+        val preview = compose.onNodeWithContentDescription("原图预览").fetchSemanticsNode().id
         runBlocking { hub.applyAutoNamingResult(ref.id, "识图名称", "识图描述") }
         compose.waitUntil(10_000) {
             compose.onAllNodes(hasSetTextAction() and hasText("识图描述")).fetchSemanticsNodes().size == 1
         }
         compose.onNodeWithText("我的草稿").assertExists()
+        // Replacing the preview, even for a single frame, gives it a different semantics node.
+        assertEquals(preview, compose.onNodeWithContentDescription("原图预览").fetchSemanticsNode().id)
         sheetTap("保存修改")
         awaitText("编辑名称和描述")
         val saved = runBlocking { requireNotNull(hub.getSharedItem(ref.id)) }
         assertEquals("我的草稿", saved.displayName)
         assertEquals("识图描述", saved.description)
         assertTrue(saved.userEdited)
+    }
+
+    @Test
+    fun openPreviewIsRemovedWhenItsGeneratedSourceBecomesUnavailable() {
+        val source = files.getImagesDir().resolve("preview.png").apply { writeBytes(png) }
+        runBlocking { hub.publishFromGeneratedFile(source.name) }
+        show()
+        tap("已共享")
+        awaitText(source.name)
+        tap(source.name)
+        awaitText("状态　可用")
+        compose.onNodeWithContentDescription("原图预览").assertExists()
+
+        runBlocking { assertEquals(1, hub.deleteGeneratedImages(setOf(source.name), expectedRefCount = 1)) }
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithContentDescription("原图预览").fetchSemanticsNodes().isEmpty()
+        }
+        compose.onNodeWithText("保存原图").assertDoesNotExist()
+        compose.onNodeWithText("移出共享").assertExists()
     }
 
     @Test

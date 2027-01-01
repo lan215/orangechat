@@ -5,8 +5,10 @@ import android.os.Looper
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -33,6 +35,8 @@ import me.rerere.ai.ui.UIMessageChoice
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.data.ai.executionCheckpointState
+import me.rerere.rikkahub.data.ai.transformers.speechText
+import me.rerere.rikkahub.data.ai.withExecutionCheckpoint
 import me.rerere.rikkahub.data.ai.tools.loading.AssistantToolLoadingConfig
 import me.rerere.rikkahub.data.ai.tools.loading.ToolLoadScope
 import me.rerere.rikkahub.data.ai.tools.loading.ToolLoadSession
@@ -41,6 +45,7 @@ import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.listen.ListenRepository
+import me.rerere.rikkahub.data.listen.ListenSearchCheckpoint
 import me.rerere.rikkahub.data.listen.ListenTurnCatalog
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
@@ -70,6 +75,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
 import java.security.Security
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.uuid.Uuid
 
 @RunWith(RobolectricTestRunner::class)
@@ -90,6 +97,7 @@ class ChatServiceSessionCacheTest {
     private val cid = conversation.id.toString()
     private val aid = assistant.id.toString()
     private val scripted = ArrayDeque<UIMessage>()
+    private var onSearch: () -> Unit = {}
     private val provider = object : Provider<ProviderSetting> {
         override suspend fun listModels(providerSetting: ProviderSetting): List<Model> = emptyList()
         override suspend fun generateText(
@@ -129,6 +137,7 @@ class ChatServiceSessionCacheTest {
                 single<ListenRepository> {
                     ListenRepository(app, OkHttpClient.Builder().addInterceptor { chain ->
                         check(chain.request().url.encodedPath.endsWith("/search"))
+                        onSearch()
                         okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1)
                             .code(200).message("fixture")
                             .body("""{"ok":true,"songs":[{"id":"321","title":"sample","artist":"test"}]}""".toResponseBody())
@@ -227,21 +236,103 @@ class ChatServiceSessionCacheTest {
     }
 
     @Test
+    fun revokingDuringSearchRejectsTheReplyAfterRegrant() = runBlocking {
+        val settings = configureListen()
+        val listen = GlobalContext.get().get<ListenRepository>()
+        val catalog = ListenTurnCatalog(aid, cid)
+        val search = chat.buildAvailableToolCandidates(
+            settings, assistant, conversation.id, conversation, false, listenCatalog = catalog,
+        ).single { it.tool.name == "music_tool" }.tool
+        val entered = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
+        onSearch = {
+            entered.complete(Unit)
+            check(release.await(10, TimeUnit.SECONDS))
+        }
+        val result = async(Dispatchers.Default) {
+            search.execute(Json.parseToJsonElement("""{"action":"search","query":"sample"}""")).toString()
+        }
+        try {
+            withTimeout(10_000) { entered.await() }
+            listen.authorize(cid, aid, false)
+            listen.authorize(cid, aid, true)
+        } finally { release.countDown() }
+        assertTrue(result.await().contains("error"))
+        assertTrue(catalog.checkpoint() == null)
+        assertTrue(catalog.find("321") == null)
+    }
+
+    @Test
     fun pendingDynamicMusicToolSurvivesSessionEvictionAndRoomReload() = runBlocking {
+        approveMusicAfterEviction("""{"action":"search","query":"sample"}""")
+    }
+
+    @Test
+    fun fencedMusicSearchSurvivesSessionEvictionAndRoomReload() = runBlocking {
+        approveMusicAfterEviction("```json\n" + """{"action":"search","query":"sample"}""" + "\n```")
+    }
+
+    @Test
+    fun restoreAllowsExtraSearchFieldsButStillRequiresApprovalEvidenceAndTheOriginalGrant() = runBlocking {
+        configureListen()
+        val listen = GlobalContext.get().get<ListenRepository>()
+        val grant = requireNotNull(listen.searchGrantVersion(cid, aid))
+        val checkpoint = ListenSearchCheckpoint(grant, listOf("321"))
+        fun restored(input: String, state: String = "completed"): ListenTurnCatalog {
+            val result = """{"songs":[{"id":"321","title":"sample","artist":"test","future_field":{"value":1}},
+                {"id":"322","title":"unknown","artist":"test"}],"future":true}"""
+            val call = UIMessagePart.Tool("search", "music_tool", input, output = listOf(UIMessagePart.Text(result)))
+                .withExecutionCheckpoint(state)
+            val data = listOf(UIMessage.user("q"), UIMessage(role = MessageRole.ASSISTANT, parts = listOf(call)))
+            return ListenTurnCatalog(aid, cid).apply { restore(checkpoint, data) }
+        }
+        val raw = """{"action":"search","query":"sample"}"""
+        for (text in listOf(raw, "```JSON\n$raw\n```", "```\n$raw\n```")) {
+            val catalog = restored(text)
+            assertEquals("sample", catalog.find("321")?.title)
+            assertTrue(catalog.find("322") == null)
+        }
+        assertTrue(restored(raw, "failed").find("321") == null)
+        assertTrue(restored("""{"action":"share"}""").find("321") == null)
+        listen.authorize(cid, aid, false)
+        listen.authorize(cid, aid, true)
+        assertTrue(restored(raw).find("321") == null)
+    }
+
+    @Test
+    fun completedAnswerPreservesLiteralBracketSuffixWhenSavedAfterPreview() = runBlocking {
+        configureListen()
+        val raw = "[whispers]日志示例[sad"
+        scripted += UIMessage.assistant(raw)
+        val id = conversation.id
+        chat.addConversationReference(id)
+        try {
+            chat.initializeConversation(id)
+            waitForIdle(chat.sendMessage(id, listOf(UIMessagePart.Text("show log"))))
+            val saved = repository.getConversationById(id)!!.currentMessages.last()
+            assertEquals("日志示例[sad", saved.toText())
+            assertEquals(raw, saved.speechText())
+        } finally {
+            chat.removeConversationReference(id)
+        }
+    }
+
+    private suspend fun waitForIdle(job: Job?) = withTimeout(20_000) {
+        while (job?.isCompleted == false || chat.getOrCreateSession(conversation.id).getJob()?.isCompleted == false) {
+            shadowOf(Looper.getMainLooper()).idle()
+            delay(20)
+        }
+    }
+
+    private suspend fun approveMusicAfterEviction(searchArgs: String) {
         configureListen()
         fun request(id: String, name: String, args: String) = UIMessage(
             role = MessageRole.ASSISTANT, parts = listOf(UIMessagePart.Tool(id, name, args)),
         )
         scripted += request("load", "load_tools", """{"tools":["music_tool"]}""")
-        scripted += request("search", "music_tool", """{"action":"search","query":"sample"}""")
+        scripted += request("search", "music_tool", searchArgs)
         scripted += request("share", "music_tool", """{"action":"share","song_id":"321"}""")
         val id = conversation.id
-        suspend fun waitForIdle(job: Job?) = withTimeout(20_000) {
-            while (job?.isCompleted == false || chat.getOrCreateSession(id).getJob()?.isCompleted == false) {
-                shadowOf(Looper.getMainLooper()).idle()
-                delay(20)
-            }
-        }
         chat.addConversationReference(id)
         chat.initializeConversation(id)
         waitForIdle(chat.sendMessage(id, listOf(UIMessagePart.Text("share sample"))))

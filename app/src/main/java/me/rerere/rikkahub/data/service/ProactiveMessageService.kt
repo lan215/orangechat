@@ -1162,7 +1162,7 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                                     alwaysRespond = latestProactiveSetting.alwaysRespond,
                                 )
                                 // Parse contact/notes first. Only the spoken words go to notifications and state.
-                                val replyText = SpeechMarkup.transcript(contact.message)
+                                val replyText = SpeechMarkup.transcript(contact.message).trim()
                                 val mayContact = triggerSource == "manual" ||
                                     proactiveState.followUpCount < latestProactiveSetting.maxFollowUpMessages.coerceIn(1, 8)
                                 val decision = limitProactiveContact(contact, mayContact && replyText.isNotBlank())

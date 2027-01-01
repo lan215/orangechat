@@ -6,6 +6,9 @@ import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.core.MessageRole
 import me.rerere.rikkahub.data.ai.withExecutionCheckpoint
+import me.rerere.rikkahub.ui.components.message.MessagePartBlock
+import me.rerere.rikkahub.ui.components.message.ThinkingStep
+import me.rerere.rikkahub.ui.components.message.groupMessageParts
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -65,7 +68,7 @@ class ProactiveActivityTest {
             runMessageIds = runIds,
             finalMessage = finalTurn,
             replyText = "到了。",
-            postcardImages = listOf(UIMessagePart.Image("file:///postcard.png")),
+            postcardImages = listOf(ProactivePostcard(call1, UIMessagePart.Image("file:///postcard.png"))),
         )
         assertEquals(listOf("call-1", "call-2"), merged.getTools().map { it.toolCallId })
         assertEquals("到了。", merged.toText().trim())
@@ -168,6 +171,21 @@ class ProactiveActivityTest {
         assertFalse(serialized.contains("privatePlanMarker"))
         assertFalse(serialized.contains("proactive_memo"))
         assertTrue(request.last().toText().contains(walk.toolName))
+    }
+
+    @Test fun olderChatBubblesHideMemoCardsAndKeepOrdinaryToolSteps() {
+        val memo = UIMessagePart.Tool("memo", "proactive_memo", """{"title":"privateMarker"}""",
+            output = listOf(UIMessagePart.Text("privateReceipt"))).withExecutionCheckpoint("completed")
+        val ordinary = UIMessagePart.Tool("trip", "explore", "{}",
+            output = listOf(UIMessagePart.Text("海鸥"))).withExecutionCheckpoint("completed")
+        val text = UIMessagePart.Text("回来了")
+        val stored = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(memo, ordinary, text))
+        val visible = stored.withoutPrivateMemoCards()
+        assertEquals(listOf(ordinary, text), visible.parts)
+        val steps = visible.parts.groupMessageParts().filterIsInstance<MessagePartBlock.ThinkingBlock>().single().steps
+        assertEquals(listOf(ThinkingStep.ToolStep(ordinary)), steps)
+        assertTrue(stored.copy(parts = listOf(memo)).withoutPrivateMemoCards().parts.isEmpty())
+        assertEquals(listOf(memo, ordinary, text), stored.parts)
     }
 
     @Test fun `claimed history stays at original turn without reinjecting at new turn`() {

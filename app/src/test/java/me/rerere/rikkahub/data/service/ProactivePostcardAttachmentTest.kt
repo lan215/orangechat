@@ -12,7 +12,9 @@ import me.rerere.rikkahub.data.datastore.ProactiveMessageSetting
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.ui.components.message.MessagePartBlock
+import me.rerere.rikkahub.ui.components.message.ThinkingStep
 import me.rerere.rikkahub.ui.components.message.groupMessageParts
+import me.rerere.rikkahub.ui.components.message.singleDisplayedToolImage
 import org.junit.Assert.*
 import org.junit.Test
 import kotlin.uuid.Uuid
@@ -50,12 +52,52 @@ class ProactivePostcardAttachmentTest {
         )
     }
 
-    private fun displayedImages(message: UIMessage) = message.parts.groupMessageParts().mapNotNull {
-        when (it) {
-            is MessagePartBlock.ToolImageBlock -> it.image
-            is MessagePartBlock.ContentBlock -> it.part as? UIMessagePart.Image
-            else -> null
+    private fun displayedImages(message: UIMessage) = message.parts.groupMessageParts().flatMap { block ->
+        when (block) {
+            is MessagePartBlock.ToolImageBlock -> listOf(block.image)
+            is MessagePartBlock.ContentBlock -> listOfNotNull(block.part as? UIMessagePart.Image)
+            // Standard chat shows the remaining tool thumbnails as well as standalone images.
+            is MessagePartBlock.ThinkingBlock -> block.steps.filterIsInstance<ThinkingStep.ToolStep>()
+                .map { it.tool }.filter { it.singleDisplayedToolImage() == null }
+                .flatMap { it.output.filterIsInstance<UIMessagePart.Image>() }
+            else -> emptyList()
         }
+    }
+
+    @Test fun multipleSharedPostcardsAppearOnceIncludingStandardToolThumbnails() {
+        for (size in 2..4) {
+            val cards = (1..size).map { UIMessagePart.Image("file:///app/cache/card-$it.png") }
+            val message = publish(receipt(output = listOf(UIMessagePart.Text("海边")) + cards))
+            assertEquals(cards, displayedImages(message))
+            assertEquals(cards, message.parts.filterIsInstance<UIMessagePart.Image>())
+        }
+    }
+
+    @Test fun sameUrlOnAnotherServerCannotStealTheAuthorizedReceipt() {
+        val other = receipt(server = Uuid.random(), output = listOf(UIMessagePart.Text("未授权回执"), postcard))
+            .getTools().single().copy(toolCallId = "other")
+        val allowed = receipt(output = listOf(UIMessagePart.Text("已授权回执"), postcard)).getTools().single()
+        for (first in listOf(other, other.copy(toolCallId = allowed.toolCallId))) {
+            val message = publish(UIMessage(role = MessageRole.ASSISTANT, parts = listOf(first, allowed)))
+            assertEquals(listOf(allowed), message.getTools())
+            assertEquals(listOf(postcard), displayedImages(message))
+        }
+    }
+
+    @Test fun multipleReceiptsKeepSelectedOrderAndOnlyTheirAuthorizedText() {
+        val more = UIMessagePart.Image("file:///app/cache/second.png")
+        val first = receipt(output = listOf(postcard)).getTools().single().copy(
+            toolName = ToolNaming.legacyMcpToolNames(serverId, "get_postcard_image").first(),
+        )
+        val second = receipt(output = listOf(UIMessagePart.Text("第二张"), postcard, more))
+            .getTools().single().copy(toolCallId = "second")
+        val revoked = second.copy(
+            toolName = ToolNaming.buildMcpToolName(Uuid.random(), "get_postcard_image"),
+            output = listOf(UIMessagePart.Text("不应展示"), more),
+        )
+        val merged = publish(UIMessage(role = MessageRole.ASSISTANT, parts = listOf(first, revoked, second)))
+        assertEquals(listOf(postcard, more), displayedImages(merged))
+        assertEquals(listOf(second.copy(output = listOf(UIMessagePart.Text("第二张")))), merged.getTools())
     }
 
     @Test fun unsharedOrRevokedPostcardsNeverAppearViaToolCards() {
@@ -87,7 +129,7 @@ class ProactivePostcardAttachmentTest {
     @Test fun `explicit contact shares already returned postcard with control markers removed`() {
         assertEquals("把海边这张寄给你。", decision.message)
         assertTrue(decision.sharePostcard)
-        assertEquals(listOf(postcard), images(listOf(receipt(output = listOf(postcard, postcard)))))
+        assertEquals(listOf(postcard), images(listOf(receipt(output = listOf(postcard, postcard)))).map { it.image })
     }
 
     @Test fun `silence missing body legacy contact and contact cap cannot share`() {

@@ -491,7 +491,7 @@ class ProactiveMessageServiceIntegrationTest {
         val notifications = shadowOf(app.getSystemService(android.app.NotificationManager::class.java))
         val target = installTargets(1).single()
         enableWakeupTools(target)
-        val delivery = "[whispers]晚安[short pause]啦[[voice emotion=happy]]。[[/voice]]"
+        val delivery = "[whispers] 晚安[short pause]啦[[voice emotion=happy]]。[[/voice]]"
         provider.respond = { _, _ -> UIMessage.assistant("[CONTACT] $delivery\n[NOTE:记得喝水]") }
         trigger()
         awaitCondition("new contact") {

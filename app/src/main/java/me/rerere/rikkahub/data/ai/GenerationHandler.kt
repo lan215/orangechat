@@ -282,6 +282,7 @@ class GenerationHandler(
                             videoDirectives = videoDirectives, requestToken = requestToken,
                         ))
                         emit(GenerationChunk.Messages(reactionTurn.markPending(messages.visualTransforms(
+                            streamingPreview = true,
                             transformers = outputTransformers,
                             context = context,
                             model = model,

@@ -56,6 +56,12 @@ internal fun proactiveRunToolDetails(messages: List<UIMessage>, runIds: Set<kotl
 
 private fun UIMessagePart.isPrivateMemoCard() = this is UIMessagePart.Tool && toolName == PROACTIVE_MEMO_TOOL
 
+/** Older builds saved private tool receipts in chat. Keep the stored message intact. */
+internal fun UIMessage.withoutPrivateMemoCards(): UIMessage {
+    if (role != MessageRole.ASSISTANT || parts.none { it.isPrivateMemoCard() }) return this
+    return copy(parts = parts.filterNot { it.isPrivateMemoCard() })
+}
+
 /**
  * Merge every assistant turn produced during this proactive wake into one chat message,
  * preserving reasoning and shareable tool cards (inputs + outputs) in chronological order so
@@ -66,7 +72,7 @@ internal fun buildProactivePublishedMessage(
     runMessageIds: Set<kotlin.uuid.Uuid>,
     finalMessage: UIMessage,
     replyText: String,
-    postcardImages: List<UIMessagePart.Image> = emptyList(),
+    postcardImages: List<ProactivePostcard> = emptyList(),
 ): UIMessage {
     val orderedById = linkedMapOf<kotlin.uuid.Uuid, UIMessage>()
     finalMessages.forEach { msg ->
@@ -80,12 +86,12 @@ internal fun buildProactivePublishedMessage(
 
     val mergedParts = mutableListOf<UIMessagePart>()
     val seenToolCallIds = hashSetOf<String>()
-    val remainingPostcardUrls = postcardImages.mapTo(hashSetOf()) { it.url }
 
     fun appendToolIfNew(tool: UIMessagePart.Tool) {
         if (!tool.isExecuted || tool.isPrivateMemoCard()) return
+        val published = tool.forPublishedPostcards(postcardImages) ?: return
         if (tool.toolCallId.isBlank() || seenToolCallIds.add(tool.toolCallId)) {
-            tool.forPublishedPostcards(remainingPostcardUrls)?.let { mergedParts += it }
+            mergedParts += published
         }
     }
 
@@ -145,7 +151,7 @@ internal fun buildProactivePublishedMessage(
             else -> Unit
         }
     }
-    postcardImages.forEach { img ->
+    postcardImages.forEach { (_, img) ->
         if (img.url.isNotBlank() && displayedImageUrls.add(img.url)) {
             mergedParts += img
         }
@@ -156,7 +162,7 @@ internal fun buildProactivePublishedMessage(
     return speechTranscript(finalMessage.copy(
         parts = mergedParts,
         annotations = mergedAnnotations,
-    ))
+    ), trim = true)
 }
 
 /**
@@ -278,12 +284,7 @@ private fun ProactiveActivity.forChatPrompt(): ProactiveActivity? {
 internal fun injectProactiveActivities(
     messages: List<UIMessage>, records: List<ProactiveActivity>, pendingUserId: String?,
 ): List<UIMessage> = messages.map { message ->
-    // Older builds persisted private cards. Omit them on the wire without rewriting saved chats.
-    if (message.role == MessageRole.ASSISTANT) {
-        if (message.parts.none { it.isPrivateMemoCard() }) return@map message
-        return@map message.copy(parts = message.parts.filterNot { it.isPrivateMemoCard() })
-    }
-    if (message.role != MessageRole.USER) return@map message
+    if (message.role != MessageRole.USER) return@map message.withoutPrivateMemoCards()
     val matching = records.filter {
         it.claimedByUserId == message.id.toString() ||
             (it.claimedByUserId == null && pendingUserId == message.id.toString() &&

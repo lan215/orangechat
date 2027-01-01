@@ -83,20 +83,19 @@ object SpeechMarkup {
     /** Display text only. Never use this as the input to a speech provider. */
     fun transcript(text: String, streaming: Boolean = false): String {
         val words = withoutElevenLabsTags(plainText(text))
+        if (!streaming) return words
         val start = words.lastIndexOf('[')
         if (start >= 0 && words.length - start <= longestElevenTag) {
             val tail = words.substring(start + 1)
-            if ((streaming || tail.length >= 3) && elevenLabsTags.any { it.startsWith(tail, ignoreCase = true) }) {
+            if (elevenLabsTags.any { it.startsWith(tail, ignoreCase = true) }) {
                 return words.take(start)
             }
         }
-        if (streaming) {
-            if (words.endsWith('<')) return words.dropLast(1)
-            val open = words.lastIndexOf('(')
-            if (open >= 0 && words.length - open <= longestInterjection) {
-                val tail = words.substring(open + 1)
-                if (interjections.any { it.startsWith(tail, ignoreCase = true) }) return words.take(open)
-            }
+        if (words.endsWith('<')) return words.dropLast(1)
+        val open = words.lastIndexOf('(')
+        if (open >= 0 && words.length - open <= longestInterjection) {
+            val tail = words.substring(open + 1)
+            if (interjections.any { it.startsWith(tail, ignoreCase = true) }) return words.take(open)
         }
         return words
     }
@@ -196,7 +195,9 @@ object SpeechMarkup {
         var i = result
         while (i < text.length) {
             if (text[i] in "，,、；;：:" && !insideMarkup(text, i)) {
-                if (text.substring(result, i).trim().length >= softMin) result = i + 1
+                // Measure the words without ElevenLabs tags, but enqueue a slice of the raw text.
+                val clause = text.substring(result, i)
+                if (withoutElevenLabsTags(clause).trim().length >= softMin) result = i + 1
             }
             i++
         }

@@ -94,7 +94,9 @@ internal class ProactiveRunArchive(
     }
 
     fun recordTool(runId: String, call: UIMessagePart.Tool) = synchronized(lock) {
-        if (!isCurrentGeneration()) return@synchronized
+        // MemoStore keeps private notes and ActivityStore keeps the settings-page evidence.
+        // Duplicating them here would evict unrelated receipts from the shared history budget.
+        if (!isCurrentGeneration() || call.toolName == PROACTIVE_MEMO_TOOL) return@synchronized
         checkId(runId)
         require(call.toolCallId.isNotBlank() && call.toolCallId.length <= 500) { "Invalid tool call ID" }
         require(call.toolName.length <= 500) { "Invalid tool name" }

@@ -39,6 +39,8 @@ class TransformerContext(
      * 只有“有效 call epoch + 这个 token”才允许执行。非通话请求拿不到 token。
      */
     val requestToken: String? = null,
+    /** Only for a transient preview. The final output also goes through visualTransforms. */
+    val streamingPreview: Boolean = false,
 )
 
 interface MessageTransformer {
@@ -120,12 +122,14 @@ suspend fun List<UIMessage>.visualTransforms(
     conversationId: String? = null,
     videoDirectives: VideoCallDirectiveSession? = null,
     requestToken: String? = null,
+    streamingPreview: Boolean = false,
 ): List<UIMessage> {
     val ctx = TransformerContext(
         context, model, assistant, settings,
         conversationId = conversationId,
         videoDirectives = videoDirectives,
         requestToken = requestToken,
+        streamingPreview = streamingPreview,
     )
     return transformers.fold(this) { acc, transformer ->
         if (transformer is OutputMessageTransformer) {
