@@ -7,6 +7,9 @@
 package me.rerere.rikkahub.service
 
 import me.rerere.rikkahub.data.files.attachmentReferenceGuard
+import me.rerere.rikkahub.data.files.AttachmentValidator
+import me.rerere.rikkahub.data.files.localAttachmentFile
+import me.rerere.rikkahub.data.ai.transformers.VoiceMessageTransformer
 
 import me.rerere.rikkahub.diagnostics.TaskWatchdog
 
@@ -89,6 +92,7 @@ import me.rerere.rikkahub.data.ai.transformers.WorkspaceReminderTransformer
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.video.withoutHistoricalCameraImages
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.getAssistantById
 import me.rerere.rikkahub.data.datastore.getCurrentAssistant
 import me.rerere.rikkahub.data.video.VideoCallRuntime
@@ -557,6 +561,31 @@ class ChatService(
             }
         } ?: return
         submitMessage(conversationId, emptyList(), existingMessageId = message.id)
+    }
+
+    // Only chat imports and the recorder's own files can become user media in group requests.
+    internal fun groupMediaAvailable(part: UIMessagePart, validator: AttachmentValidator): Boolean = runCatching {
+        val attachment = when (part) {
+            is UIMessagePart.VoiceMessage -> UIMessagePart.Audio(part.url)
+            else -> part
+        }
+        val url = when (attachment) {
+            is UIMessagePart.Image -> attachment.url
+            is UIMessagePart.Audio -> attachment.url
+            else -> return false
+        }
+        val file = localAttachmentFile(url)?.canonicalFile ?: return false
+        val recording = attachment is UIMessagePart.Audio && file.parentFile == context.filesDir.resolve("voice_messages").canonicalFile
+        (recording || filesManager.isManagedChatFile(url)) && validator.isValid(attachment)
+    }.getOrDefault(false)
+
+    internal suspend fun adaptGroupVoices(
+        projected: List<UIMessage>, actor: Assistant, model: me.rerere.ai.provider.Model, settings: Settings,
+    ): List<UIMessage> {
+        if (projected.none { msg -> msg.parts.any { it is UIMessagePart.Audio || it is UIMessagePart.VoiceMessage } }) return projected
+        return VoiceMessageTransformer.transform(
+            me.rerere.rikkahub.data.ai.transformers.TransformerContext(context, model, actor, settings), projected,
+        )
     }
 
     internal val interactionSettings get() = settingsStore
@@ -1074,6 +1103,26 @@ class ChatService(
             barrier.close()
         }
         job.start()
+    }
+
+    // Claim before starting, so a second tap or a proactive trigger cannot form a backlog.
+    internal fun continueGroup(shown: Conversation, room: Assistant) {
+        val session = sessions[shown.id] ?: return
+        val group = settingsStore.settingsFlow.value.getAssistantById(shown.assistantId) ?: return
+        // ChatVM overlays conversation model fields; use the actual card for every identity check.
+        if (group.id != room.id || group.groupMembers != room.groupMembers || group.groupEpochs != room.groupEpochs ||
+            !canContinueGroup(group, shown)) return
+        val job = appScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                completeGroupTurn(session, group, null, settingsStore, providerManager, usageRecorder,
+                    enableTools = true, collector = extraInfoInjectionCollector, manualContinuation = shown)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                addError(e, shown.id, title = "群聊续聊")
+            }
+        }
+        if (session.tryClaimGeneration(job)) job.start() else job.cancel()
     }
 
     // ---- 处理工具调用审批 ----

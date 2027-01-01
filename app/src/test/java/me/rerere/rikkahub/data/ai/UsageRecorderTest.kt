@@ -36,6 +36,22 @@ class UsageRecorderTest {
     private val messages = listOf(UIMessage.user("private request body"))
     private val tag = UsageTag(UsageSource.PROACTIVE, Uuid.random(), Uuid.random())
 
+    @Test fun groupReportsOncePerRequestAcrossStreamAndToolContinuation() = runBlocking {
+        withFixture { fixture ->
+            val summary = me.rerere.rikkahub.service.GroupReplyUsage()
+            val chat = tag.copy(source = UsageSource.CHAT)
+            val final = TokenUsage(20, 5, 8, 25)
+            val stream = FakeProvider(listOf(chunk(TokenUsage(promptTokens = 20)), chunk(final), chunk(final)))
+            fixture.recorder.wrapWithReport(stream, chat, summary::record).streamText(setting, messages, params).toList()
+            assertEquals(final, summary.result())
+            val second = FakeProvider(listOf(chunk(TokenUsage(30, 6, 7, 39))))
+            fixture.recorder.wrapWithReport(second, chat, summary::record).generateText(setting, messages, params)
+            fixture.awaitWrites()
+            assertEquals(2, fixture.records.size)
+            assertEquals(TokenUsage(50, 11, 15, 64), summary.result())
+        }
+    }
+
     @Test
     fun `cumulative partial snapshots write one row and preserve delegate stream and identity`() = runBlocking {
         withFixture { fixture ->

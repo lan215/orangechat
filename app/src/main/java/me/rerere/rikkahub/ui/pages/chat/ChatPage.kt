@@ -15,7 +15,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.ui.text.TextRange
 import me.rerere.rikkahub.service.mentionRoster
-import me.rerere.rikkahub.service.mentionedMembers
+import me.rerere.rikkahub.service.GROUP_INPUT_HELP
+import me.rerere.rikkahub.service.groupInputMentions
+import me.rerere.rikkahub.service.canContinueGroup
+import me.rerere.rikkahub.service.isGroupInput
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -339,15 +342,37 @@ private fun ChatPageContent(
     }
     val reactions by vm.reactions.collectAsStateWithLifecycle()
     val messageQueue by vm.messageQueue.collectAsStateWithLifecycle()
+    val canContinue = remember(room, conversation) { canContinueGroup(room, conversation) }
     val reactionPresets = remember(setting.customReactionPresets, setting.reactionUsageCounts) {
         effectiveChatReactionPresets(setting.customReactionPresets, setting.reactionUsageCounts)
     }
     val scope = rememberCoroutineScope()
     val toaster = LocalToaster.current
+    fun canSendGroup(parts: List<UIMessagePart>, needsReply: Boolean): Boolean {
+        val members = room?.groupMembers ?: return true
+        if (!isGroupInput(parts)) {
+            toaster.show(GROUP_INPUT_HELP, type = ToastType.Warning)
+            return false
+        }
+        if (!needsReply) return true
+        val selected = groupInputMentions(me.rerere.ai.core.MessageRole.USER, parts, roster)
+        val unavailable = selected.ifEmpty { members }.mapNotNull { id ->
+            val actor = setting.getAssistantById(id)
+            if (actor == null || actor.groupMembers != null) "已失效角色"
+            else if (setting.getChatModelForAssistant(id) == null) actor.name.ifBlank { "默认助手" } else null
+        }
+        if (unavailable.isNotEmpty() || members.size < 2) {
+            toaster.show("请检查群成员及模型：${unavailable.joinToString()}", type = ToastType.Error)
+            return false
+        }
+        return true
+    }
     val density = LocalDensity.current
     var previewMode by rememberSaveable { mutableStateOf(false) }
     var showConversationSettings by rememberSaveable(conversation.id) { mutableStateOf(false) }
-    if (showConversationSettings) {
+    if (showConversationSettings && room != null) {
+        GroupLimitsDialog(conversation, vm::updateGroupLimits) { showConversationSettings = false }
+    } else if (showConversationSettings) {
         ConversationSettingsDialog(
             conversation = conversation,
             assistant = setting.getAssistantById(conversation.assistantId) ?: setting.getCurrentAssistant(),
@@ -492,23 +517,8 @@ private fun ChatPageContent(
                                     vm.updateSettings(setting, setting.copy(enableWebSearch = it))
                                 },
                                 onSendClick = {
-                                    if (group != null && inputState.getContents().any { it !is UIMessagePart.Text }) {
-                                        toaster.show("群聊输入暂时只支持文字消息", type = ToastType.Warning)
-                                        return@ChatInput
-                                    }
-                                    if (group != null && !inputState.isEditing()) {
-                                        val selected = mentionedMembers(inputState.textContent.text.toString(), roster)
-                                        val unavailable = selected.ifEmpty { group }.mapNotNull { member ->
-                                            val actor = setting.getAssistantById(member)
-                                            if (actor == null || actor.groupMembers != null) "已失效角色"
-                                            else if (setting.getChatModelForAssistant(member) == null)
-                                                actor.name.ifBlank { "默认助手" } else null
-                                        }
-                                        if (unavailable.isNotEmpty() || group.size < 2) {
-                                            toaster.show("请检查群成员及模型：${unavailable.joinToString()} ", type = ToastType.Error)
-                                            return@ChatInput
-                                        }
-                                    }
+                                    val parts = inputState.getContents()
+                                    if (!canSendGroup(parts, needsReply = !inputState.isEditing())) return@ChatInput
                                     if (group == null && currentChatModel == null) {
                                         toaster.show("请先选择模型", type = ToastType.Error)
                                         return@ChatInput
@@ -519,11 +529,11 @@ private fun ChatPageContent(
                                             return@ChatInput
                                         }
                                         vm.handleMessageEdit(
-                                            parts = inputState.getContents(),
+                                            parts = parts,
                                             messageId = inputState.editingMessage!!,
                                         )
                                     } else {
-                                        if (!vm.handleMessageSend(inputState.getContents())) {
+                                        if (!vm.handleMessageSend(parts)) {
                                             toaster.show("消息未发送，输入内容已保留，请稍后重试", type = ToastType.Error)
                                             return@ChatInput
                                         }
@@ -534,15 +544,15 @@ private fun ChatPageContent(
                                     inputState.clearInput()
                                 },
                                 onStickerSend = { imageUri ->
-                                    if (group != null) {
-                                        toaster.show("群聊输入暂时只支持文字消息", type = ToastType.Warning)
-                                        return@ChatInput
-                                    }
-                                    if (currentChatModel == null) {
+                                    val sticker = UIMessagePart.Image(imageUri, metadata = if (group == null) null else
+                                        kotlinx.serialization.json.JsonObject(mapOf("group_sticker" to kotlinx.serialization.json.JsonPrimitive(true))))
+                                    val parts = listOf(sticker)
+                                    if (!canSendGroup(parts, needsReply = true)) return@ChatInput
+                                    if (group == null && currentChatModel == null) {
                                         toaster.show("请先选择模型", type = ToastType.Error)
                                         return@ChatInput
                                     }
-                                    if (!vm.handleMessageSend(listOf(UIMessagePart.Image(imageUri)))) {
+                                    if (!vm.handleMessageSend(parts)) {
                                         toaster.show("表情包未能发送，请稍后重试", type = ToastType.Error)
                                         return@ChatInput
                                     }
@@ -551,33 +561,36 @@ private fun ChatPageContent(
                                     }
                                 },
                                 onVoiceMessage = { url, duration, transcript, sendAudio ->
-                                    if (group != null) {
-                                        toaster.show("群聊输入暂时只支持文字消息", type = ToastType.Warning)
-                                        return@ChatInput
-                                    }
-                                    if (currentChatModel == null) {
+                                    if (group == null && currentChatModel == null) {
                                         toaster.show("请先选择模型", type = ToastType.Error)
                                         return@ChatInput
                                     }
-                                    vm.handleMessageSend(
-                                        listOf(recordedVoicePart(url, duration, transcript, sendAudio))
-                                    )
+                                    val voice = if (group != null) UIMessagePart.VoiceMessage(url, duration, transcript)
+                                        else recordedVoicePart(url, duration, transcript, sendAudio)
+                                    val parts = listOf(voice)
+                                    if (!canSendGroup(parts, needsReply = true)) return@ChatInput
+                                    if (!vm.handleMessageSend(parts)) {
+                                        toaster.show("语音未能发送，请稍后重试", type = ToastType.Error)
+                                        return@ChatInput
+                                    }
                                     scope.launch {
                                         chatListState.requestScrollToItem(conversation.currentMessages.size + 5)
                                     }
                                 },
                                 onLongSendClick = {
+                                    val parts = inputState.getContents()
+                                    if (!canSendGroup(parts, needsReply = false)) return@ChatInput
                                     if (inputState.isEditing()) {
                                         if (loadingJob != null) {
                                             toaster.show("请先停止当前回复，再保存历史消息的编辑", type = ToastType.Warning)
                                             return@ChatInput
                                         }
                                         vm.handleMessageEdit(
-                                            parts = inputState.getContents(),
+                                            parts = parts,
                                             messageId = inputState.editingMessage!!,
                                         )
                                     } else {
-                                        if (!vm.handleMessageSend(content = inputState.getContents(), answer = false)) {
+                                        if (!vm.handleMessageSend(content = parts, answer = false)) {
                                             toaster.show("消息未发送，输入内容已保留，请稍后重试", type = ToastType.Error)
                                             return@ChatInput
                                         }
@@ -620,6 +633,10 @@ private fun ChatPageContent(
                         onReact = vm::toggleReaction,
                         onAvatarInteraction = vm::interactWithAvatar,
                         onMentionMember = if (room != null && !inputState.isEditing()) { id -> insertMention(id) } else null,
+                        onContinueGroup = if (room != null && canContinue && loadingJob == null &&
+                            messageQueue.messages.isEmpty() && !inputState.isEditing()) {
+                            { vm.continueGroup(conversation, room) }
+                        } else null,
                         state = chatListState,
                         loading = loadingJob != null,
                         processingStatus = processingStatus,

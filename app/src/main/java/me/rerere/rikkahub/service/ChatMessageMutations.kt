@@ -50,6 +50,7 @@ internal class ChatMessageMutations(
             currentConversation.requireEditableMessage(messageId)
             val settings = settingsStore.settingsFlow.first()
             val assistant = settings.getAssistantOf(currentConversation)
+            if (assistant.groupMembers != null) require(isGroupInput(parts)) { GROUP_INPUT_HELP }
             val processedParts = preprocessUserInputParts(parts, assistant)
             session.withStateLock {
                 val latestConversation = session.state.value

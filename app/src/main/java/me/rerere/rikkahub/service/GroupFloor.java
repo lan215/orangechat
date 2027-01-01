@@ -5,7 +5,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Random;
 
-/** A single user message owns this floor. Only member indexes enter it; no prompts or tools. */
+/** A single user turn or continuation owns this floor. Only member indexes enter it; no prompts or tools. */
 final class GroupFloor {
     private final List<Integer> order = new ArrayList<>();
     private final int limit, attemptLimit;
@@ -93,6 +93,16 @@ final class GroupFloor {
         attemptLimit = !free || retry ? order.size() : limit + order.size();
     }
 
+    private boolean continuation;
+
+    // Shuffle/rotate once, then avoid opening with the previous speaker. No old mention or planner.
+    static GroupFloor continuation(int size, String mode, int lastSpeaker, boolean free, int maximum, Random rng) {
+        GroupFloor floor = new GroupFloor(size, mode, lastSpeaker, -1, -1, free, true, maximum, rng);
+        if (floor.order.get(0) == lastSpeaker) Collections.rotate(floor.order, -1);
+        floor.continuation = true;
+        return floor;
+    }
+
     // An explicit @ list is one pass in mention order; no planning, silence or extra speakers.
     GroupFloor(int size, List<Integer> targets) {
         if (size < 2 || targets.isEmpty()) throw new IllegalArgumentException("Missing targets");
@@ -108,7 +118,7 @@ final class GroupFloor {
 
     int next(boolean queued) {
         if (pending >= 0) throw new IllegalStateException("Unfinished turn");
-        if (stopped || spoken >= limit || attempts >= attemptLimit) return -1;
+        if (stopped || (continuation && queued) || spoken >= limit || attempts >= attemptLimit) return -1;
         optional = firstPass >= order.size();
         if (optional && (queued || spoken == 0 || quiet >= order.size() - 1)) return -1;
         for (int n = 0; n < order.size(); n++) {

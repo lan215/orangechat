@@ -3,6 +3,9 @@ package me.rerere.rikkahub.ui.pages.chat
 import android.app.Application
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.unit.dp
+import me.rerere.rikkahub.ui.pages.assistant.GroupPromptDialog
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -12,6 +15,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.GroupContextLimits
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -28,6 +32,43 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ConversationSettingsDialogTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun continuePillKeepsATappableAreaAndDispatchesOneClick() {
+        var calls = 0
+        compose.setContent { MaterialTheme { GroupContinuePill { calls++ } } }
+        compose.onNodeWithText("让他们聊").assertHeightIsEqualTo(48.dp).performClick()
+        compose.runOnIdle { assertEquals(1, calls) }
+    }
+
+    @Test fun resettingContinuationLeavesCommonDraftUntouched() {
+        val group = Assistant(systemPrompt = "原场景", groupContinuationPrompt = "只聊星星")
+        var saved: Assistant? = null
+        compose.setContent { MaterialTheme { GroupPromptDialog(group, {}, { saved = it }) } }
+        compose.onNodeWithText("共同场景与规则（可选）").performTextReplacement("新场景")
+        compose.onNodeWithText("续聊提示词").performClick()
+        compose.onNodeWithText("恢复默认").performClick()
+        compose.onNodeWithText("保存").performClick()
+        compose.runOnIdle {
+            assertEquals("新场景", saved?.systemPrompt)
+            assertEquals("", saved?.groupContinuationPrompt)
+        }
+    }
+
+    @Test fun groupOnlyOffersThreeCapsAndValidatesInput() {
+        val chat = Conversation(assistantId = Assistant().id, messageNodes = emptyList())
+        var saved: GroupContextLimits? = null
+        compose.setContent { MaterialTheme { GroupLimitsDialog(chat, { saved = it }, {}) } }
+        compose.onNodeWithText("温度，留空使用接口默认").assertDoesNotExist()
+        compose.onNodeWithText("流式输出").assertDoesNotExist()
+        val messages = compose.onNodeWithText("最近消息（条）")
+        messages.performScrollTo().performTextReplacement("-1")
+        compose.onNodeWithText("保存").assertIsNotEnabled()
+        messages.performTextReplacement("30")
+        compose.onNodeWithText("最近图片（张，含工具回图）").performScrollTo().performTextReplacement("3")
+        compose.onNodeWithText("最近原音（条）").performScrollTo().performTextReplacement("1")
+        compose.onNodeWithText("保存").performClick()
+        compose.runOnIdle { assertEquals(GroupContextLimits(30, 3, 1), saved) }
+    }
 
     @Test fun `invalid input blocks save and corrected value preserves opening assistant snapshot`() {
         val assistant = Assistant(name = "Role", temperature = 0.5f, systemPrompt = "Keep role")

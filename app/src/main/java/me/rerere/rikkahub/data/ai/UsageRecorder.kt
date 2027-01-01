@@ -38,11 +38,17 @@ class UsageRecorder(
     private val scope: CoroutineScope,
     private val currentTimeMillis: () -> Long = System::currentTimeMillis,
 ) {
+    fun <T : ProviderSetting> wrap(provider: Provider<T>, tag: UsageTag): Provider<T> =
+        wrapWithReport(provider, tag, null)
+
+    // Deliver the final counters once per request, never one callback per streaming frame.
     @Suppress("UNCHECKED_CAST")
-    fun <T : ProviderSetting> wrap(provider: Provider<T>, tag: UsageTag): Provider<T> {
+    internal fun <T : ProviderSetting> wrapWithReport(
+        provider: Provider<T>, tag: UsageTag, onReport: ((TokenUsage?) -> Unit)?,
+    ): Provider<T> {
         // Retagging an already wrapped provider must not record the same request twice.
         val delegate = (provider as? RecordedProvider)?.unrecordedProvider as? Provider<T> ?: provider
-        return UsageRecordingProvider(delegate, tag)
+        return UsageRecordingProvider(delegate, tag, onReport)
     }
 
     private fun record(
@@ -83,6 +89,7 @@ class UsageRecorder(
     private inner class UsageRecordingProvider<T : ProviderSetting>(
         private val delegate: Provider<T>,
         private val tag: UsageTag,
+        private val onReport: ((TokenUsage?) -> Unit)?,
     ) : Provider<T> by delegate, RecordedProvider {
         override val unrecordedProvider: Provider<*> get() = delegate
 
@@ -104,6 +111,7 @@ class UsageRecorder(
                 throw error
             } finally {
                 record(startedAt, tag, providerSetting, params, usage, outcome)
+                if (outcome == "SUCCESS") onReport?.let { report -> runCatching { report(usage) } }
             }
         }
 
@@ -140,6 +148,7 @@ class UsageRecorder(
                 throw error
             } finally {
                 record(startedAt, tag, providerSetting, params, usage, outcome)
+                if (outcome == "SUCCESS") onReport?.let { report -> runCatching { report(usage) } }
             }
         }
     }

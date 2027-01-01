@@ -162,7 +162,7 @@ fun AssistantDetailPage(id: String) {
                             onClick = { panel = "prompt" },
                             leadingContent = { Icon(HugeIcons.Message02, null) },
                             headlineContent = { Text("群聊提示词") },
-                            supportingContent = { Text("共同场景与规则，不改动成员人设") },
+                            supportingContent = { Text("共同场景与规则、续聊提示词") },
                             trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                         )
                         item(

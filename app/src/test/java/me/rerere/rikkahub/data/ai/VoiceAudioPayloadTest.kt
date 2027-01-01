@@ -43,6 +43,34 @@ import java.io.File
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE, application = Application::class, shadows = [HostFileUriShadow::class])
 class VoiceAudioPayloadTest {
+    @Test fun sameRoomRecordingAdaptsWhenMembersUseDifferentAudioModes() = runBlocking {
+        val direct = Model(modelId = "gpt-audio")
+        val text = direct.copy(id = kotlin.uuid.Uuid.random(), audioInputMode = AudioInputMode.ASR)
+        val alice = Assistant(chatModelId = direct.id, maxContextVoices = 1)
+        val bob = Assistant(chatModelId = text.id)
+        val members = listOf(alice.id, bob.id)
+        val room = Assistant(groupMembers = members)
+        val settings = Settings.dummy().copy(assistants = listOf(alice, bob, room),
+            providers = listOf(ProviderSetting.OpenAI(models = listOf(direct, text))))
+        assertTrue(me.rerere.rikkahub.service.groupNeedsTranscript(members, settings))
+        assertFalse(me.rerere.rikkahub.service.groupNeedsTranscript(listOf(alice.id), settings))
+        val original = listOf("one", "two").map { value -> UIMessage.user("").copy(groupAudience = members,
+            parts = listOf(UIMessagePart.VoiceMessage("file:///upload/$value.wav", 900, "transcript-$value"))) }
+        suspend fun request(actor: Assistant, model: Model): List<UIMessage> {
+            val projected = me.rerere.rikkahub.service.groupHistory(original, room, actor)
+            return VoiceMessageTransformer.transform(TransformerContext(RuntimeEnvironment.getApplication(), model,
+                actor, settings), projected)
+        }
+        val left = request(alice, direct)
+        assertTrue(left.first().toText().contains("transcript-one"))
+        assertEquals("file:///upload/two.wav", left.last().parts.filterIsInstance<UIMessagePart.Audio>().single().url)
+        assertFalse(left.last().toText().contains("transcript-two"))
+        val right = request(bob, text)
+        assertTrue(right.last().toText().contains("transcript-two"))
+        assertTrue(right.flatMap { it.parts }.all { it is UIMessagePart.Text })
+        assertTrue(original.all { it.parts.single() is UIMessagePart.VoiceMessage })
+    }
+
     @Test fun routesGeminiThroughBothTransportsButRespectsAsrOverride() {
         val model = Model(modelId = "google/gemini-2.5-flash")
         assertTrue(model.supportsDirectAudio(ProviderSetting.Google()))

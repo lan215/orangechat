@@ -7,6 +7,10 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import me.rerere.ai.core.MessageRole
+import me.rerere.ai.core.TokenUsage
+import me.rerere.ai.ui.isEmptyInputMessage
+import me.rerere.ai.provider.supportsDirectAudio
+import me.rerere.rikkahub.data.files.AttachmentValidator
 import me.rerere.ai.ui.GroupReceipt
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.rikkahub.data.interaction.avatarInteraction
@@ -33,6 +37,9 @@ import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.datastore.getAssistantById
 import me.rerere.rikkahub.data.datastore.getChatModelForAssistant
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.continuationPrompt
+import me.rerere.rikkahub.data.model.groupContextLimits
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
@@ -44,6 +51,50 @@ import java.time.Instant
 import kotlin.uuid.Uuid
 
 internal fun Assistant.audience(): List<Uuid>? = groupMembers?.map { groupEpochs[it] ?: it }
+
+// Each speaker and each regeneration gets a fresh counter. Tool continuations count once;
+// the planning call is separate. Never present incomplete provider data as the price of a reply.
+internal class GroupReplyUsage {
+    private var complete = true
+    private var sum = TokenUsage()
+    fun record(value: TokenUsage?) {
+        if (value == null || (value.promptTokens <= 0 && value.completionTokens <= 0)) {
+            complete = false
+            return
+        }
+        sum = TokenUsage(
+            promptTokens = sum.promptTokens + value.promptTokens,
+            completionTokens = sum.completionTokens + value.completionTokens,
+            cachedTokens = sum.cachedTokens + value.cachedTokens,
+            totalTokens = sum.totalTokens + maxOf(value.totalTokens, value.promptTokens + value.completionTokens),
+        )
+    }
+    fun result(): TokenUsage? = sum.takeIf { complete && it.totalTokens > 0 }
+}
+
+internal const val GROUP_INPUT_HELP = "群聊支持文字、图片、表情包和语音，请检查消息或附件"
+internal fun isGroupInput(parts: List<UIMessagePart>): Boolean = !parts.isEmptyInputMessage() && parts.all {
+    when (it) {
+        is UIMessagePart.Text -> true
+        is UIMessagePart.Image -> it.url.isNotBlank()
+        is UIMessagePart.Audio -> it.url.isNotBlank()
+        is UIMessagePart.VoiceMessage -> it.url.isNotBlank()
+        else -> false
+    }
+}
+
+internal fun groupInputTitle(message: UIMessage): String = message.toText().trim().lineSequence().first().take(32).ifBlank {
+    when {
+        message.parts.any { it is UIMessagePart.Image && it.metadata?.get("group_sticker") == JsonPrimitive(true) } -> "[表情包]"
+        message.parts.any { it is UIMessagePart.Image } -> "[图片]"
+        else -> "[语音]"
+    }
+}
+
+internal fun groupNeedsTranscript(members: List<Uuid>, settings: Settings): Boolean = members.any { id ->
+    val model = settings.getChatModelForAssistant(id)
+    model == null || !model.supportsDirectAudio(model.findProvider(settings.providers))
+}
 
 // Use original roles, not groupHistory: a peer is represented as USER in a model request.
 internal fun groupGapHint(initial: List<UIMessage>, group: Assistant, actor: Assistant): String? {
@@ -70,20 +121,29 @@ internal fun groupGapHint(initial: List<UIMessage>, group: Assistant, actor: Ass
 internal fun groupHistory(
     history: List<UIMessage>, group: Assistant, actor: Assistant, vision: Boolean = false,
     inputId: Uuid? = null, hint: String? = null,
+    userMediaAvailable: (UIMessagePart) -> Boolean = { true },
 ): List<UIMessage> {
     require(actor.id in group.groupMembers.orEmpty() && actor.groupMembers == null)
     val epoch = group.groupEpochs[actor.id] ?: actor.id
-    val limit = actor.contextMessageSize.takeIf { it > 0 } ?: 30
+    val limit = actor.contextMessageSize.takeIf { it > 0 } ?: Int.MAX_VALUE
     var remaining = if (vision) (actor.maxContextImages.takeIf { it > 0 } ?: Int.MAX_VALUE) else 0
     return history.asReversed().asSequence().filter { epoch in it.groupAudience.orEmpty() }.mapNotNull { line ->
-        val parts = groupProjection(line, group, actor)
+        val parts = groupProjection(line, group, actor, userMediaAvailable = userMediaAvailable)
         if (parts.isEmpty()) return@mapNotNull null
         val mine = line.role == MessageRole.ASSISTANT && line.groupSpeaker == actor.id
         val text = parts.filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text }.trim()
         val images = parts.filterIsInstance<UIMessagePart.Image>().distinctBy { it.url }
         val included = images.takeLast(remaining)
         remaining -= included.size
-        val caption = if (included.size < images.size) "$text\n[图片未传入模型]" else text
+        val voices = parts.filter { it is UIMessagePart.VoiceMessage || it is UIMessagePart.Audio }
+        val sticker = line.role == MessageRole.USER && line.parts.any {
+            it is UIMessagePart.Image && it.metadata?.get("group_sticker") == JsonPrimitive(true)
+        }
+        val caption = when {
+            included.size < images.size && sticker -> "$text\n[表情包未传入模型，请勿猜测内容]"
+            included.size < images.size -> "$text\n[图片未传入模型]"
+            else -> text
+        }
         val msg = when {
             mine -> UIMessage.assistant(caption)
             line.role == MessageRole.USER && line.avatarInteraction() != null ->
@@ -91,11 +151,29 @@ internal fun groupHistory(
             line.role == MessageRole.USER -> UIMessage.user("[用户] $caption")
             else -> UIMessage.user("[群成员 · ${line.groupSpeakerName ?: "其他成员"}] $caption")
         }
+        val payload = msg.parts + included + voices
         // Only annotate a projected original user line, never another member or a stored message.
         if (line.role == MessageRole.USER && line.id == inputId && !hint.isNullOrBlank()) {
-            msg.copy(parts = msg.parts + included + extraInfoMessagePart("[本轮背景，非用户发言] $hint"))
-        } else msg.copy(parts = msg.parts + included)
+            msg.copy(parts = payload + extraInfoMessagePart("[本轮背景，非用户发言] $hint"))
+        } else msg.copy(parts = payload)
     }.take(limit).toList().asReversed().dropWhile { it.role == MessageRole.ASSISTANT }
+}
+
+// The plugin browser must not bring older images back into a capped conversation.
+internal fun groupAttachmentHistory(
+    visible: List<UIMessage>, group: Assistant, actor: Assistant,
+    availableMedia: (UIMessagePart) -> Boolean,
+): List<UIMessage> {
+    val epoch = group.groupEpochs[actor.id] ?: actor.id
+    var remaining = actor.maxContextImages.takeIf { it > 0 } ?: Int.MAX_VALUE
+    return visible.asReversed().asSequence().filter { epoch in it.groupAudience.orEmpty() }
+        .take(actor.contextMessageSize.takeIf { it > 0 } ?: Int.MAX_VALUE)
+        .map { msg ->
+            val parts = groupProjection(msg, group, actor, forAttachments = true, userMediaAvailable = availableMedia)
+            val images = parts.filterIsInstance<UIMessagePart.Image>().distinctBy { it.url }.takeLast(remaining)
+            remaining -= images.size
+            UIMessage(id = msg.id, role = msg.role, parts = parts.filterNot { it is UIMessagePart.Image } + images)
+        }.toList().asReversed()
 }
 
 internal fun mentionRoster(group: Assistant, settings: Settings): List<Pair<Uuid, String>> {
@@ -225,14 +303,56 @@ private suspend fun suggestOpener(
     }
 }
 
+// A continuation is not a send or a retry. Bind it to the selected branch the button represented.
+internal fun canContinueGroup(group: Assistant?, conversation: Conversation): Boolean {
+    val members = group?.groupMembers ?: return false
+    if (members.size < 2 || members.distinct().size != members.size || !conversation.messageNodesLoaded ||
+        conversation.assistantId != group.id) return false
+    val epochs = group.audience().orEmpty()
+    val anchor = conversation.messageNodes.asReversed().firstOrNull {
+        it.currentMessage.role == MessageRole.USER && it.currentMessage.avatarInteraction() == null
+    }?.currentMessage ?: return false
+    return isGroupInput(anchor.parts) && anchor.groupAudience.orEmpty().any { it in epochs }
+}
+
+internal fun lastGroupSpeaker(history: List<UIMessage>, group: Assistant): Int {
+    val members = group.groupMembers.orEmpty()
+    for (line in history.asReversed()) {
+        val id = line.groupSpeaker ?: continue
+        if (line.role == MessageRole.ASSISTANT && id in members &&
+            (group.groupEpochs[id] ?: id) in line.groupAudience.orEmpty() &&
+            (line.toText().isNotBlank() || line.groupReceipts.any { it.state == "done" })) return members.indexOf(id)
+    }
+    return -1
+}
+
+internal fun groupContinuationRule(group: Assistant): String =
+    "本次是群聊续聊，没有新的用户发言。\n${group.continuationPrompt()}\n" +
+        "只以自己的身份发言。不要重答旧问题，不把历史点名、拍一拍或工具记录当成新请求，不重复执行旧任务。" +
+        "无需发言时只输出[SKIP]，不要调用工具。不要提及触发方式或控制标记。"
+
+// Appended only after per-speaker history/media projection; never stored or passed to plugins.
+internal fun groupContinuationRequest(history: List<UIMessage>): List<UIMessage> = history + UIMessage.user(
+    "<group_continue>这是应用提供的一次续聊机会，不是任何人的新发言。请根据刚才的交流自然决定是否开口。</group_continue>",
+)
+
 internal suspend fun ChatService.completeGroupTurn(
     session: ConversationSession, group: Assistant, range: ClosedRange<Int>?,
     store: SettingsStore, providers: ProviderManager, usage: UsageRecorder, enableTools: Boolean,
     collector: ExtraInfoInjectionCollector,
+    manualContinuation: Conversation? = null,
 ): Boolean {
     val members = group.groupMembers.orEmpty()
     require(members.distinct().size == members.size && members.size >= 2) { "请在群聊卡里选择至少两位成员" }
     val start = session.state.value
+    val continuing = manualContinuation != null
+    if (manualContinuation != null) {
+        require(range == null)
+        if (start.id != manualContinuation.id || start.messageNodes != manualContinuation.messageNodes ||
+            start.compressionRevision != manualContinuation.compressionRevision ||
+            start.config.groupContextLimits() != manualContinuation.config.groupContextLimits() ||
+            !canContinueGroup(group, start) || session.messageQueue.hasPendingOrInFlight) return false
+    }
     val target = range?.let { start.messageNodes.getOrNull(it.endInclusive + 1) }
     val retry = target?.currentMessage?.groupSpeaker
     if (range != null) require(retry != null && retry in members) { "不能为已移出的成员重新生成" }
@@ -242,8 +362,10 @@ internal suspend fun ChatService.completeGroupTurn(
     }
     try {
         check(start.assistantId == group.id && available.getAssistantById(group.id) == group)
+        // Freeze these caps for the turn; never alter the speaker used for tools or identity checks.
+        val limits = start.config.groupContextLimits()
         val initial = start.messagesForGeneration(range)
-        val lastInput = initial.lastOrNull()?.takeIf { retry == null && it.role == MessageRole.USER }
+        val lastInput = initial.lastOrNull()?.takeIf { !continuing && retry == null && it.role == MessageRole.USER }
         val roster = mentionRoster(group, available)
         val pat = lastInput?.avatarInteraction()
         val patMember = pat?.let { event ->
@@ -255,10 +377,13 @@ internal suspend fun ChatService.completeGroupTurn(
         val targets = checkedMentionTargets(group, lastInput)
         val direct = patMember?.let { members.indexOf(it.id) } ?: GroupFloor.directAddress(raw, roster.map { it.second })
         val choice = if (targets.isNotEmpty()) -1 else if (direct >= 0) direct
-        else if (retry == null && group.groupPlannerId != null &&
+        else if (retry == null && raw.isNotBlank() && group.groupPlannerId != null &&
             initial.lastOrNull()?.role == MessageRole.USER &&
             initial.last().groupAudience.orEmpty().containsAll(group.audience().orEmpty())) {
-            suggestOpener(group, available, initial, session, providers, usage)
+            val plannerLimit = members.mapNotNull { member -> available.getAssistantById(member) }
+                .map { limits.forMember(it).contextMessageSize }.filter { it > 0 }.minOrNull()
+            val plannerHistory = if (plannerLimit != null) initial.takeLast(plannerLimit) else initial
+            suggestOpener(group, available, plannerHistory, session, providers, usage)
         } else -1
         currentCoroutineContext().ensureActive()
         check(session.state.value.currentMessages == start.currentMessages &&
@@ -268,10 +393,13 @@ internal suspend fun ChatService.completeGroupTurn(
             collector.groupSnapshot(store.settingsFlow.value.systemToolsSetting)
         }
         val lastOpener = if (group.groupOrder == "rotate") previousOpener(initial, group) else -1
-        val floor = if (targets.isNotEmpty()) GroupFloor(members.size, targets)
+        val floor = if (continuing) GroupFloor.continuation(members.size, group.groupOrder,
+            lastGroupSpeaker(initial, group), group.groupFreeReply, group.groupReplyLimit, java.util.Random())
+        else if (targets.isNotEmpty()) GroupFloor(members.size, targets)
         else GroupFloor(members.size, group.groupOrder, lastOpener, choice,
             retry?.let { members.indexOf(it) } ?: -1, group.groupFreeReply,
             group.groupAllowSilence, group.groupReplyLimit, java.util.Random())
+        var expected = start.currentMessages
         while (true) {
             currentCoroutineContext().ensureActive()
             val index = floor.next(session.messageQueue.state.value.messages.isNotEmpty())
@@ -289,24 +417,34 @@ internal suspend fun ChatService.completeGroupTurn(
                 continue
             }
             val previous = session.state.value
-            check(previous.assistantId == group.id)
-            val visible = previous.messagesForGeneration(range)
-            val lastUser = visible.lastOrNull { it.role == MessageRole.USER }
-            require(lastUser != null && lastUser.parts.all { it is UIMessagePart.Text } && lastUser.toText().isNotBlank()) {
-                "群聊输入暂时只支持文字消息"
+            if (continuing) check(previous.currentMessages == expected &&
+                previous.compressionRevision == start.compressionRevision) { "会话已变化，续聊已停止" }
+            else expected = previous.currentMessages
+            check(previous.assistantId == group.id && previous.config.groupContextLimits() == limits) {
+                "群聊或上下文设置已更改，请重新发送"
             }
-            val followUp = floor.isFollowUp()
+            val requestActor = limits.forMember(actor)
+            val visible = previous.messagesForGeneration(range)
+            val lastUser = if (continuing) null else visible.lastOrNull { it.role == MessageRole.USER }
+            if (!continuing) require(lastUser != null && isGroupInput(lastUser.parts)) { GROUP_INPUT_HELP }
+            val followUp = continuing || floor.isFollowUp()
             val device = snapshot.forRequest(live.systemToolsSetting, followUp)
-            val history = withContext(Dispatchers.Default) {
+            val validator = AttachmentValidator(forSending = true)
+            val availableMedia: (UIMessagePart) -> Boolean = { groupMediaAvailable(it, validator) }
+            val history = withContext(Dispatchers.IO) {
                 val gap = if (!followUp && lastInput != null) groupGapHint(initial, group, actor) else null
                 val hint = listOfNotNull(device, gap).joinToString("；")
-                groupHistory(visible, group, actor, Modality.IMAGE in model.inputModalities, lastInput?.id, hint)
+                val projected = groupHistory(visible, group, requestActor, Modality.IMAGE in model.inputModalities,
+                    lastInput?.id, hint, availableMedia)
+                adaptGroupVoices(projected, requestActor, model, live)
             }
-            if (history.isEmpty() || (group.groupEpochs[id] ?: id) !in lastUser.groupAudience.orEmpty()) {
+            if (history.isEmpty() || (lastUser != null && (group.groupEpochs[id] ?: id) !in lastUser.groupAudience.orEmpty())) {
                 floor.finish(false, false)
                 continue
             }
+            val requestHistory = if (continuing) groupContinuationRequest(history) else history
             val turnRule = when {
+                continuing -> groupContinuationRule(group)
                 targets.isNotEmpty() -> "用户在群里明确 @ 了你，请直接回答用户，不要跳过。"
                 patMember?.id == id && !floor.isFollowUp() -> "用户刚刚拍了拍你的头像，请自然回应用户。"
                 floor.isFollowUp() -> "这是自由接话机会。只在有新内容或需要回应上一位时接话，不重复、不代答，不要再次执行之前的任务。否则只输出[SKIP]，不要调用工具。"
@@ -322,14 +460,12 @@ internal suspend fun ChatService.completeGroupTurn(
             if (enableTools && !capable && !floor.isFollowUp()) {
                 addError(IllegalStateException("$label 的模型未开启工具调用，本轮仍可文字回复"), session.id)
             }
-            val epoch = group.groupEpochs[id] ?: id
-            val attachments = visible.asReversed().asSequence().filter { epoch in it.groupAudience.orEmpty() }
-                .take(actor.contextMessageSize.takeIf { it > 0 } ?: 30).toList().asReversed()
-                .map { msg -> UIMessage(id = msg.id, role = msg.role,
-                    parts = groupProjection(msg, group, actor, forAttachments = true)) }
+            val attachments = withContext(Dispatchers.IO) {
+                groupAttachmentHistory(visible, group, requestActor, availableMedia)
+            }
+            val replyUsage = GroupReplyUsage()
             val draft = UIMessage(role = MessageRole.ASSISTANT, parts = emptyList(), modelId = model.id,
                 groupSpeaker = id, groupSpeakerName = label, groupAudience = group.audience())
-            var expected = previous.currentMessages
             var records = emptyList<GroupReceipt>()
             fun validate() {
                 session.requireActive()
@@ -342,6 +478,8 @@ internal suspend fun ChatService.completeGroupTurn(
                     latest.compressionRevision == previous.compressionRevision) { "群聊或会话已变化，回复已停止" }
             }
             fun checkDeviceSettings() {
+                if (continuing && session.messageQueue.hasPendingOrInFlight) throw CancellationException("用户已插话")
+                check(session.state.value.config.groupContextLimits() == limits) { "群聊上下文设置已更改，请重新发送" }
                 // Check again before each model request, including tool continuations.
                 if (device != null) check(snapshot.forRequest(store.settingsFlow.value.systemToolsSetting, followUp) == device) {
                     "额外信息设置已更改，请重新发送"
@@ -351,13 +489,15 @@ internal suspend fun ChatService.completeGroupTurn(
                 session.withStateLock {
                     currentCoroutineContext().ensureActive()
                     validate()
+                    if (continuing && finalReply) checkDeviceSettings()
                     val latest = session.state.value
                     val reply = draft.copy(parts = parts, groupReceipts = receipts,
+                        usage = if (finalReply) replyUsage.result() else null,
                         finishedAt = if (finalReply) Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()) else null)
                     val destination = if (target == null) emptyMap() else mapOf(reply.id to target.id)
                     val updated = latest.updateCurrentMessages(listOf(reply), destination)
                     saveConversationLocked(session.id, updated.copy(updateAt = Instant.now(),
-                        title = latest.title.ifBlank { lastUser.toText().lineSequence().first().take(32) }))
+                        title = latest.title.ifBlank { lastUser?.let(::groupInputTitle).orEmpty() }))
                     expected = updated.currentMessages
                     records = receipts
                 }
@@ -366,9 +506,11 @@ internal suspend fun ChatService.completeGroupTurn(
             val output = try {
                 withTimeoutOrNull(600000L) {
                     withContext(Dispatchers.IO) {
-                        val api = usage.wrap(providers.getProviderByType(provider), UsageTag(UsageSource.CHAT, actor.id, session.id))
-                        generateGroupReply(session, group, actor, label, system, history, attachments, model, provider, api,
-                            enableTools && capable, retry != null, followUp, ::validate, ::checkDeviceSettings) { publish(emptyList(), it) }
+                        val api = usage.wrapWithReport(providers.getProviderByType(provider),
+                            UsageTag(UsageSource.CHAT, actor.id, session.id), replyUsage::record)
+                        generateGroupReply(session, group, actor, label, system, requestHistory, attachments, model, provider, api,
+                            enableTools && capable, retry != null, followUp, ::validate, ::checkDeviceSettings,
+                            continuing) { publish(emptyList(), it) }
                     }
                 }
             } catch (e: CancellationException) { throw e } catch (_: Exception) { null }

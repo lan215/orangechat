@@ -82,7 +82,17 @@ data class Assistant(
     val groupFreeReply: Boolean = false,
     val groupReplyLimit: Int = 4,
     val groupAllowSilence: Boolean = false,
+    // Empty follows the built-in text, including when reading an older card.
+    val groupContinuationPrompt: String = "",
 )
+
+internal const val DEFAULT_GROUP_CONTINUATION_PROMPT =
+    "顺着群里刚才的话自然聊下去。你可以直接接其他成员的话，说说自己的想法，" +
+        "也可以聊起感兴趣的新话题。不必每句话都围着用户转，也不用等用户接话。\n" +
+        "沿用平时的称呼和语气。需要时可以使用可用工具，没什么想说的也可以安静一会儿。"
+
+internal fun Assistant.continuationPrompt(): String =
+    groupContinuationPrompt.ifBlank { DEFAULT_GROUP_CONTINUATION_PROMPT }
  
 @Serializable
 data class QuickMessage(

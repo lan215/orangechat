@@ -84,6 +84,10 @@ class ChatVM(
     val reactions = chatInteractionRepository.observe(id)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    internal fun continueGroup(shown: Conversation, room: Assistant) {
+        if (shown.id == _conversationId) chatService.continueGroup(shown, room)
+    }
+
     fun interactWithAvatar(target: UIMessage) =
         chatService.sendAvatarInteraction(_conversationId, target)
 
@@ -282,6 +286,23 @@ class ChatVM(
                 // them here now persists to the assistant and reaches all its conversations immediately.
                 val requestFields = ConversationConfig().withAssistant(stored)
                 current.withAssistantEdit(previous.withConversation(requestFields), desired.withConversation(requestFields))
+            }
+        }
+    }
+
+    internal fun updateGroupLimits(limits: me.rerere.rikkahub.data.model.GroupContextLimits) {
+        val roomId = conversation.value.assistantId
+        viewModelScope.launch {
+            try {
+                chatService.updateConversationConfig(_conversationId) { current ->
+                    check(conversation.value.assistantId == roomId && settingsStore.settingsFlow.value
+                        .getAssistantById(roomId)?.groupMembers != null) { "群聊已变化，请重新打开设置" }
+                    limits.applyTo(current)
+                }
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                chatService.addError(error, _conversationId, title = "保存群聊会话设置失败")
             }
         }
     }

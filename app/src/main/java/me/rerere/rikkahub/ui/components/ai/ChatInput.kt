@@ -115,6 +115,10 @@ import me.rerere.asr.ASRState
 import me.rerere.asr.ASRStatus
 import me.rerere.ai.provider.supportsDirectAudio
 import me.rerere.rikkahub.data.datastore.findProvider
+import me.rerere.rikkahub.data.datastore.getSelectedASRProvider
+import me.rerere.rikkahub.service.groupNeedsTranscript
+import me.rerere.asr.ASRProviderSetting
+import me.rerere.asr.transcribeAudioFile
 import me.rerere.rikkahub.ui.hooks.DirectAudioRecorder
 import me.rerere.rikkahub.ui.hooks.completedRecordingAfter
 import androidx.compose.runtime.DisposableEffect
@@ -243,7 +247,29 @@ fun ChatInput(
     var recordingUsesAudio by remember(conversation.id) { mutableStateOf(false) }
     var previousRecordingPath by remember(conversation.id) { mutableStateOf<String?>(null) }
     val selectedModel = settings.getChatModelOf(conversation)
-    val wantsDirectAudio = selectedModel?.supportsDirectAudio(selectedModel.findProvider(settings.providers)) == true
+    // Group cards do not own a generation model. Keep one WAV even in mixed rooms.
+    val members = assistant.groupMembers
+    val wantsDirectAudio = members != null || selectedModel?.supportsDirectAudio(selectedModel.findProvider(settings.providers)) == true
+    val needsText = members != null && groupNeedsTranscript(members, settings)
+    val groupAsr = if (needsText) settings.getSelectedASRProvider()?.takeIf { provider ->
+        when (provider) {
+            is ASRProviderSetting.SiliconFlow -> provider.apiKey.isNotBlank() && provider.model.isNotBlank()
+            is ASRProviderSetting.OpenAIRealtime -> provider.apiKey.isNotBlank() && provider.model.isNotBlank()
+            is ASRProviderSetting.MiMo -> provider.apiKey.isNotBlank() && provider.model.isNotBlank()
+            is ASRProviderSetting.Volcengine -> false // realtime only
+        }
+    } else null
+    var allowGroupAsr by remember(conversation.id, assistant.groupEpochs, members, groupAsr) { mutableStateOf<Boolean?>(null) }
+    var confirmGroupAsr by remember(conversation.id, assistant.groupEpochs, members, groupAsr) { mutableStateOf(false) }
+    var transcribing by remember(conversation.id) { mutableStateOf(false) }
+    var recordingAsr by remember(conversation.id) { mutableStateOf<ASRProviderSetting?>(null) }
+    var recordingRoom by remember(conversation.id) { mutableStateOf<Assistant?>(null) }
+    val groupVoiceScope = rememberCoroutineScope()
+    val latestRoom by androidx.compose.runtime.rememberUpdatedState(assistant)
+    val latestConversationId by androidx.compose.runtime.rememberUpdatedState(conversation.id)
+    val latestAsr by androidx.compose.runtime.rememberUpdatedState(groupAsr)
+    val sendVoice by androidx.compose.runtime.rememberUpdatedState(onVoiceMessage)
+    val asrHttp = if (groupAsr != null) koinInject<okhttp3.OkHttpClient>() else null
     val asr = if (if (voiceMessageMode) recordingUsesAudio else wantsDirectAudio) directRecorder else transcription
     val asrState by asr.state.collectAsState()
     val voiceCallActiveId by VoiceCallService.activeConversationId.collectAsStateWithLifecycle()
@@ -257,6 +283,16 @@ fun ChatInput(
     PermissionManager(permissionState = asrPermission)
     var asrBaseText by remember { mutableStateOf("") }
     fun startVoiceRecording() {
+        if (transcribing || voiceMessageMode) return
+        if (groupAsr != null && allowGroupAsr == null) {
+            confirmGroupAsr = true
+            return
+        }
+        recordingRoom = if (members == null) null else assistant
+        recordingAsr = groupAsr?.takeIf { allowGroupAsr == true }
+        if (needsText && recordingAsr == null) {
+            toaster.show("没有转写，不能听原音的成员只会收到语音占位提示", type = ToastType.Normal)
+        }
         val recorder = if (wantsDirectAudio) directRecorder else transcription
         recordingUsesAudio = wantsDirectAudio
         previousRecordingPath = recorder.state.value.audioFilePath
@@ -267,6 +303,24 @@ fun ChatInput(
             voiceMessageMode = false
             toaster.show(message = error.message ?: "无法开始录音", type = ToastType.Error)
         }
+    }
+
+    if (confirmGroupAsr && groupAsr != null) {
+        me.rerere.rikkahub.ui.theme.AlertDialog(
+            onDismissRequest = { confirmGroupAsr = false },
+            title = { Text("部分成员需要语音转写") },
+            text = { Text("本次打开群聊期间，允许把新录音发给「${groupAsr.name}」转写吗？能听的成员仍接收原音。不会上传旧录音。") },
+            confirmButton = { TextButton(onClick = {
+                allowGroupAsr = true
+                confirmGroupAsr = false
+                startVoiceRecording()
+            }) { Text("转写并录音") } },
+            dismissButton = { TextButton(onClick = {
+                allowGroupAsr = false
+                confirmGroupAsr = false
+                startVoiceRecording()
+            }) { Text("仅录原音") } },
+        )
     }
 
     // Auto-start voice recording when entering from voice call notification
@@ -308,7 +362,41 @@ fun ChatInput(
         if (voiceMessageMode && path != null) {
             // Consume before sending; a stale Idle state from the previous recording must not be resent.
             voiceMessageMode = false
-            onVoiceMessage?.invoke(path, asrState.durationMs, asrState.transcript, recordingUsesAudio)
+            val duration = asrState.durationMs
+            val selectedAsr = recordingAsr
+            val originRoom = recordingRoom
+            recordingAsr = null
+            recordingRoom = null
+            if (originRoom != null && originRoom != assistant || originRoom == null && members != null) {
+                toaster.show("群聊已变化，录音未发送", type = ToastType.Warning)
+                return@LaunchedEffect
+            }
+            if (members != null && selectedAsr != null && selectedAsr == groupAsr && asrHttp != null) {
+                val origin = conversation.id
+                transcribing = true
+                groupVoiceScope.launch {
+                    try {
+                        if (latestConversationId != origin || latestRoom != originRoom || latestAsr != selectedAsr) return@launch
+                        val text = try {
+                            kotlinx.coroutines.withTimeoutOrNull(45_000L) {
+                                transcribeAudioFile(asrHttp, selectedAsr, File(path))
+                            }.orEmpty().trim()
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) { "" }
+                        if (latestConversationId != origin || latestRoom != originRoom || latestAsr != selectedAsr) {
+                            toaster.show("群聊或转写设置已变化，录音未发送", type = ToastType.Warning)
+                            return@launch
+                        }
+                        if (text.isBlank()) toaster.show("转写未成功，按原音发送", type = ToastType.Warning)
+                        sendVoice?.invoke(path, duration, text, true)
+                    } finally {
+                        transcribing = false
+                    }
+                }
+            } else {
+                onVoiceMessage?.invoke(path, duration, asrState.transcript, recordingUsesAudio)
+            }
         }
     }
 
@@ -804,8 +892,8 @@ fun ChatInput(
                             }
 
                             VoiceInputButton(
-                                state = asrState,
-                                directAudio = wantsDirectAudio,
+                                state = if (transcribing) asrState.copy(status = ASRStatus.Stopping) else asrState,
+                                directAudio = wantsDirectAudio && !transcribing,
                                 callActive = isVoiceCallActive,
                                 onUnavailable = { message ->
                                     toaster.show(message = message, type = ToastType.Normal)

@@ -243,6 +243,26 @@ private enum class ChatMultiSelectMode {
     DELETE_TOOL_CALLS,
 }
 
+// Keep the touch target taller than the visible pill. The whole row is not clickable.
+@Composable
+internal fun GroupContinuePill(onClick: () -> Unit) {
+    Box(
+        modifier = Modifier.height(48.dp)
+            .clip(RoundedCornerShape(50))
+            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        val colors = MaterialTheme.colorScheme
+        Text(
+            text = "让他们聊",
+            style = MaterialTheme.typography.labelMedium,
+            color = colors.onSurfaceVariant,
+            modifier = Modifier.background(colors.surfaceVariant.copy(alpha = 0.76f), RoundedCornerShape(50))
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+        )
+    }
+}
+
 @Composable
 fun ChatList(
     showCompressedHistory: Boolean = false,
@@ -281,6 +301,7 @@ fun ChatList(
     onReact: ((UIMessage, String, String) -> Unit)? = null,
     onAvatarInteraction: ((UIMessage) -> Unit)? = null,
     onMentionMember: ((Uuid) -> Unit)? = null,
+    onContinueGroup: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     fixedTopInset: Dp? = null,
 ) {
@@ -330,6 +351,7 @@ fun ChatList(
             onReact = onReact,
             onAvatarInteraction = onAvatarInteraction,
             onMentionMember = onMentionMember,
+            onContinueGroup = onContinueGroup,
         )
     }
 }
@@ -370,6 +392,7 @@ private fun ChatListNormal(
     onReact: ((UIMessage, String, String) -> Unit)? = null,
     onAvatarInteraction: ((UIMessage) -> Unit)? = null,
     onMentionMember: ((Uuid) -> Unit)? = null,
+    onContinueGroup: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val loadingState by rememberUpdatedState(loading)
@@ -721,6 +744,9 @@ private fun ChatListNormal(
                 }
             }
 
+            if (!loading && !selecting && onContinueGroup != null && assistant?.groupMembers != null && displayNodes.isNotEmpty()) {
+                item(key = "GroupContinue") { GroupContinuePill(onContinueGroup) }
+            }
             if (loading) {
                 item(LoadingIndicatorKey) {
                     Row(

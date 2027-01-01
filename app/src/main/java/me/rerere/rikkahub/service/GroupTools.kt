@@ -2,6 +2,10 @@ package me.rerere.rikkahub.service
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
@@ -162,7 +166,10 @@ internal fun groupSharedText(s: String): String {
 }
 
 // Captured visibility is a ceiling: changing a rule to public cannot unseal old receipts.
-internal fun groupProjection(line: UIMessage, card: Assistant, actor: Assistant, forAttachments: Boolean = false): List<UIMessagePart> {
+internal fun groupProjection(
+    line: UIMessage, card: Assistant, actor: Assistant, forAttachments: Boolean = false,
+    userMediaAvailable: (UIMessagePart) -> Boolean = { true },
+): List<UIMessagePart> {
     val epoch = card.groupEpochs[actor.id] ?: actor.id
     if (actor.id !in card.groupMembers.orEmpty() || epoch !in line.groupAudience.orEmpty()) return emptyList()
     if (line.role != MessageRole.USER && line.role != MessageRole.ASSISTANT) return emptyList()
@@ -197,7 +204,19 @@ internal fun groupProjection(line: UIMessage, card: Assistant, actor: Assistant,
     }
     for (part in line.parts) when (part) {
         is UIMessagePart.Text -> if (part.text.isNotBlank()) projected.add(UIMessagePart.Text(part.text))
-        is UIMessagePart.Image -> if (line.groupReceipts.isEmpty()) projected.add(UIMessagePart.Image(part.url))
+        is UIMessagePart.Image -> if (line.groupReceipts.isEmpty()) {
+            if (line.role != MessageRole.USER || userMediaAvailable(part)) projected.add(UIMessagePart.Image(part.url))
+            else if (!forAttachments) projected.add(UIMessagePart.Text("[图片不可用，请勿猜测内容]"))
+        }
+        // Only original user audio, never an assistant's tools, voice metadata or the plugin attachment list.
+        is UIMessagePart.VoiceMessage -> if (line.role == MessageRole.USER && !forAttachments) {
+            if (userMediaAvailable(part)) projected.add(UIMessagePart.VoiceMessage(part.url, part.duration, part.transcript))
+            else projected.add(UIMessagePart.Text(part.transcript.ifBlank { "[录音不可用且无转写，请勿猜测内容]" }))
+        }
+        is UIMessagePart.Audio -> if (line.role == MessageRole.USER && !forAttachments) {
+            if (userMediaAvailable(part)) projected.add(UIMessagePart.Audio(part.url))
+            else projected.add(UIMessagePart.Text("[音频不可用，请勿猜测内容]"))
+        }
         else -> Unit
     }
     return projected
@@ -279,11 +298,26 @@ internal fun groupPublicParts(text: String, images: List<UIMessagePart.Image>): 
     addAll(images.distinctBy { it.url }.map { UIMessagePart.Image(it.url) })
 }
 
+// Interrupt a model call or approval wait, not a tool already dispatched. In that case let
+// the receipt reach its checkpoint, then yield before the next call or visible reply.
+internal suspend fun <T> interruptOnGroupInput(queue: MessageQueue, block: suspend () -> T): T = coroutineScope {
+    val owner = currentCoroutineContext()[kotlinx.coroutines.Job]!!
+    val watch = launch(start = CoroutineStart.UNDISPATCHED) {
+        queue.state.first { it.messages.isNotEmpty() }
+        owner.cancel(CancellationException("用户已插话"))
+    }
+    try {
+        currentCoroutineContext().ensureActive()
+        block()
+    } finally { watch.cancel() }
+}
+
 internal suspend fun ChatService.generateGroupReply(
     session: ConversationSession, group: Assistant, actor: Assistant, label: String, system: String,
     history: List<UIMessage>, attachments: List<UIMessage>, model: Model, provider: ProviderSetting,
     api: Provider<ProviderSetting>, enabled: Boolean, retry: Boolean, followUp: Boolean, validate: () -> Unit,
     checkDeviceSettings: () -> Unit,
+    continuing: Boolean,
     checkpoint: suspend (List<GroupReceipt>) -> Unit,
 ): List<UIMessagePart> {
     val scope = interactionPlugins.groupImageScope(session.id.toString(), attachments)
@@ -292,6 +326,8 @@ internal suspend fun ChatService.generateGroupReply(
     val records = mutableListOf<GroupReceipt>()
     val sources = mutableMapOf<String, String?>()
     val guard = GroupCallGuard()
+    suspend fun <T> interruptible(block: suspend () -> T): T =
+        if (continuing) interruptOnGroupInput(session.messageQueue, block) else block()
     suspend fun checkTurn() {
         currentCoroutineContext().ensureActive()
         validate()
@@ -323,10 +359,10 @@ internal suspend fun ChatService.generateGroupReply(
                     listOf(UIMessage.system("$system\n此步只给出最终群聊回复，不再请求工具，不公开私密回执。")) + messages.drop(1)
                 } else messages
                 val params = buildAssistantGenerationParams(actor, model, provider, definitions, remoteThread)
-                // Never merge new tokens with an old public reply or with the previous tool batch.
+                // The per-speaker recorder sums completed requests. Do not sum cumulative stream chunks here.
                 // Recheck on transmission only: never discard an already executed tool's receipt.
                 checkDeviceSettings()
-                val turn = withTimeoutOrNull(120000L) {
+                val turn = withTimeoutOrNull(120000L) { interruptible {
                     generateModelTurn(api, provider, request, listOf(UIMessage(role = MessageRole.ASSISTANT, parts = emptyList())),
                         params, model, actor.streamOutput, false, { chunks ->
                             if (actor.streamOutput) {
@@ -337,7 +373,7 @@ internal suspend fun ChatService.generateGroupReply(
                                 }
                             }
                         }, updateIntervalMillis = 100L)
-                }?.singleOrNull() ?: error("模型未返回有效回复")
+                } }?.singleOrNull() ?: error("模型未返回有效回复")
                 checkTurn()
                 val calls = turn.getTools()
                 check(calls.size <= 12 && calls.all { !it.isExecuted && it.toolCallId.isNotBlank() } &&
@@ -351,6 +387,7 @@ internal suspend fun ChatService.generateGroupReply(
                         output = listOf(UIMessagePart.Text(reason)))
                 }
                 checkTurn()
+                if (continuing) checkDeviceSettings()
                 if (blocked || tool == null || tool.name != call.toolName) return@execute refuse("不可用，未执行")
                 val parsed = runCatching { JsonInstant.parseToJsonElement(call.input.ifBlank { "{}" }) as? JsonObject }
                     .getOrNull() ?: return@execute refuse("参数格式错误，未执行")
@@ -365,6 +402,7 @@ internal suspend fun ChatService.generateGroupReply(
                 if (confirm) {
                     val warning = when {
                         retry -> "重新生成可能重复之前的操作。\n"
+                        continuing -> "续聊中的工具请求，请注意是否重复。\n"
                         followUp -> "自由接话中的工具请求，请注意是否重复。\n"
                         else -> ""
                     }
@@ -378,7 +416,10 @@ internal suspend fun ChatService.generateGroupReply(
                         "action" -> "仅动作可见"
                         else -> "私密"
                     }
-                    if (!session.confirmGroupTool(label, "$warning$source · $display\n$share\n${tool.name}\n$args")) {
+                    val approved = interruptible {
+                        session.confirmGroupTool(label, "$warning$source · $display\n$share\n${tool.name}\n$args")
+                    }
+                    if (!approved) {
                         records.add(pending.copy(state = "denied"))
                         checkpoint(records.toList())
                         return@execute refuse("未获用户同意，未执行；请直接回复")
@@ -393,9 +434,11 @@ internal suspend fun ChatService.generateGroupReply(
                 }
                 checkTurn()
                 session.processingStatus.value = "$label 正在使用 $display…"
+                if (continuing) checkDeviceSettings()
                 records.add(pending)
                 checkpoint(records.toList())
                 checkTurn()
+                if (continuing) checkDeviceSettings()
                 val output = try {
                     current.execute(args)
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {

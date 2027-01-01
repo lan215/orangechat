@@ -12,6 +12,32 @@ import me.rerere.rikkahub.data.datastore.getAssistantById
 import me.rerere.rikkahub.data.datastore.getCurrentAssistant
 import kotlin.uuid.Uuid
 
+/** Per-window group caps. Zero means no extra room restriction. No member settings are written. */
+internal data class GroupContextLimits(val messages: Int = 0, val images: Int = 0, val voices: Int = 0) {
+    fun forMember(member: Assistant): Assistant {
+        fun cap(personal: Int, room: Int): Int = when {
+            room <= 0 -> personal.coerceAtLeast(0)
+            personal <= 0 -> room
+            else -> minOf(personal, room)
+        }
+        return member.copy(
+            contextMessageSize = cap(member.contextMessageSize, messages),
+            maxContextImages = cap(member.maxContextImages, images),
+            maxContextVoices = cap(member.maxContextVoices, voices),
+        )
+    }
+
+    fun applyTo(config: ConversationConfig) = config.copy(
+        contextMessageSize = messages, maxContextImages = images, maxContextVoices = voices,
+    )
+}
+
+internal fun ConversationConfig?.groupContextLimits() = GroupContextLimits(
+    this?.contextMessageSize?.coerceAtLeast(0) ?: 0,
+    this?.maxContextImages?.coerceAtLeast(0) ?: 0,
+    this?.maxContextVoices?.coerceAtLeast(0) ?: 0,
+)
+
 /** Frozen request controls; persona, memory and appearance continue to follow the assistant. */
 @Serializable
 /**

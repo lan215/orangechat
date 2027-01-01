@@ -24,8 +24,47 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.GroupContextLimits
+import me.rerere.rikkahub.data.model.groupContextLimits
 import me.rerere.rikkahub.ui.pages.assistant.detail.CustomBodies
 import me.rerere.rikkahub.ui.pages.assistant.detail.CustomHeaders
+
+@Composable
+internal fun GroupLimitsDialog(
+    conversation: Conversation,
+    onSave: (GroupContextLimits) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val original = remember(conversation.id) { conversation.config.groupContextLimits() }
+    var messages by remember(conversation.id) { mutableStateOf(original.messages.toString()) }
+    var images by remember(conversation.id) { mutableStateOf(original.images.toString()) }
+    var voices by remember(conversation.id) { mutableStateOf(original.voices.toString()) }
+    val valid = validNonNegativeInt(messages) && validNonNegativeInt(images) && validNonNegativeInt(voices)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("群聊会话设置") },
+        text = {
+            Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("只限制本窗口发给模型的历史，不删除记录。0 跟随个人卡，双方都为 0 时不限；两边都有限制时取较小值。",
+                    style = MaterialTheme.typography.bodySmall)
+                RequestNumberField("最近消息（条）", messages, validNonNegativeInt(messages)) { messages = it }
+                RequestNumberField("最近图片（张，含工具回图）", images, validNonNegativeInt(images)) { images = it }
+                RequestNumberField("最近原音（条）", voices, validNonNegativeInt(voices)) { voices = it }
+                if (!valid) Text("请填写 0 或正整数", color = MaterialTheme.colorScheme.error)
+                TextButton(onClick = { messages = "0"; images = "0"; voices = "0" }) { Text("跟随个人卡") }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = valid, onClick = {
+                val updated = GroupContextLimits(messages.toInt(), images.toInt(), voices.toInt())
+                if (updated != original) onSave(updated)
+                onDismiss()
+            }) { Text("保存") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
+}
 
 @Composable
 internal fun ConversationSettingsDialog(

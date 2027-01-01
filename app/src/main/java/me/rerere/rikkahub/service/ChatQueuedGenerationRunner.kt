@@ -142,9 +142,7 @@ internal class ChatQueuedGenerationRunner(
                         val latestConversation = session.state.value
                         val assistant = settings.getAssistantOf(latestConversation)
                         if (assistant.groupMembers != null) {
-                            require(content.isNotEmpty() && content.all { it is UIMessagePart.Text }) {
-                                "群聊输入暂时只支持文字消息"
-                            }
+                            require(isGroupInput(content)) { GROUP_INPUT_HELP }
                             if (interaction != null) {
                                 val target = requireNotNull(checkedPatTarget(assistant, latestConversation.currentMessages,
                                     settings.assistants, interaction)) { "拍一拍对象已经离开或关闭互动" }

@@ -47,11 +47,18 @@ jobs:
           grep -F "application-label:'西瓜瓣（更新版）'" "$RUNNER_TEMP/lab-badging.txt"
           cp "${input[0]}" lab-unsigned.apk
           sha256sum lab-unsigned.apk
-      - name: Check drawer selection, assistant switching and database paging
+      - name: Check group turns, media, reports, chat UI and navigation
         run: >-
           bash gradlew -I .github/gradle/robolectric-ci.gradle :app:testDebugUnitTest
           --tests '*ConversationMetadataDaoTest' --tests '*DrawerSelectionUiTest'
-          --tests '*GroupTurnTest' --tests '*AssistantConversationSwitchTest' --no-daemon --max-workers=2
+          --tests '*GroupTurnTest' --tests '*AssistantConversationSwitchTest'
+          --tests '*UsageRecorderTest.groupReportsOncePerRequestAcrossStreamAndToolContinuation'
+          --tests '*VoiceAudioPayloadTest.sameRoomRecordingAdaptsWhenMembersUseDifferentAudioModes'
+          --tests '*ChatMessageToolsUiTest.group*'
+          --tests '*ConversationSettingsDialogTest.groupOnlyOffersThreeCapsAndValidatesInput'
+          --tests '*ConversationSettingsDialogTest.continuePillKeepsATappableAreaAndDispatchesOneClick'
+          --tests '*ConversationSettingsDialogTest.resettingContinuationLeavesCommonDraftUntouched'
+          --no-daemon --max-workers=2
           -Pkotlin.compiler.execution.strategy=in-process
           '-Dorg.gradle.jvmargs=-Xmx5g -Dfile.encoding=UTF-8'
       - uses: actions/upload-artifact@v4

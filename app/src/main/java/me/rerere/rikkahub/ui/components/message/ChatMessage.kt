@@ -7,6 +7,18 @@
 package me.rerere.rikkahub.ui.components.message
 
 import me.rerere.rikkahub.service.patNotice
+import me.rerere.rikkahub.service.GROUP_PAT
+import me.rerere.ai.ui.GroupReceipt
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.Icon
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Tools
+import me.rerere.rikkahub.ui.components.ui.ChainOfThought
+import me.rerere.hugeicons.stroke.ArrowDown01
+import me.rerere.hugeicons.stroke.ArrowUp01
 import me.rerere.rikkahub.data.interaction.withoutVideoCallTranscriptText
 import me.rerere.rikkahub.data.interaction.withoutJumpControl
 import me.rerere.rikkahub.utils.quotedBubbleSelection
@@ -28,6 +40,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import me.rerere.rikkahub.ui.theme.ModalBottomSheet
@@ -67,6 +80,120 @@ import me.rerere.rikkahub.ui.context.LocalDisplaySettings
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.utils.base64Encode
 import java.util.Locale
+
+// Read-only group receipts, never executable tool calls. Keep timeline images and pats outside the fold.
+@Composable
+internal fun GroupToolRecords(
+    speaker: String,
+    records: List<GroupReceipt>,
+    renderImages: @Composable (List<UIMessagePart.Image>, Boolean) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val tools = records.filterNot { it.source == GROUP_PAT }
+    if (tools.isNotEmpty()) {
+        var open by remember(speaker) { mutableStateOf(false) }
+        val prefix = if (speaker.isBlank()) "" else "$speaker · "
+        ReceiptToggle("${prefix}工具记录（${tools.size}）", open) { open = !open }
+        if (open) {
+            // The summary already folds the entire list. Do not add a second step-count fold.
+            ChainOfThought(steps = tools.indices.toList(), collapsedVisibleCount = tools.size) { index ->
+                val receipt = tools[index]
+                val name = when (receipt.action) {
+                    "source_message_search" -> "搜索历史消息"
+                    "search_memory", "search_memories", "breath_search" -> "查询记忆"
+                    else -> receipt.action.ifBlank { "工具" }
+                }
+                val status = when (receipt.state) {
+                    "done" -> ""
+                    "denied" -> " · 未执行"
+                    else -> " · 结果未确认"
+                }
+                androidx.compose.runtime.key(index, receipt.source, receipt.action) {
+                    ChainOfThoughtStep(
+                        icon = { Icon(HugeIcons.Tools, null, Modifier.size(16.dp), tint = LocalContentColor.current.copy(alpha = 0.7f)) },
+                        label = { Text("$name$status", style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    ) {
+                        val mode = when (receipt.visibility) {
+                            "public" -> "公开"
+                            "action" -> "仅动作可见"
+                            else -> "私密"
+                        }
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("${receipt.action} · $mode", style = MaterialTheme.typography.labelMedium,
+                                color = colors.onSurfaceVariant)
+                            Text("参数", style = MaterialTheme.typography.labelMedium)
+                            ReceiptText(receipt.args)
+                            val outputText = remember(receipt.output) {
+                                receipt.output.filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text }
+                            }
+                            if (outputText.isNotBlank()) {
+                                Text("返回内容", style = MaterialTheme.typography.labelMedium)
+                                ReceiptText(outputText)
+                            }
+                            if (!receipt.showsInlineImages()) {
+                                val images = receipt.output.filterIsInstance<UIMessagePart.Image>()
+                                if (images.isNotEmpty()) renderImages(images, false)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    records.forEach { receipt ->
+        if (receipt.source == GROUP_PAT) {
+            val notice = receipt.patNotice() ?: when (receipt.state) {
+                "denied" -> "拍一拍未执行"
+                else -> "拍一拍结果未确认"
+            }
+            Text(notice, Modifier.fillMaxWidth().padding(vertical = 6.dp), textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+        } else if (receipt.showsInlineImages()) {
+            val images = receipt.output.filterIsInstance<UIMessagePart.Image>()
+            if (images.isNotEmpty()) renderImages(images, true)
+        }
+    }
+}
+
+// Measure the actual width/font rather than guessing line count from Chinese characters.
+@Composable
+internal fun ReceiptText(value: String) {
+    var expanded by remember(value) { mutableStateOf(false) }
+    var overflow by remember(value) { mutableStateOf(false) }
+    val preview = remember(value) {
+        if (value.length <= 600) value else value.take(if (value[599].isHighSurrogate()) 599 else 600) + "…"
+    }
+    if (expanded) ReceiptToggle("收起全文", true) { expanded = false }
+    Text(
+        text = if (expanded) value else preview,
+        style = MaterialTheme.typography.bodySmall,
+        maxLines = if (expanded) Int.MAX_VALUE else 5,
+        overflow = if (expanded) TextOverflow.Clip else TextOverflow.Ellipsis,
+        onTextLayout = { layout ->
+            if (!expanded) overflow = layout.hasVisualOverflow || (layout.lineCount > 0 && layout.isLineEllipsized(layout.lineCount - 1))
+        },
+    )
+    if (!expanded && (overflow || preview != value)) ReceiptToggle("展开全文", false) { expanded = true }
+}
+
+private fun GroupReceipt.showsInlineImages() = state == "done" && visibility == "public"
+
+@Composable
+private fun ReceiptToggle(title: String, expanded: Boolean, toggle: () -> Unit) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+    Row(
+        modifier = Modifier.clickable(role = Role.Button, onClickLabel = if (expanded) "收起" else "展开", onClick = toggle)
+            .heightIn(min = 32.dp).padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(title, modifier = Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodySmall,
+            color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Icon(if (expanded) HugeIcons.ArrowUp01 else HugeIcons.ArrowDown01,
+            contentDescription = null, modifier = Modifier.size(12.dp), tint = muted)
+    }
+}
 
 @Composable
 fun ChatMessage(
@@ -245,52 +372,15 @@ fun ChatMessage(
         horizontalAlignment = if (message.role == MessageRole.USER) Alignment.End else Alignment.Start,
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        records.forEachIndexed { index, receipt ->
-            val notice = receipt.patNotice()
-            if (notice != null) {
-                Text(notice, Modifier.fillMaxWidth().padding(vertical = 6.dp), textAlign = TextAlign.Center,
-                    style = MaterialTheme.typography.labelMedium, color = colorScheme.onSurfaceVariant)
-                return@forEachIndexed
-            }
-            var expanded by remember(sourceMessage.id, index) { mutableStateOf(false) }
-            val mode = when (receipt.visibility) {
-                "public" -> "公开"
-                "action" -> "仅动作可见"
-                else -> "私密"
-            }
-            val state = when (receipt.state) {
-                "done" -> ""
-                "denied" -> " · 未执行"
-                else -> " · 结果未确认"
-            }
-            androidx.compose.material3.TextButton(onClick = { expanded = !expanded }) {
-                Text("${sourceMessage.groupSpeakerName.orEmpty()} · ${receipt.action} · $mode$state " +
-                    if (expanded) "▴" else "▾", style = MaterialTheme.typography.labelLarge)
-            }
-            if (!expanded && receipt.state == "done" && receipt.visibility == "public") {
-                val inlineImages = receipt.output.filterIsInstance<UIMessagePart.Image>()
-                if (inlineImages.isNotEmpty()) {
+        if (records.isNotEmpty()) {
+            androidx.compose.runtime.key(sourceMessage.id) {
+                GroupToolRecords(
+                    speaker = sourceMessage.groupSpeakerName?.takeIf { it.isNotBlank() } ?: assistant?.name.orEmpty(),
+                    records = records,
+                ) { images, inline ->
                     MessagePartsBlock(assistant = assistant, model = model, role = MessageRole.ASSISTANT,
-                        parts = inlineImages, annotations = emptyList(), loading = false,
-                        bubbleAvatar = { ChatBubbleAvatar(false, model, assistant, avatarGesture) })
-                }
-            }
-            if (expanded) {
-                androidx.compose.material3.Surface(shape = MaterialTheme.shapes.medium,
-                    color = colorScheme.surfaceContainerLow) {
-                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("参数", style = MaterialTheme.typography.labelMedium)
-                        Text(receipt.args, style = MaterialTheme.typography.bodySmall)
-                        Text("返回内容", style = MaterialTheme.typography.labelMedium)
-                        receipt.output.forEach { part ->
-                            when (part) {
-                                is UIMessagePart.Text -> Text(part.text, style = MaterialTheme.typography.bodySmall)
-                                is UIMessagePart.Image -> MessagePartsBlock(assistant = assistant, model = model,
-                                    role = MessageRole.ASSISTANT, parts = listOf(part), annotations = emptyList(), loading = false)
-                                else -> Unit
-                            }
-                        }
-                    }
+                        parts = images, annotations = emptyList(), loading = false,
+                        bubbleAvatar = { if (inline) ChatBubbleAvatar(false, model, assistant, avatarGesture) })
                 }
             }
         }
@@ -319,7 +409,7 @@ fun ChatMessage(
             }
         }
         ProvideTextStyle(textStyle) {
-            if (everyday && message.role == MessageRole.ASSISTANT &&
+            if (everyday && records.isEmpty() && message.role == MessageRole.ASSISTANT &&
                 // A gift-only record has no hidden process to open; keep loading/process entries intact.
                 (loading || message.annotations.none { it is UIMessageAnnotation.VideoCallGift } ||
                     message.parts.any { it is UIMessagePart.Reasoning || it is UIMessagePart.Tool }) &&

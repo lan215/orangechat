@@ -9,6 +9,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.performClick
+import androidx.compose.material3.Text
+import me.rerere.ai.ui.GroupReceipt
+import me.rerere.rikkahub.service.GROUP_PAT
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
 import me.rerere.ai.ui.ToolApprovalState
@@ -29,6 +33,62 @@ import org.robolectric.annotation.Config
 @Config(application = Application::class, sdk = [28])
 class ChatMessageToolsUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun groupReceiptsUseOneQuietSummaryAndKeepImagesAndPatsSeparate() {
+        val search = GroupReceipt("mcp", "action", "source_message_search", "ARG",
+            listOf(UIMessagePart.Text("RESULT"), UIMessagePart.Image("hidden")), "done")
+        val photo = GroupReceipt("gallery", "public", "查看照片", "{}", listOf(UIMessagePart.Image("shown")), "done")
+        val pat = GroupReceipt(GROUP_PAT, "public", "拍一拍", "", listOf(UIMessagePart.Text("PAT")), "done")
+        val denied = search.copy(action = "读取邮件", state = "denied", output = emptyList())
+        compose.setContent {
+            MaterialTheme {
+                CompositionLocalProvider(LocalSettings provides Settings.dummy()) {
+                    androidx.compose.foundation.layout.Column {
+                        GroupToolRecords("A", listOf(search, pat, photo, denied)) { images, _ ->
+                            images.forEach { Text(it.url) }
+                        }
+                    }
+                }
+            }
+        }
+        val summary = compose.onNodeWithText("A · 工具记录（3）")
+        summary.assertIsDisplayed()
+        compose.onNodeWithText("PAT").assertIsDisplayed()
+        compose.onNodeWithText("shown").assertIsDisplayed()
+        compose.onNodeWithText("hidden").assertDoesNotExist()
+        compose.onNodeWithText("搜索历史消息").assertDoesNotExist()
+        summary.performClick()
+        compose.onNodeWithText("读取邮件 · 未执行").assertIsDisplayed()
+        compose.onNodeWithText("source_message_search · 仅动作可见").assertDoesNotExist()
+        compose.onNodeWithText("搜索历史消息").performClick()
+        compose.onNodeWithText("source_message_search · 仅动作可见").assertIsDisplayed()
+        compose.onNodeWithText("RESULT").assertIsDisplayed()
+        compose.onNodeWithText("hidden").assertIsDisplayed()
+        compose.onNodeWithText("查看照片").performClick()
+        compose.onAllNodesWithText("shown").assertCountEquals(1)
+        summary.performClick()
+        compose.onNodeWithText("hidden").assertDoesNotExist()
+        compose.onNodeWithText("shown").assertIsDisplayed()
+    }
+
+    @Test fun groupLongTextCanExpandAndCollapseWithoutHidingShortText() {
+        val long = "工具记录正文".repeat(150) + "最后一行"
+        compose.setContent {
+            MaterialTheme {
+                androidx.compose.foundation.layout.Column {
+                    ReceiptText("短参数")
+                    ReceiptText(long)
+                }
+            }
+        }
+        compose.onNodeWithText("短参数").assertIsDisplayed()
+        compose.onNodeWithText(long).assertDoesNotExist()
+        compose.onNodeWithText("展开全文").performClick()
+        compose.onNodeWithText(long).assertExists()
+        compose.onNodeWithText("收起全文").performClick()
+        compose.onNodeWithText(long).assertDoesNotExist()
+        compose.onNodeWithText("展开全文").assertIsDisplayed()
+    }
 
     @Test fun failedWorkspaceWritesDoNotShowFileDownloadChips() {
         val header = UIMessagePart.Text("腾讯云 · ubuntu@host:22").apply {

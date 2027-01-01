@@ -12,6 +12,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.model.DEFAULT_GROUP_CONTINUATION_PROMPT
+import me.rerere.rikkahub.data.model.continuationPrompt
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.ModelType
 import kotlin.uuid.Uuid
@@ -105,14 +107,14 @@ internal fun GroupMembersDialog(
                             Text(effective.toString())
                             IconButton(onClick = { limit = effective + 1 }, enabled = effective < maximum) { Text("＋") }
                         }
-                        Text("每条用户消息后合计，含首轮；一次回复拆成多条只算一次。接话可以提前结束。",
+                        Text("每次发送或点「让他们聊」分别计算，含首轮。一次回复拆成多条只算一次，可提前结束。",
                             style = MaterialTheme.typography.bodySmall)
                     }
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text("允许首轮沉默", Modifier.weight(1f))
                         Checkbox(checked = silent, onCheckedChange = { silent = it })
                     }
-                    Text("勾选后成员可以不回复。判断沉默也会调用模型。", style = MaterialTheme.typography.bodySmall)
+                    Text("勾选后成员可以不回复你的消息。「让他们聊」始终允许沉默。判断沉默也会调用模型。", style = MaterialTheme.typography.bodySmall)
                     HorizontalDivider(Modifier.padding(vertical = 10.dp))
                     Text("输入 @ 或长按头像指定本轮回答者；双击头像让对方优先回复。群内拍一拍沿用个人卡设置。",
                         style = MaterialTheme.typography.bodySmall)
@@ -171,9 +173,30 @@ internal fun GroupMembersDialog(
 @Composable
 internal fun GroupPromptDialog(card: Assistant, dismiss: () -> Unit, save: (Assistant) -> Unit) {
     var prompt by remember(card.id) { mutableStateOf(card.systemPrompt) }
+    var continuation by remember(card.id) { mutableStateOf(card.continuationPrompt()) }
+    var editingContinuation by remember(card.id) { mutableStateOf(false) }
     AlertDialog(onDismissRequest = dismiss, title = { Text("群聊提示词") }, text = {
-        OutlinedTextField(prompt, { prompt = it }, minLines = 4, maxLines = 10,
-            label = { Text("共同场景与规则（可选）") })
-    }, confirmButton = { TextButton(onClick = { save(card.copy(systemPrompt = prompt)) }) { Text("保存") } },
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(!editingContinuation, { editingContinuation = false }, { Text("共同设定") })
+                FilterChip(editingContinuation, { editingContinuation = true }, { Text("续聊提示词") })
+            }
+            if (editingContinuation) {
+                OutlinedTextField(continuation, { continuation = it }, Modifier.fillMaxWidth().weight(1f, fill = false),
+                    minLines = 4, maxLines = 8, label = { Text("仅在「让他们聊」时追加") })
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("留空使用默认内容", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = { continuation = DEFAULT_GROUP_CONTINUATION_PROMPT }) { Text("恢复默认") }
+                }
+            } else {
+                OutlinedTextField(prompt, { prompt = it }, Modifier.fillMaxWidth().weight(1f, fill = false),
+                    minLines = 4, maxLines = 10, label = { Text("共同场景与规则（可选）") })
+            }
+        }
+    }, confirmButton = { TextButton(onClick = {
+        save(card.copy(systemPrompt = prompt, groupContinuationPrompt = continuation.takeUnless {
+            it.isBlank() || it == DEFAULT_GROUP_CONTINUATION_PROMPT
+        }.orEmpty()))
+    }) { Text("保存") } },
         dismissButton = { TextButton(onClick = dismiss) { Text("取消") } })
 }

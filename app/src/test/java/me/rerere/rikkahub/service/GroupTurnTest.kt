@@ -1,6 +1,8 @@
 package me.rerere.rikkahub.service
 
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import kotlinx.datetime.LocalDateTime
 import me.rerere.rikkahub.data.ai.transformers.readGroupDeviceSnapshot
 import me.rerere.rikkahub.data.ai.transformers.isExtraInfoInjectionPart
@@ -18,10 +20,14 @@ import me.rerere.rikkahub.data.ai.mcp.McpTool
 import me.rerere.rikkahub.data.ai.tools.ToolNaming
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import me.rerere.ai.core.TokenUsage
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.ConversationConfig
+import me.rerere.rikkahub.data.model.GroupContextLimits
+import me.rerere.rikkahub.data.model.groupContextLimits
 import me.rerere.rikkahub.data.model.toMessageNode
 import org.junit.Assert.*
 import org.junit.Test
@@ -34,6 +40,97 @@ class GroupTurnTest {
         groupEpochs = mapOf(a.id to Uuid.random(), b.id to Uuid.random()))
     private val user = UIMessage.user("hi").copy(groupAudience = card.audience())
     private val first = UIMessage.assistant("first").copy(groupAudience = card.audience(), groupSpeaker = a.id, groupSpeakerName = "A")
+
+    @Test fun continuationRequiresLoadedGroupAndVisibleRealInput() {
+        val empty = Conversation(assistantId = card.id, messageNodes = emptyList())
+        val chat = empty.copy(messageNodes = listOf(user.toMessageNode(), first.toMessageNode()))
+        assertFalse(canContinueGroup(card, empty))
+        assertFalse(canContinueGroup(card, chat.copy(messageNodesLoaded = false)))
+        assertFalse(canContinueGroup(a, chat.copy(assistantId = a.id)))
+        assertFalse(canContinueGroup(card, chat.copy(assistantId = b.id)))
+        assertFalse(canContinueGroup(card.copy(groupEpochs = emptyMap()), chat))
+        val pat = me.rerere.ai.ui.UIMessageAnnotation.AvatarInteraction("user", "assistant", first.id.toString())
+        val gesture = user.copy(annotations = listOf(pat))
+        assertFalse(canContinueGroup(card, empty.copy(messageNodes = listOf(gesture.toMessageNode()))))
+        assertTrue(canContinueGroup(card, chat))
+    }
+
+    @Test fun continuationUsesOnlyProjectedHistoryAndOneEphemeralTrigger() {
+        val mention = user.copy(groupMentionIds = listOf(a.id))
+        val raw = listOf(UIMessage.user("private"), mention, first)
+        val view = groupHistory(raw, card, a)
+        val request = groupContinuationRequest(view)
+        assertEquals(view, request.dropLast(1))
+        assertEquals(MessageRole.USER, request.last().role)
+        assertTrue(request.last().toText().startsWith("<group_continue>"))
+        assertTrue(request.all { it.groupMentionIds.isEmpty() && it.getTools().isEmpty() })
+        assertTrue(request.none { it.toText().contains("private") })
+        assertTrue(raw.none { it.toText().contains("<group_continue>") })
+        assertEquals(listOf(a.id), mention.groupMentionIds)
+        assertEquals(2, view.size)
+    }
+
+    @Test fun continuationCustomPromptDoesNotReplaceSharedPromptOrControlRules() {
+        val edited = card.copy(systemPrompt = "共同场景", groupContinuationPrompt = "聊聊晚霞")
+        val restored = Json.decodeFromString<Assistant>(Json.encodeToString(edited))
+        assertEquals("共同场景", restored.systemPrompt)
+        assertTrue(groupContinuationRule(restored).contains("聊聊晚霞"))
+        assertTrue(groupContinuationRule(restored).contains("[SKIP]"))
+        assertEquals(groupContinuationRule(card), groupContinuationRule(edited.copy(groupContinuationPrompt = "  ")))
+    }
+
+    @Test fun continuationYieldsToPeerAndStopsAtQueueEvenDuringFirstPass() {
+        val peer = first.copy(id = Uuid.random(), groupSpeaker = b.id, groupSpeakerName = "B")
+        assertEquals(1, lastGroupSpeaker(listOf(user, first, peer), card))
+        assertEquals(0, lastGroupSpeaker(listOf(user, first, peer),
+            card.copy(groupEpochs = card.groupEpochs + (b.id to Uuid.random()))))
+        for (mode in listOf("fixed", "random", "rotate")) {
+            for (prior in 0..1) {
+                val floor = GroupFloor.continuation(2, mode, prior, true, 4, java.util.Random(2))
+                assertEquals(1 - prior, floor.next(false))
+                assertTrue(floor.maySkip())
+                floor.finish(true, false)
+                assertEquals(-1, floor.next(true))
+            }
+        }
+    }
+
+    @Test fun continuationCanEndSilentlyOrAtItsOwnCap() {
+        for (free in listOf(true, false)) for (quiet in listOf(true, false)) {
+            val floor = GroupFloor.continuation(2, "fixed", 0, free, 5, java.util.Random(7))
+            val attempts = if (free && !quiet) 5 else 2
+            repeat(attempts) { i ->
+                assertEquals(1 - i % 2, floor.next(false))
+                assertTrue(floor.maySkip())
+                floor.finish(!quiet, quiet)
+            }
+            assertEquals(-1, floor.next(false))
+            assertEquals(if (quiet) 0 else attempts, floor.count())
+        }
+    }
+
+    @Test fun newMessageCancelsWaitingContinuationWithoutConsumingPendingInput() = runBlocking {
+        val queue = MessageQueue()
+        try {
+            withTimeout(3000L) {
+                val waiting = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                    interruptOnGroupInput<Unit>(queue) { kotlinx.coroutines.awaitCancellation() }
+                }
+                val input = requireNotNull(queue.enqueue(user.parts))
+                waiting.join()
+                assertTrue(waiting.isCancelled)
+                assertSame(input, queue.state.value.messages.single())
+                var sent = false
+                val stale = launch { interruptOnGroupInput(queue) { sent = true } }
+                stale.join()
+                assertTrue(stale.isCancelled)
+                assertFalse(sent)
+                assertSame(input, queue.takeNext())
+                queue.complete(input.id, "ok")
+                assertEquals("ok", interruptOnGroupInput(queue) { "ok" })
+            }
+        } finally { queue.clear() }
+    }
 
     @Test fun groupSnapshotIsOptInAndDoesNotRereadOnFollowUp() {
         var clockReads = 0
@@ -108,6 +205,107 @@ class GroupTurnTest {
         val right = ToolNaming.buildMcpToolName(Uuid.random(), "read")
         val summary = groupToolSummary(room, linkedMapOf("one" to "x", "two" to "x", left to "y", right to null))
         assertEquals("仅动作：one、two；公开参数与结果：$left；私密：$right", summary)
+    }
+
+    @Test fun mediaOnlyAndMixedInputsKeepTextMentionsButDoNotUseTranscriptsForRouting() {
+        val image = UIMessagePart.Image("file:///upload/photo.png")
+        val audio = UIMessagePart.Audio("file:///upload/file.mp3")
+        val voice = UIMessagePart.VoiceMessage("/voice_messages/test.wav", 700, "@A hello")
+        val roster = listOf(a.id to "A", b.id to "B")
+        val mixed = listOf(image, UIMessagePart.Text("@B 看图"), voice)
+        for (part in listOf(image, audio, voice)) assertTrue(isGroupInput(listOf(part)))
+        assertTrue(isGroupInput(mixed))
+        assertEquals(listOf(b.id), groupInputMentions(MessageRole.USER, mixed, roster))
+        assertTrue(groupInputMentions(MessageRole.USER, listOf(voice), roster).isEmpty())
+        assertFalse(isGroupInput(emptyList()))
+        assertFalse(isGroupInput(listOf(UIMessagePart.Text("  "))))
+        assertFalse(isGroupInput(listOf(image, UIMessagePart.Audio(""))))
+        assertFalse(isGroupInput(listOf(image, UIMessagePart.Video("unsupported"))))
+        assertFalse(isGroupInput(listOf(UIMessagePart.Document("file:///x", "x"))))
+        assertEquals("[图片]", groupInputTitle(user.copy(parts = listOf(image))))
+        assertEquals("[语音]", groupInputTitle(user.copy(parts = listOf(voice))))
+        assertEquals("@B 看图", groupInputTitle(user.copy(parts = mixed)))
+    }
+
+    @Test fun photosRespectCurrentMemberVisionAndDoNotEnterPlanner() {
+        val photos = listOf("first.png", "second.png").map { UIMessagePart.Image("file:///upload/$it") }
+        val line = user.copy(parts = listOf(UIMessagePart.Text("look")) + photos)
+        val raw = listOf(line)
+        val vision = groupHistory(raw, card, a, true).single()
+        assertEquals(photos, vision.parts.filterIsInstance<UIMessagePart.Image>())
+        assertEquals(photos.last(), groupHistory(raw, card, b.copy(maxContextImages = 1), true)
+            .single().parts.filterIsInstance<UIMessagePart.Image>().single())
+        val plain = groupHistory(raw, card, b).single()
+        assertTrue(plain.toText().contains("look") && plain.toText().contains("图片未传入模型"))
+        assertTrue(plain.parts.none { it is UIMessagePart.Image })
+        assertFalse(floorContext(card, listOf("A", "B"), raw).contains(".png"))
+        val sticker = user.copy(parts = listOf(photos.first().copy(metadata = JsonObject(mapOf("group_sticker" to JsonPrimitive(true))))))
+        assertEquals("[表情包]", groupInputTitle(sticker))
+        assertTrue(groupHistory(listOf(sticker), card, b).single().toText().contains("表情包"))
+        assertNull(groupHistory(listOf(sticker), card, a, true).single().parts.filterIsInstance<UIMessagePart.Image>().single().metadata)
+    }
+
+    @Test fun missingFilesAndRejoinedMembersNeverExposeRecordingOrPath() {
+        val voice = UIMessagePart.VoiceMessage("/secret/record.wav", 1500, "voice fallback")
+        val image = UIMessagePart.Image("file:///secret/img.png")
+        val input = user.copy(parts = listOf(voice, image))
+        val missing = groupHistory(listOf(input), card, a, true, userMediaAvailable = { false }).single()
+        assertTrue(missing.parts.all { it is UIMessagePart.Text })
+        assertTrue(missing.toText().contains("voice fallback"))
+        assertFalse(missing.toText().contains("secret"))
+        assertEquals(listOf(image), groupProjection(input, card, a, forAttachments = true))
+        assertTrue(groupProjection(input, card, a, forAttachments = true, userMediaAvailable = { false }).isEmpty())
+        assertTrue(groupProjection(first.copy(parts = listOf(voice)), card, b).isEmpty())
+        assertFalse(floorContext(card, listOf("A", "B"), listOf(input)).contains("voice fallback"))
+        val rejoined = card.copy(groupEpochs = card.groupEpochs + (b.id to Uuid.random()))
+        assertTrue(groupHistory(listOf(input), rejoined, b, true, userMediaAvailable = { error("must not read") }).isEmpty())
+        assertEquals(listOf(voice, image), input.parts)
+    }
+
+    @Test fun usageIsPerSpeakerAndRegenerationAndNeverEntersTheNextRequest() {
+        val usage = GroupReplyUsage()
+        assertNull(usage.result())
+        usage.record(TokenUsage(20, 5, 4, 26))
+        usage.record(TokenUsage(35, 6, 9, 0))
+        assertEquals(TokenUsage(55, 11, 13, 67), usage.result())
+        val saved = first.copy(usage = usage.result())
+        val restored = Json.decodeFromString<UIMessage>(Json.encodeToString(saved))
+        assertEquals(usage.result(), restored.usage)
+        assertNull(groupHistory(listOf(user, restored), card, b).last().usage)
+        assertNull(GroupReplyUsage().result())
+        usage.record(null)
+        assertNull(usage.result())
+        assertNull(GroupReplyUsage().apply { record(TokenUsage()) }.result())
+    }
+
+    @Test fun groupCapsOnlyTightenEachMemberAndRoundTripWithoutChangingOtherFields() {
+        val original = ConversationConfig(temperature = 0.62f, maxTokens = 777, streamOutput = false)
+        val cap = GroupContextLimits(30, 3, 1)
+        val loaded = Json.decodeFromString<ConversationConfig>(Json.encodeToString(cap.applyTo(original)))
+        assertEquals(cap, loaded.groupContextLimits())
+        assertEquals(original, GroupContextLimits().applyTo(loaded))
+        val alice = a.copy(contextMessageSize = 100, maxContextImages = 2, maxContextVoices = 0)
+        assertEquals(alice.copy(contextMessageSize = 30, maxContextVoices = 1), cap.forMember(alice))
+        assertEquals(alice, GroupContextLimits().forMember(alice))
+        assertEquals(100, alice.contextMessageSize)
+        assertEquals(GroupContextLimits(), Json.decodeFromString<ConversationConfig>("{}").groupContextLimits())
+    }
+
+    @Test fun roomCapsAreAppliedToVisibleMessagesAndImageBrowser() {
+        val history = (1..42).map { n -> user.copy(id = Uuid.random(), parts = listOf(
+            UIMessagePart.Text("line-$n"), UIMessagePart.Image("file:///upload/$n.png"))) }
+        val unrestricted = GroupContextLimits().forMember(a)
+        assertEquals(42, groupHistory(history, card, unrestricted, true).size)
+        val limited = GroupContextLimits(3, 1, 2).forMember(a)
+        val request = groupHistory(history, card, limited, true)
+        val browser = groupAttachmentHistory(history, card, limited) { true }
+        for (messages in listOf(request, browser)) {
+            assertEquals(3, messages.size)
+            assertEquals("file:///upload/42.png", messages.flatMap { it.parts }.filterIsInstance<UIMessagePart.Image>().single().url)
+        }
+        val rejoined = card.copy(groupEpochs = card.groupEpochs + (a.id to Uuid.random()))
+        assertTrue(groupAttachmentHistory(history, rejoined, limited) { error("not visible") }.isEmpty())
+        assertEquals(42, history.flatMap { it.parts }.filterIsInstance<UIMessagePart.Image>().size)
     }
 
     @Test fun cardsAndMembersSerializeAsOrdinaryAssistants() {
