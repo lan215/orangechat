@@ -84,6 +84,7 @@ import me.rerere.rikkahub.ui.components.ui.FaviconRow
 import me.rerere.rikkahub.ui.modifier.shimmer
 import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.rikkahub.utils.jsonPrimitiveOrNull
+import me.rerere.tts.model.SpeechMarkup
 
 internal object ToolNames {
     const val MEMORY = "memory_tool"
@@ -212,9 +213,8 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
         }
 
         ToolNames.TTS -> {
-            val preview = arguments.getStringContent("text")?.let { text ->
-                if (text.length > 24) text.take(24) + "…" else text
-            } ?: ""
+            val words = SpeechMarkup.transcript(arguments.getStringContent("text").orEmpty(), streaming = loading)
+            val preview = if (words.length > 24) words.take(24) + "…" else words
             "语音：$preview"
         }
 

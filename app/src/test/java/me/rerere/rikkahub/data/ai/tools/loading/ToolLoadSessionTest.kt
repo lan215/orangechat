@@ -2,6 +2,7 @@ package me.rerere.rikkahub.data.ai.tools.loading
 
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
@@ -145,38 +146,45 @@ class ToolLoadSessionTest {
     }
 
     @Test
-    fun `over-budget large group fails atomically without evicting existing mounted tools`() = runBlocking {
-        val candidates = buildCandidates(mcpCount = 2, toolsPerMcp = 10, includePluginWithImageDep = false)
-        val session = ToolLoadSession(
-            assistantId = "a1",
-            conversationId = "c1",
-            runId = "r1",
-            scope = ToolLoadScope.PROACTIVE,
-            config = AssistantToolLoadingConfig(mode = ToolLoadingMode.ON_DEMAND),
-            maxMountedTools = 8,
-        )
-        val step0 = session.resolveStepSnapshot(candidates, remainingToolSteps = 10)
-        val bigGroup = step0.catalog.groups.first { it.displayName == "乌有乡" }
-        val loadTool = step0.mountedTools.first { it.name == TOOL_NAME_LOAD_TOOLS }
+    fun `one request loads all authorized groups and individual tools without truncation`() = runBlocking {
+        val candidates = buildCandidates(mcpCount = 45, toolsPerMcp = 3, includePluginWithImageDep = false)
+        for (scope in ToolLoadScope.entries) {
+            val session = ToolLoadSession(
+                assistantId = "a1",
+                conversationId = "c1",
+                runId = "r1",
+                scope = scope,
+                config = AssistantToolLoadingConfig(mode = ToolLoadingMode.ON_DEMAND),
+            )
+            val initial = session.resolveStepSnapshot(candidates, remainingToolSteps = 10)
+            val groups = initial.catalog.groups.filter { it.sourceKind == ToolSourceKind.MCP }
+            // 33 whole groups plus 36 individual references from the remaining 12 groups.
+            val request = buildJsonObject {
+                put("groups", buildJsonArray {
+                    groups.take(33).forEach { add(JsonPrimitive(it.shortRef)) }
+                })
+                put("tools", buildJsonArray {
+                    groups.drop(33).flatMap { it.toolKeys }.forEach {
+                        add(JsonPrimitive(initial.catalog.shortRefOfTool(it)))
+                    }
+                })
+            }
+            val load = initial.mountedTools.single { it.name == TOOL_NAME_LOAD_TOOLS }
+            val result = load.execute(request).single() as UIMessagePart.Text
+            assertEquals(135, Json.parseToJsonElement(result.text).jsonObject.getValue("added").jsonArray.size)
 
-        // Group has 10 tools + 2 resident = 12 > 8 -> atomic over_budget!
-        val res = loadTool.execute(buildJsonObject {
-            put("groups", buildJsonArray { add(kotlinx.serialization.json.JsonPrimitive(bigGroup.shortRef)) })
-        }).single() as UIMessagePart.Text
-        val json = Json.parseToJsonElement(res.text).jsonObject
-        assertTrue(json["added"]!!.jsonArray.isEmpty())
-        assertEquals(listOf(bigGroup.shortRef), json["over_budget"]!!.jsonArray.map { it.jsonPrimitive.content })
+            // A second call in the same step must not register the same tools twice.
+            val repeat = load.execute(request).single() as UIMessagePart.Text
+            val repeated = Json.parseToJsonElement(repeat.text).jsonObject
+            assertTrue(repeated.getValue("added").jsonArray.isEmpty())
+            assertEquals(69, repeated.getValue("already_loaded").jsonArray.size)
 
-        // Single tool precision load still succeeds!
-        val singleRef = step0.catalog.shortRefOfTool(bigGroup.toolKeys.first())
-        val singleRes = loadTool.execute(buildJsonObject {
-            put("tools", buildJsonArray { add(kotlinx.serialization.json.JsonPrimitive(singleRef)) })
-        }).single() as UIMessagePart.Text
-        val singleJson = Json.parseToJsonElement(singleRes.text).jsonObject
-        assertEquals(listOf(singleRef), singleJson["added"]!!.jsonArray.map { it.jsonPrimitive.content })
-        val step1 = session.resolveStepSnapshot(candidates, remainingToolSteps = 9)
-        assertTrue(step1.mountedTools.any { it.name == "memory_tool" })
-        assertTrue(step1.mountedTools.any { it.name.contains("travel_action_1") })
+            val next = session.resolveStepSnapshot(candidates, remainingToolSteps = 9)
+            assertEquals(137, next.mountedToolKeys.size)
+            assertTrue(next.mountedToolKeys.containsAll(groups.flatMap { it.toolKeys }))
+            assertTrue(next.mountedTools.any { it.name == "memory_tool" })
+            assertFalse(next.mountedTools.any { it.name == "chat_images" })
+        }
     }
 
     @Test

@@ -11,7 +11,9 @@ import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.transformers.InputMessageTransformer
 import me.rerere.rikkahub.data.ai.transformers.TransformerContext
+import me.rerere.rikkahub.data.ai.transformers.speechTranscript
 import me.rerere.rikkahub.data.ai.executionCheckpointState
+import me.rerere.rikkahub.data.ai.tools.PROACTIVE_MEMO_TOOL
 
 @Serializable
 internal data class ProactiveActivity(
@@ -52,9 +54,11 @@ internal fun proactiveRunToolDetails(messages: List<UIMessage>, runIds: Set<kotl
     messages.filter { it.id in runIds }.flatMap { it.getTools() }
         .distinctBy { it.toolCallId }.take(PROACTIVE_MAX_ACTIVITY_DETAILS).map(::proactiveToolDetail)
 
+private fun UIMessagePart.isPrivateMemoCard() = this is UIMessagePart.Tool && toolName == PROACTIVE_MEMO_TOOL
+
 /**
  * Merge every assistant turn produced during this proactive wake into one chat message,
- * preserving reasoning and executed tool cards (inputs + outputs) in chronological order so
+ * preserving reasoning and shareable tool cards (inputs + outputs) in chronological order so
  * both the user and future turns retain full memory of what happened (e.g. games played).
  */
 internal fun buildProactivePublishedMessage(
@@ -76,11 +80,12 @@ internal fun buildProactivePublishedMessage(
 
     val mergedParts = mutableListOf<UIMessagePart>()
     val seenToolCallIds = hashSetOf<String>()
+    val remainingPostcardUrls = postcardImages.mapTo(hashSetOf()) { it.url }
 
     fun appendToolIfNew(tool: UIMessagePart.Tool) {
-        if (!tool.isExecuted) return
+        if (!tool.isExecuted || tool.isPrivateMemoCard()) return
         if (tool.toolCallId.isBlank() || seenToolCallIds.add(tool.toolCallId)) {
-            mergedParts += tool
+            tool.forPublishedPostcards(remainingPostcardUrls)?.let { mergedParts += it }
         }
     }
 
@@ -132,7 +137,7 @@ internal fun buildProactivePublishedMessage(
             is UIMessagePart.Image -> if (part.url.isNotBlank()) displayedImageUrls += part.url
             is UIMessagePart.Tool -> {
                 val toolImages = part.output.filterIsInstance<UIMessagePart.Image>()
-                    .filter { it.url.isNotBlank() && !it.url.startsWith("data:image/") }
+                    .filter { it.url.isNotBlank() }
                 if (toolImages.size == 1) {
                     displayedImageUrls += toolImages.single().url
                 }
@@ -147,10 +152,11 @@ internal fun buildProactivePublishedMessage(
     }
 
     val mergedAnnotations = runTurns.flatMap { it.annotations }.distinct()
-    return finalMessage.copy(
+    // Only the protocol-free reply can be retained for speech replay, never [NOTE] or [TODO].
+    return speechTranscript(finalMessage.copy(
         parts = mergedParts,
         annotations = mergedAnnotations,
-    )
+    ))
 }
 
 /**
@@ -260,15 +266,29 @@ internal fun groupProactiveActivities(records: List<ProactiveActivity>): List<Pr
         )
     }.sortedBy { it.timestamp }
 
+// The settings screen keeps execution evidence. Normal chat only needs the shareable activity.
+private fun ProactiveActivity.forChatPrompt(): ProactiveActivity? {
+    if (id.startsWith("tool-start:") && note == PROACTIVE_MEMO_TOOL) return null
+    if (PROACTIVE_MEMO_TOOL !in toolNames) return this
+    val visibleNames = toolNames.filterNot { it == PROACTIVE_MEMO_TOOL }
+    if (id.startsWith("tool:") && visibleNames.isEmpty()) return null
+    return copy(toolNames = visibleNames)
+}
+
 internal fun injectProactiveActivities(
     messages: List<UIMessage>, records: List<ProactiveActivity>, pendingUserId: String?,
 ): List<UIMessage> = messages.map { message ->
+    // Older builds persisted private cards. Omit them on the wire without rewriting saved chats.
+    if (message.role == MessageRole.ASSISTANT) {
+        if (message.parts.none { it.isPrivateMemoCard() }) return@map message
+        return@map message.copy(parts = message.parts.filterNot { it.isPrivateMemoCard() })
+    }
     if (message.role != MessageRole.USER) return@map message
     val matching = records.filter {
         it.claimedByUserId == message.id.toString() ||
             (it.claimedByUserId == null && pendingUserId == message.id.toString() &&
                 it.timestamp <= message.createdAt.toInstant(TimeZone.currentSystemDefault()).toEpochMilliseconds())
-    }
+    }.mapNotNull { it.forChatPrompt() }
     if (matching.isEmpty()) message else message.copy(
         parts = message.parts + UIMessagePart.Text(proactiveActivityText(matching)),
     )

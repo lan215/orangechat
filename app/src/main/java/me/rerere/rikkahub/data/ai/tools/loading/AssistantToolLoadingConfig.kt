@@ -8,6 +8,7 @@ package me.rerere.rikkahub.data.ai.tools.loading
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import me.rerere.rikkahub.data.ai.tools.LocalMomentsContract
 
 /**
  * Per-assistant tool schema loading strategy.
@@ -45,4 +46,15 @@ data class AssistantToolLoadingConfig(
     val notifyNewTools: Boolean = true,
     /** Optional user-authored short labels by groupKey (highest priority in catalog summary). */
     val customGroupLabels: Map<String, String> = emptyMap(),
-)
+) {
+    /** Read the first settings screen's placeholder keys and write real keys on the next edit. */
+    val resolvedPinnedTools: Set<String>
+        get() = pinnedTools.mapTo(linkedSetOf()) { key ->
+            when (key) {
+                "builtin:moments:local_moments_feed" -> ToolCatalogBuilder.builtinToolKey("moments", LocalMomentsContract.TOOL_LIST)
+                "builtin:moments:local_moments_comment" -> ToolCatalogBuilder.builtinToolKey("moments", LocalMomentsContract.TOOL_COMMENTS)
+                "builtin:moments:local_moments_publish" -> ToolCatalogBuilder.builtinToolKey("moments", LocalMomentsContract.TOOL_PUBLISH)
+                else -> key
+            }
+        }
+}

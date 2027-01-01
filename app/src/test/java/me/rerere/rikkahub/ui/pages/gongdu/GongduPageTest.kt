@@ -42,6 +42,33 @@ class GongduPageTest {
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("扫码登录"))
         compose.onNodeWithText("扫码登录").assertIsDisplayed().assertIsNotEnabled()
     }
+
+    @Test fun firstSaveKeepsConnectionActionAvailableUntilConnected() {
+        var config by mutableStateOf(GongduConfiguration())
+        var connected by mutableStateOf(false)
+        var qrRequested = false
+        compose.setContent {
+            MaterialTheme {
+                Surface {
+                    GongduSetup(
+                        config, "服务状态", connected, "", false, false,
+                        onSave = { url, token -> config = GongduConfiguration(url, token) },
+                        onConnect = { connected = true },
+                        onQr = { qrRequested = true },
+                        onLoginStatus = {},
+                        onAssistantEnabled = {},
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("服务地址").performScrollTo().performTextInput("https://example.test/mcp")
+        compose.onNodeWithText("保存配置").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("连接服务").performScrollTo().assertIsEnabled().performClick()
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("扫码登录"))
+        compose.onNodeWithText("扫码登录").assertIsEnabled().performClick()
+        assertTrue(qrRequested)
+    }
     @Test fun roomHeaderWaxSealStampsWhenTransitioningFromDisconnectedToConnected() {
         var connected by mutableStateOf(false)
         compose.setContent {

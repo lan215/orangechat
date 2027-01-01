@@ -69,6 +69,7 @@ import me.rerere.rikkahub.data.ai.tools.LocalMomentsBudgetRegistry
 import me.rerere.rikkahub.data.ai.tools.LocalMomentsChatSelectionPrepareResult
 import me.rerere.rikkahub.data.ai.tools.LocalMomentsChatSelectionStore
 import me.rerere.rikkahub.data.files.SkillManager
+import me.rerere.rikkahub.data.listen.ListenTurnCatalog
 import me.rerere.rikkahub.plugin.loader.PluginLoader
 import me.rerere.rikkahub.plugin.provider.PluginToolProvider
 import me.rerere.rikkahub.plugin.provider.TurnImageScope
@@ -324,7 +325,7 @@ class ChatService(
             getConversationFlow = ::getConversationFlow,
             updateConversation = ::updateConversation,
             checkInvalidMessages = ::checkInvalidMessages,
-            buildAvailableToolCandidates = { settings, assistant, cid, conversation, anchorId, turnImageScope, suppressAppWebSearch ->
+            buildAvailableToolCandidates = { settings, assistant, cid, conversation, anchorId, turnImageScope, suppressAppWebSearch, listenCatalog ->
                 buildAvailableToolCandidates(
                     settings = settings,
                     assistant = assistant,
@@ -335,6 +336,7 @@ class ChatService(
                     momentsTurnAnchorUserId = anchorId,
                     turnImageScope = turnImageScope,
                     suppressAppWebSearch = suppressAppWebSearch,
+                    listenCatalog = listenCatalog,
                 )
             },
             applyMessageMutationLocked = ::applyMessageMutationLocked,
@@ -1241,6 +1243,7 @@ class ChatService(
         momentsTurnAnchorUserId: Uuid? = null,
         turnImageScope: TurnImageScope? = null,
         suppressAppWebSearch: Boolean = false,
+        listenCatalog: ListenTurnCatalog? = null,
     ): List<me.rerere.rikkahub.data.ai.tools.loading.ToolCandidate> = toolBuilder.buildAvailableToolCandidates(
         settings = settings,
         assistant = assistant,
@@ -1252,6 +1255,7 @@ class ChatService(
         momentsTurnAnchorUserId = momentsTurnAnchorUserId,
         turnImageScope = turnImageScope,
         suppressAppWebSearch = suppressAppWebSearch,
+        listenCatalog = listenCatalog,
     )
 
     internal suspend fun buildAvailableTools(

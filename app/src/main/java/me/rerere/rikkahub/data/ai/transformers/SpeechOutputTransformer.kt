@@ -16,16 +16,21 @@ object SpeechOutputTransformer : OutputMessageTransformer {
         messages.map(::speechTranscript)
 }
 
-internal fun speechTranscript(message: UIMessage): UIMessage {
-    if (message.role != MessageRole.ASSISTANT ||
-        message.parts.none { it is UIMessagePart.Text && SpeechMarkup.hasControls(it.text) }) return message
-    return message.copy(parts = message.parts.map { part ->
-        if (part !is UIMessagePart.Text || !SpeechMarkup.hasControls(part.text)) part
-        else part.copy(
-            text = SpeechMarkup.transcript(part.text),
+internal fun speechTranscript(message: UIMessage, streaming: Boolean = false): UIMessage {
+    if (message.role != MessageRole.ASSISTANT) return message
+    var updated: MutableList<UIMessagePart>? = null
+    message.parts.forEachIndexed { index, part ->
+        if (part !is UIMessagePart.Text) return@forEachIndexed
+        if (part.text.none { it == '[' || it == '(' || it == '<' }) return@forEachIndexed
+        val words = SpeechMarkup.transcript(part.text, streaming)
+        if (words == part.text) return@forEachIndexed
+        val parts = updated ?: message.parts.toMutableList().also { updated = it }
+        parts[index] = part.copy(
+            text = words,
             metadata = JsonObject(part.metadata.orEmpty() + (SpeechMarkup.SOURCE_METADATA to JsonPrimitive(part.text))),
         )
-    })
+    }
+    return updated?.let { message.copy(parts = it) } ?: message
 }
 
 fun UIMessage.speechText(): String = parts.filterIsInstance<UIMessagePart.Text>().joinToString("\n") {

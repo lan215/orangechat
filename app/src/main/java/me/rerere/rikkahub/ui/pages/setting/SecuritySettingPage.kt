@@ -49,6 +49,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Alert01
 import me.rerere.hugeicons.stroke.ArrowRight01
+import me.rerere.rikkahub.data.ai.tools.LocalMomentsChatDraftContract
+import me.rerere.rikkahub.data.ai.tools.LocalMomentsContract
 import me.rerere.rikkahub.data.ai.tools.loading.AssistantToolLoadingConfig
 import me.rerere.rikkahub.data.ai.tools.loading.ToolCatalogBuilder
 import me.rerere.rikkahub.data.ai.tools.loading.ToolLoadingMode
@@ -133,11 +135,20 @@ internal fun buildSelectablePinGroups(
             groupKey = ToolCatalogBuilder.builtinGroupKey("moments"),
             displayName = "本机朋友圈",
             sourceLabel = "内置",
-            tools = listOf(
-                SelectablePinTool(ToolCatalogBuilder.builtinToolKey("moments", "local_moments_feed"), "local_moments_feed", "浏览朋友圈"),
-                SelectablePinTool(ToolCatalogBuilder.builtinToolKey("moments", "local_moments_publish"), "local_moments_publish", "发布朋友圈"),
-                SelectablePinTool(ToolCatalogBuilder.builtinToolKey("moments", "local_moments_comment"), "local_moments_comment", "评论互动"),
-            ),
+            tools = LocalMomentsContract.toolNames.map { name ->
+                val label = when (name) {
+                    LocalMomentsContract.TOOL_LIST -> "浏览朋友圈"
+                    LocalMomentsContract.TOOL_GET -> "查看动态详情"
+                    LocalMomentsContract.TOOL_SEARCH -> "搜索朋友圈"
+                    LocalMomentsContract.TOOL_COMMENTS -> "查看评论"
+                    LocalMomentsContract.TOOL_MEDIA_GET -> "查看动态媒体"
+                    LocalMomentsContract.TOOL_CHAT_EXCERPT_GET -> "查看聊天摘录"
+                    LocalMomentsContract.TOOL_PUBLISH -> "发布朋友圈"
+                    LocalMomentsChatDraftContract.TOOL_NAME -> "整理聊天草稿"
+                    else -> null
+                }
+                SelectablePinTool(ToolCatalogBuilder.builtinToolKey("moments", name), name, label)
+            },
         ),
     )
     add(
@@ -226,7 +237,7 @@ internal fun buildSelectablePinGroups(
 }
 
 internal fun effectivePinnedTools(config: AssistantToolLoadingConfig): Set<String> =
-    if (config.customizedPins) config.pinnedTools else (config.pinnedTools + RECOMMENDED_DEFAULT_PINNED_TOOL_KEYS)
+    if (config.customizedPins) config.resolvedPinnedTools else (config.resolvedPinnedTools + RECOMMENDED_DEFAULT_PINNED_TOOL_KEYS)
 
 internal fun groupToggleState(
     config: AssistantToolLoadingConfig,
@@ -463,7 +474,7 @@ internal fun ToolSettingsScreen(
                     headlineContent = { Text("强制确认工具调用") },
                     supportingContent = {
                         Text(
-                            "开启后，每次 AI 调用任何工具前都需要你手动确认",
+                            "开启后，仅在普通聊天中要求手动确认工具调用。后台主动消息可自行调用已获准的工具，无需逐次确认。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -627,7 +638,7 @@ private fun AssistantToolLoadingDetail(
                 selectableGroups.flatMapTo(hashSetOf()) { g -> g.tools.map { it.toolKey } }
             }
             val activePinnedGroupsCount = config.pinnedGroups.count { it in validGroupKeys }
-            val activePinnedToolsCount = config.pinnedTools.count { it in validToolKeys }
+            val activePinnedToolsCount = config.resolvedPinnedTools.count { it in validToolKeys }
             val pinnedSummary = if (!config.customizedPins) {
                 "推荐默认（联网搜索、语音等）"
             } else if (activePinnedGroupsCount == 0 && activePinnedToolsCount == 0) {

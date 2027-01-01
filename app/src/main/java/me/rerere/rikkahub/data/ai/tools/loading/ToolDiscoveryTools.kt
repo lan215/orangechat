@@ -224,7 +224,6 @@ internal fun buildLoadToolsMetaTool(
             return arr.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.contentOrNull?.trim() }
                 .filter { it.isNotBlank() }
                 .distinct()
-                .take(32)
         }
         val groups = stringList("groups")
         val tools = stringList("tools")

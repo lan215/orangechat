@@ -211,6 +211,7 @@ class GenerationHandler(
         listenRequestContext: ((List<UIMessage>) -> List<UIMessage>)? = null,
         toolCandidatesProvider: (suspend () -> List<me.rerere.rikkahub.data.ai.tools.loading.ToolCandidate>)? = null,
         toolLoadSession: me.rerere.rikkahub.data.ai.tools.loading.ToolLoadSession? = null,
+        listenCatalog: me.rerere.rikkahub.data.listen.ListenTurnCatalog? = null,
         activeScenarioToolNames: Set<String> = emptySet(),
         pluginPromptInjectionsForStep: (suspend (me.rerere.rikkahub.data.ai.tools.loading.ToolStepSnapshot?) -> List<String>)? = null,
     ): Flow<GenerationChunk> = flow {
@@ -346,22 +347,7 @@ class GenerationHandler(
                     autoApproveAllTools = settings.autoApproveAllTools,
                     forceConfirmToolCalls = settings.forceConfirmToolCalls,
                 )
-                val snapshot = currentStepSnapshot
-                if (snapshot == null || !approval.waitingForApproval) {
-                    approval
-                } else {
-                    approval.copy(
-                        calls = approval.calls.map { call ->
-                            if (call.isPending) {
-                                val version = snapshot.catalog.candidateByProviderName(call.toolName)
-                                    ?.descriptor?.definitionVersion
-                                if (version != null) call.withPinnedDefinitionVersion(version) else call
-                            } else {
-                                call
-                            }
-                        },
-                    )
-                }
+                approval.withToolTurnCheckpoint(messages, toolLoadSession, listenCatalog)
             },
             executeTool = { call, definition, _ ->
                 executeGenerationToolBatch(

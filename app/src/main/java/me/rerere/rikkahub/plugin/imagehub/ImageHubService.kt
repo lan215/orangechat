@@ -105,15 +105,17 @@ class ImageHubService(
         return bytes
     }
 
+    internal suspend fun readChatAttachment(file: File): ByteArray = io { read(file) }
+
     private data class Image(val bytes: ByteArray, val mime: String, val width: Int, val height: Int, val hash: String)
 
-    private fun inspect(bytes: ByteArray, hash: String = bytes.hubSha256()): Image {
+    private fun inspect(bytes: ByteArray, hash: String? = null): Image {
         if (bytes.isEmpty()) fail(INVALID_IMAGE)
         if (bytes.size > MAX_BYTES) fail(TOO_LARGE)
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         val meta = validateImage(bytes, bytes.size.toLong(), bounds)
-        return Image(bytes, meta.mime, meta.width, meta.height, hash)
+        return Image(bytes, meta.mime, meta.width, meta.height, hash ?: bytes.hubSha256())
     }
 
     private fun validateImage(bytes: ByteArray, length: Long, bounds: BitmapFactory.Options): FileMeta {
@@ -611,8 +613,10 @@ class ImageHubService(
     }
 
     /** Delete gallery rows and provenance only after the corresponding file was deleted. */
-    suspend fun deleteGeneratedImages(fileNames: Set<String>): Int = io {
+    suspend fun deleteGeneratedImages(fileNames: Set<String>, expectedRefCount: Int? = null): Int = io {
         mutations.withLock {
+            // Check the whole selection under the publish lock, before deleting even the first file.
+            if (expectedRefCount != null && countGeneratedRefs(fileNames) != expectedRefCount) fail(SOURCE_CHANGED)
             var deletedCount = 0
             val now = System.currentTimeMillis()
             for (name in fileNames) {
@@ -620,7 +624,7 @@ class ImageHubService(
                 currentCoroutineContext().ensureActive()
                 withContext(NonCancellable) {
                     if (file.delete()) {
-                        dao.findActiveBySourceRef("images:$name")?.let { grantStore.forget(it.id) }
+                        dao.activeSharedRefIds(listOf("images:$name")).forEach { grantStore.forget(it) }
                         dao.removeGeneratedFileRecords(name, now)
                         deletedCount++
                     }
@@ -631,11 +635,11 @@ class ImageHubService(
     }
 
     suspend fun countSharedRefsForGeneratedFiles(fileNames: Set<String>): Int = io {
-        fileNames.count { name ->
-            val row = dao.findActiveBySourceRef("images:$name")
-            row != null && row.storageMode == ImageHubStorageMode.REF
-        }
+        mutations.withLock { countGeneratedRefs(fileNames) }
     }
+
+    private suspend fun countGeneratedRefs(fileNames: Set<String>): Int =
+        fileNames.chunked(900).sumOf { names -> dao.activeSharedRefIds(names.map { "images:$it" }).size }
 
     suspend fun privateAssetThumbnailFile(
         callerPluginId: String,

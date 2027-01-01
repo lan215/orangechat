@@ -30,6 +30,14 @@ import org.robolectric.annotation.Config
 class ChatMessageToolsUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
+    @Test fun speechPreviewShowsWordsBeforeTruncationWithoutChangingTheCall() {
+        val input = """{"text":"[whispers][short pause]晚安呀[laughs]。"}"""
+        val tool = UIMessagePart.Tool("speech", "text_to_speech", input, approvalState = ToolApprovalState.Pending)
+        renderHistories(listOf(tool))
+        compose.onNodeWithText("语音：晚安呀。").assertIsDisplayed()
+        org.junit.Assert.assertEquals(input, tool.input)
+    }
+
     @Test fun failedWorkspaceWritesDoNotShowFileDownloadChips() {
         val header = UIMessagePart.Text("腾讯云 · ubuntu@host:22").apply {
             metadata = kotlinx.serialization.json.buildJsonObject {

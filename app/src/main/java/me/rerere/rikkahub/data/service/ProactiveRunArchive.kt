@@ -13,6 +13,7 @@ import kotlinx.serialization.json.put
 import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.executionCheckpointState
+import me.rerere.rikkahub.data.ai.tools.PROACTIVE_MEMO_TOOL
 import java.io.File
 import java.io.ByteArrayOutputStream
 import java.io.FileOutputStream
@@ -155,6 +156,11 @@ internal class ProactiveRunArchive(
         ))))
     }
 
+    // Apply the same view to existing archives and new runs before pagination or summarization.
+    // The next wake receives open private items directly from ProactiveMemoStore.
+    private fun ProactiveArchivedRun.forHistory(): ProactiveArchivedRun =
+        copy(tools = tools.filterNot { it.name == PROACTIVE_MEMO_TOOL })
+
     /** Stable run IDs are cursors; unknown/rotated cursors are explicit, not a cross-session lookup. */
     fun list(limit: Int = 10, before: String? = null): JsonObject = synchronized(lock) {
         require(limit in 1..20) { "limit must be 1..20" }
@@ -165,7 +171,7 @@ internal class ProactiveRunArchive(
             if (it < 0) return@synchronized buildJsonObject { put("error", "cursor_unavailable_in_this_conversation") }
             it + 1
         }
-        val page = newest.drop(start).take(limit)
+        val page = newest.drop(start).take(limit).map { it.forHistory() }
         buildJsonObject {
             put("scope", "current_assistant_and_conversation")
             put("runs", JsonArray(page.map(::summary)))
@@ -181,7 +187,7 @@ internal class ProactiveRunArchive(
         checkId(runId)
         require(offset >= 0) { "offset must be non-negative" }
         require(limit in 1..16000) { "limit must be 1..16000 characters" }
-        val run = load().runs.find { it.id == runId }
+        val run = load().runs.find { it.id == runId }?.forHistory()
             ?: return@synchronized buildJsonObject { put("error", "run_not_found_in_this_conversation") }
         val document = json.encodeToString(run)
         require(offset <= document.length) { "offset exceeds record length" }
@@ -209,7 +215,7 @@ internal class ProactiveRunArchive(
 
     fun recentSummary(limit: Int = 5): String = synchronized(lock) {
         require(limit in 1..20)
-        val runs = load().runs.takeLast(limit)
+        val runs = load().runs.takeLast(limit).map { it.forHistory() }
         if (runs.isEmpty()) return@synchronized ""
         buildString {
             appendLine("<proactive_run_history>")

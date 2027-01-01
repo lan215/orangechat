@@ -154,13 +154,9 @@ internal fun GongduLookRoom(conversationId: String, onNavigateBack: () -> Unit) 
     val settings by settingsStore.settingsFlow.collectAsStateWithLifecycle()
     val id = remember(conversationId) { runCatching { Uuid.parse(conversationId) }.getOrNull() }
     var assistantId by remember(id) { mutableStateOf<Uuid?>(null) }
-    var tab by rememberSaveable { mutableIntStateOf(if (config.configured) 0 else 3) }
-    var userPickedTab by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(config.configured) {
-        if (config.configured && !userPickedTab && tab == 3) {
-            tab = 0
-        }
-    }
+    // Only follow asynchronously loaded configuration until the user chooses a tab or saves setup.
+    var requestedTab by rememberSaveable { mutableStateOf<Int?>(null) }
+    val tab = requestedTab ?: if (config.configured) 0 else 3
     var keyword by rememberSaveable { mutableStateOf(cachedSearchKeyword) }
     var feeds by remember(cachedFeeds) { mutableStateOf(cachedFeeds) }
     var results by remember(cachedSearchResults) { mutableStateOf(cachedSearchResults) }
@@ -222,7 +218,7 @@ internal fun GongduLookRoom(conversationId: String, onNavigateBack: () -> Unit) 
                 RoomTabs(
                     GongduTabs,
                     tab,
-                    onSelect = { userPickedTab = true; tab = it },
+                    onSelect = { requestedTab = it },
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
                 if (busy) {
@@ -248,12 +244,12 @@ internal fun GongduLookRoom(conversationId: String, onNavigateBack: () -> Unit) 
                     }
                 }
                 when (tab) {
-                    0 -> if (!config.configured) EmptyServiceBox { tab = 3 } else FeedGrid(
+                    0 -> if (!config.configured) EmptyServiceBox { requestedTab = 3 } else FeedGrid(
                         feeds, busy, header = {
                             RecommendationHeader(busy) { runAction { feeds = repo.feeds() } }
                         }, empty = "点「换一批」，把今天想逛的灵感贴进剪贴簿。", onOpen = openNote,
                     )
-                    1 -> if (!config.configured) EmptyServiceBox { tab = 3 } else FeedGrid(
+                    1 -> if (!config.configured) EmptyServiceBox { requestedTab = 3 } else FeedGrid(
                         results, busy, header = {
                             SearchHeader(
                                 keyword,
@@ -317,8 +313,11 @@ internal fun GongduLookRoom(conversationId: String, onNavigateBack: () -> Unit) 
                             }
                         },
                         onSave = { endpoint, token ->
+                            requestedTab = 3
                             runAction {
                                 repo.saveConfiguration(endpoint, token)
+                                login = ""
+                                qr = null
                                 message = "配置已保存，连接后可扫码登录"
                             }
                         },
@@ -1180,14 +1179,9 @@ internal fun GongduSetup(
     val p = gongduCollagePalette()
     var endpoint by remember(config.endpoint) { mutableStateOf(config.endpoint) }
     var token by remember(config.token) { mutableStateOf(config.token) }
-    // Service fields stay folded away once configured; first-time setup opens them directly.
-    var advanced by rememberSaveable { mutableStateOf(!config.configured) }
-    var userToggledAdvanced by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(config.configured) {
-        if (config.configured && !userToggledAdvanced) {
-            advanced = false
-        }
-    }
+    // Keep "连接服务" reachable until connection succeeds, while respecting manual expansion.
+    var advancedOverride by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    val advanced = advancedOverride ?: (!config.configured || !connected)
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -1234,8 +1228,7 @@ internal fun GongduSetup(
                 Column {
                     Row(
                         Modifier.fillMaxWidth().clickable {
-                            userToggledAdvanced = true
-                            advanced = !advanced
+                            advancedOverride = !advanced
                         }.padding(16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {

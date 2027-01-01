@@ -91,6 +91,25 @@ class ImageHubServiceTest {
     }
 
     @Test
+    fun deletingGeneratedFilesRechecksAllReferencesBeforeRemovingAnyFiles() = runBlocking {
+        val first = File(files.getImagesDir(), "first.png").apply { writeBytes(png) }
+        val second = File(files.getImagesDir(), "second.png").apply { writeBytes(png) }
+        val names = setOf(first.name, second.name)
+        val copy = hub.publishFromGeneratedFile(second.name, ImageHubStorageMode.COPY)
+        val initialCount = hub.countSharedRefsForGeneratedFiles(names)
+        assertEquals(0, initialCount)
+        val refs = listOf("one", "two").map { hub.publishFromGeneratedFile(second.name, idempotencyKey = it) }
+        assertEquals(2, hub.countSharedRefsForGeneratedFiles(names))
+        expect(ImageHubErrorCode.SOURCE_CHANGED) {
+            hub.deleteGeneratedImages(names, expectedRefCount = initialCount)
+        }
+        assertTrue(first.exists() && second.exists())
+        assertEquals(2, hub.deleteGeneratedImages(names, expectedRefCount = 2))
+        refs.forEach { assertEquals(ImageHubItemState.SOURCE_MISSING, hub.getSharedItem(it.id)?.state) }
+        assertArrayEquals(png, hub.resolveOriginal(copy.id).bytes)
+    }
+
+    @Test
     fun deletingGeneratedFilesOnlyRemovesGalleryRowsForSuccessfullyDeletedPaths() = runBlocking {
         val source = File(files.getImagesDir(), "native.png").apply { writeBytes(png) }
         val gallery = db.genMediaDao()

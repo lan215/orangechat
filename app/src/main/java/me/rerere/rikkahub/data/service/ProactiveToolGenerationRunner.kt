@@ -234,8 +234,9 @@ internal class ProactiveToolGenerationRunner(
                 val elapsed = System.currentTimeMillis() - startedAtMillis
                 val timeoutWrapUp = step > 0 && elapsed >= softWrapUpMillis
                 val remainingSteps = (maxToolSteps - step).coerceAtLeast(0)
-                val dailyLeft = if (step > 0 && task.trigger != "manual") remainingDailyTurns() else Int.MAX_VALUE
-                val lowDailyWrapUp = step > 0 && task.trigger != "manual" && dailyLeft <= 1
+                // The first request of a wake can already be the last funded model turn.
+                val dailyLeft = if (task.trigger == "manual") Int.MAX_VALUE else remainingDailyTurns()
+                val lowDailyWrapUp = dailyLeft <= 1
                 pendingNotice = when {
                     loopGuard.shouldStopTools -> loopGuard.warningMessage
                     timeoutWrapUp -> "本轮后台活动已临近时间上限，已停止新的工具调用。请整理当前进度并输出最终结果；还没做完的事可另起一行写 [TODO:未完事项] 留给下次醒来继续。"

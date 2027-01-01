@@ -6,6 +6,8 @@
 
 package me.rerere.rikkahub.ui.components.message
 
+import me.rerere.rikkahub.data.ai.transformers.interactionTranscript
+import me.rerere.rikkahub.data.ai.transformers.speechTranscript
 import me.rerere.rikkahub.data.interaction.withoutVideoCallTranscriptText
 import me.rerere.rikkahub.data.interaction.withoutJumpControl
 import me.rerere.rikkahub.utils.quotedBubbleSelection
@@ -103,7 +105,9 @@ fun ChatMessage(
     hideVideoCallTranscriptText: Boolean = false,
 ) {
     val sourceMessage = node.messages[node.selectIndex]
-    val renderedMessage = me.rerere.rikkahub.data.ai.transformers.interactionTranscript(sourceMessage, streaming = loading).withoutJumpControl().let { original ->
+    // Also cover messages saved by older versions, without rewriting history or user input.
+    val spoken = remember(sourceMessage, loading) { speechTranscript(sourceMessage, streaming = loading) }
+    val renderedMessage = interactionTranscript(spoken, streaming = loading).withoutJumpControl().let { original ->
         if (original.role == MessageRole.USER && original.parts.any {
                 it is UIMessagePart.Text && it.text.startsWith("\u2063[orange-watch-auto]")
             }

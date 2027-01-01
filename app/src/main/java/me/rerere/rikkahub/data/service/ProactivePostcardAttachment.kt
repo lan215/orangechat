@@ -7,6 +7,16 @@ import me.rerere.rikkahub.data.ai.tools.ToolNaming
 import me.rerere.rikkahub.data.datastore.Settings
 import kotlin.uuid.Uuid
 
+private const val POSTCARD_TOOL = "get_postcard_image"
+
+/** A tool card can render its own images, independently of the explicit attachments. */
+internal fun UIMessagePart.Tool.forPublishedPostcards(remainingUrls: MutableSet<String>): UIMessagePart.Tool? {
+    if (!toolName.startsWith("mcp_") || ToolNaming.toDisplayName(toolName) != POSTCARD_TOOL) return this
+    if (executionCheckpointState != "completed") return null
+    val sharedOutput = output.filter { it !is UIMessagePart.Image || remainingUrls.remove(it.url) }
+    return if (sharedOutput.any { it is UIMessagePart.Image }) copy(output = sharedOutput) else null
+}
+
 /** Share a deliberately selected postcard already returned by any authorized MCP server of this assistant. */
 internal fun proactivePostcardImages(
     messages: List<UIMessage>,
@@ -19,9 +29,9 @@ internal fun proactivePostcardImages(
     if (!decision.shouldSend || decision.silentActivity || !decision.sharePostcard || decision.message.isBlank()) return emptyList()
     val assistant = currentSettings.assistants.singleOrNull { it.id == assistantId } ?: return emptyList()
     val authorizedNames = assistant.mcpServers.flatMapTo(hashSetOf()) { serverId ->
-        if (authorizedProactiveMcpTool(currentSettings, assistantId, serverId, "get_postcard_image", manual = manual) != null) {
-            ToolNaming.legacyMcpToolNames(serverId, "get_postcard_image") +
-                ToolNaming.buildMcpToolName(serverId, "get_postcard_image")
+        if (authorizedProactiveMcpTool(currentSettings, assistantId, serverId, POSTCARD_TOOL, manual = manual) != null) {
+            ToolNaming.legacyMcpToolNames(serverId, POSTCARD_TOOL) +
+                ToolNaming.buildMcpToolName(serverId, POSTCARD_TOOL)
         } else {
             emptySet()
         }

@@ -5,13 +5,66 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.canResumeToolExecution
+import me.rerere.rikkahub.data.ai.tools.loading.ToolLoadScope
+import me.rerere.rikkahub.data.ai.tools.loading.ToolLoadSession
+import me.rerere.rikkahub.data.ai.tools.loading.ToolLoadSessionCheckpoint
+import me.rerere.rikkahub.data.listen.ListenTurnCatalog
+import me.rerere.rikkahub.plugin.provider.TurnImageScope
 
 private const val TOOL_EXECUTION_CHECKPOINT = "orange_tool_execution"
 private const val TOOL_DEFINITION_VERSION_META = "orange_tool_def_version"
+private const val TOOL_LOAD_CHECKPOINT = "orange_tool_load_checkpoint"
+
+/** Save once per batch. Include earlier tool steps and this exact assistant message in the anchor. */
+internal fun GenerationToolApproval.withToolTurnCheckpoint(
+    messages: List<UIMessage>,
+    session: ToolLoadSession?,
+    listenCatalog: ListenTurnCatalog?,
+): GenerationToolApproval {
+    if (!waitingForApproval) return this
+    val listenSearch = listenCatalog?.checkpoint()
+    if (session == null && listenSearch == null) return this
+    val anchor = TurnImageScope.computeBranchAnchor(messages)
+    val checkpoint = session?.exportCheckpoint(anchor) ?: requireNotNull(listenCatalog).let { turn ->
+        ToolLoadSessionCheckpoint(
+            assistantId = turn.assistantId,
+            conversationId = turn.conversationId,
+            scope = ToolLoadScope.FOREGROUND.name,
+            branchAnchorId = anchor,
+        )
+    }
+    val encoded = ToolLoadSession.encodeCheckpoint(checkpoint.copy(listenSearch = listenSearch))
+    val lastPending = calls.indexOfLast { it.isPending }
+    val catalog = session?.currentSnapshot()?.catalog
+    return copy(calls = calls.mapIndexed { index, call ->
+        if (!call.isPending) return@mapIndexed call
+        val version = catalog?.candidateByProviderName(call.toolName)?.descriptor?.definitionVersion
+        val pinned = version?.let(call::withPinnedDefinitionVersion) ?: call
+        if (index != lastPending) pinned else pinned.copy(metadata = buildJsonObject {
+            pinned.metadata?.forEach { (key, value) -> put(key, value) }
+            put(TOOL_LOAD_CHECKPOINT, encoded)
+        })
+    })
+}
+
+/** Only an approved/answered/denied call on the same branch can reopen the turn. */
+internal fun List<UIMessage>.restoreToolTurnCheckpoint(session: ToolLoadSession?, listenCatalog: ListenTurnCatalog) {
+    val last = lastOrNull()?.takeIf { it.role == MessageRole.ASSISTANT } ?: return
+    val raw = last.getTools().filter { it.canResumeExecution }.firstNotNullOfOrNull {
+        (it.metadata?.get(TOOL_LOAD_CHECKPOINT) as? JsonPrimitive)?.content
+    } ?: return
+    val saved = ToolLoadSession.decodeCheckpoint(raw) ?: return
+    if (saved.assistantId != listenCatalog.assistantId || saved.conversationId != listenCatalog.conversationId ||
+        saved.scope != ToolLoadScope.FOREGROUND.name || saved.branchAnchorId != TurnImageScope.computeBranchAnchor(this)
+    ) return
+    session?.restoreFromCheckpoint(saved)
+    saved.listenSearch?.let { listenCatalog.restore(it, this) }
+}
 
 internal val UIMessagePart.Tool.executionCheckpointState: String?
     get() = ((metadata?.get(TOOL_EXECUTION_CHECKPOINT) as? JsonObject)
@@ -32,7 +85,7 @@ internal val UIMessagePart.Tool.hasDurableToolEvidence: Boolean
 
 internal fun UIMessagePart.Tool.withExecutionCheckpoint(state: String): UIMessagePart.Tool = copy(
     metadata = buildJsonObject {
-        metadata?.forEach { (key, value) -> put(key, value) }
+        metadata?.forEach { (key, value) -> if (key != TOOL_LOAD_CHECKPOINT) put(key, value) }
         put(TOOL_EXECUTION_CHECKPOINT, buildJsonObject {
             put("state", state)
             put("toolCallId", toolCallId)

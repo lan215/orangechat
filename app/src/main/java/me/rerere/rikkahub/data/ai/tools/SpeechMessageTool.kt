@@ -54,12 +54,14 @@ private fun ttsProviderMetaLabel(provider: TTSProviderSetting): String = when (p
 }
 
 private fun buildSwitchableVoiceOptions(voices: List<ResolvedAiVoice>): List<SwitchableVoiceOption> {
-    val usedKeys = mutableMapOf<String, Int>()
+    val usedKeys = mutableSetOf<String>()
+    val nextSuffix = mutableMapOf<String, Int>()
     return voices.map { voice ->
         val base = voice.provider.name.trim().ifBlank { ttsProviderVendorLabel(voice.provider) }
-        val count = (usedKeys[base] ?: 0) + 1
-        usedKeys[base] = count
-        val key = if (count == 1) base else "$base #$count"
+        var key = base
+        var suffix = nextSuffix[base] ?: 2
+        while (!usedKeys.add(key)) key = "$base #${suffix++}"
+        nextSuffix[base] = suffix
         SwitchableVoiceOption(
             key = key,
             provider = voice.provider,
@@ -248,9 +250,9 @@ internal fun speechMessageTool(
                     check(selectedProvider() == provider) { "语音提供商或配置已切换，请依据新工具参数重新发送；本次未请求语音服务。" }
                     provider
                 } else {
-                    val matched = voiceOptions.firstOrNull {
-                        it.key == requestedVoice || it.provider.id.toString() == requestedVoice
-                    } ?: error("未找到允许使用的声线「$requestedVoice」，请从当前可用声线中选择；本次未请求语音服务。")
+                    val matched = voiceOptions.firstOrNull { it.key == requestedVoice }
+                        ?: voiceOptions.firstOrNull { it.provider.id.toString() == requestedVoice }
+                        ?: error("未找到允许使用的声线「$requestedVoice」，请从当前可用声线中选择；本次未请求语音服务。")
                     val liveVoices = switchableVoices()
                     check(liveVoices.any { it.provider == matched.provider }) {
                         "声线配置或开关已变更，请依据新工具参数重新发送；本次未请求语音服务。"

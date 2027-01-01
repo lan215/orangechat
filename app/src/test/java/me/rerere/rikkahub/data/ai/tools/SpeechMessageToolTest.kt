@@ -18,6 +18,26 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SpeechMessageToolTest {
+    @Test fun `every offered name selects exactly one voice even with numbered names`() = runBlocking {
+        val providers = listOf("A", "A", "A #2", "A #2").mapIndexed { i, name ->
+            TTSProviderSetting.ElevenLabs(name = name, modelId = "eleven_v4", voiceId = "voice-$i")
+        }
+        val spoken = mutableListOf<TTSProviderSetting>()
+        val tool = speechMessageTool(
+            selectedProvider = { providers.first() },
+            switchableVoices = { providers.map { ResolvedAiVoice(it, "") } },
+            generate = { selected, _, _ ->
+                spoken += selected
+                listOf(UIMessagePart.Audio("file:///synthetic.mp3"))
+            },
+        )
+        val names = (tool.parameters() as InputSchema.Obj).properties.getValue("voice").jsonObject
+            .getValue("enum").jsonArray.map { it.jsonPrimitive.content }
+        assertEquals(providers.size, names.distinct().size)
+        for (name in names) tool.execute(Json.parseToJsonElement("""{"voice":"$name","text":"[whispers]hi"}"""))
+        assertEquals(providers, spoken)
+    }
+
     @Test fun `tool refreshes capabilities and refuses an in-flight provider switch before spending`() = runBlocking {
         var provider: TTSProviderSetting = TTSProviderSetting.MiniMax()
         var calls = 0

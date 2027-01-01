@@ -11,6 +11,8 @@ import me.rerere.rikkahub.data.ai.tools.ToolNaming
 import me.rerere.rikkahub.data.datastore.ProactiveMessageSetting
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.ui.components.message.MessagePartBlock
+import me.rerere.rikkahub.ui.components.message.groupMessageParts
 import org.junit.Assert.*
 import org.junit.Test
 import kotlin.uuid.Uuid
@@ -35,6 +37,52 @@ class ProactivePostcardAttachmentTest {
     private fun images(messages: List<UIMessage>, allowedIds: Set<Uuid> = messages.map { it.id }.toSet(),
                        choose: ProactiveDecision = decision, latest: Settings = settings) = proactivePostcardImages(
         messages, allowedIds, choose, latest, assistant.id)
+
+    private fun publish(
+        receipt: UIMessage,
+        choice: ProactiveDecision = decision,
+        latest: Settings = settings,
+    ): UIMessage {
+        val last = UIMessage.assistant(choice.message)
+        val turns = listOf(receipt, last)
+        return buildProactivePublishedMessage(
+            turns, setOf(receipt.id, last.id), last, choice.message, images(turns, choose = choice, latest = latest),
+        )
+    }
+
+    private fun displayedImages(message: UIMessage) = message.parts.groupMessageParts().mapNotNull {
+        when (it) {
+            is MessagePartBlock.ToolImageBlock -> it.image
+            is MessagePartBlock.ContentBlock -> it.part as? UIMessagePart.Image
+            else -> null
+        }
+    }
+
+    @Test fun unsharedOrRevokedPostcardsNeverAppearViaToolCards() {
+        val ordinary = parseProactiveDecision("[CONTACT] 到啦。", false)
+        val revoked = settings.copy(assistants = listOf(assistant.copy(mcpServers = emptySet())))
+        for (message in listOf(
+            publish(receipt(), choice = ordinary),
+            publish(receipt(), latest = revoked),
+            publish(receipt(status = "failed")),
+            publish(receipt(output = listOf(postcard, postcard)), choice = ordinary),
+        )) {
+            assertTrue(displayedImages(message).isEmpty())
+            assertTrue(message.getTools().flatMap { it.output }.none { it is UIMessagePart.Image })
+        }
+    }
+
+    @Test fun sharedPostcardsAreDisplayedOnceAndOtherToolImagesRemainVisible() {
+        assertEquals(listOf(postcard), displayedImages(publish(receipt())))
+        val embedded = UIMessagePart.Image("data:image/png;base64,Y2FyZA==")
+        assertEquals(listOf(embedded), displayedImages(publish(receipt(output = listOf(embedded)))))
+        assertEquals(listOf(postcard), displayedImages(publish(receipt(output = listOf(postcard, postcard)))))
+        assertEquals(listOf(postcard), displayedImages(publish(receipt(name = "generate_image"))))
+        val cards = (1..5).map { UIMessagePart.Image("file:///app/cache/card-$it.png") }
+        val limited = publish(receipt(output = cards))
+        assertEquals(cards.take(4), displayedImages(limited))
+        assertFalse(limited.getTools().flatMap { it.output }.contains(cards.last()))
+    }
 
     @Test fun `explicit contact shares already returned postcard with control markers removed`() {
         assertEquals("把海边这张寄给你。", decision.message)

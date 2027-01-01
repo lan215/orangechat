@@ -53,6 +53,7 @@ import me.rerere.rikkahub.data.ai.transformers.collectInjections
 import me.rerere.rikkahub.data.ai.transformers.ExtraInfoInjectionCollector
 import me.rerere.rikkahub.data.ai.transformers.forProactiveExtraInfo
 import me.rerere.rikkahub.data.ai.transformers.transforms
+import me.rerere.tts.model.SpeechMarkup
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.interaction.ChatInteractionRepository
 import me.rerere.rikkahub.data.interaction.ReactionContextTurn
@@ -761,6 +762,10 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                                             .computeLogicalTurnAnchor(activeConversation.currentMessages),
                                     )
                                 } else null
+                                val listenCatalog = me.rerere.rikkahub.data.listen.ListenTurnCatalog(
+                                    assistant.id.toString(), conversationId.toString(),
+                                )
+                                myJob.invokeOnCompletion { listenCatalog.close() }
                                 suspend fun buildCurrentProactiveCandidates(): List<me.rerere.rikkahub.data.ai.tools.loading.ToolCandidate> {
                                     if (!modelSupportsTools) return emptyList()
                                     val liveSettings = settingsStore.settingsFlow.first().withConversationConfig(activeConversation)
@@ -782,6 +787,7 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                                                 headless = false,
                                                 momentsTurnAnchorUserId = latestUserMessage.id,
                                                 turnImageScope = turnImageScope,
+                                                listenCatalog = listenCatalog,
                                             ),
                                         )
                                     } else {
@@ -1020,12 +1026,10 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                                     task = task,
                                     startedAtMillis = runStartedAtMillis,
                                     remainingDailyTurns = {
-                                        runCatching {
-                                            executor.store.remainingDailyModelTurns(
-                                                executor.host(listOf(task.conversationId)),
-                                                System.currentTimeMillis(),
-                                            )
-                                        }.getOrDefault(Int.MAX_VALUE)
+                                        executor.store.remainingDailyModelTurns(
+                                            executor.host(listOf(task.conversationId)),
+                                            System.currentTimeMillis(),
+                                        )
                                     },
                                     stepSnapshotProvider = proactiveToolLoadSession?.let { loadSession ->
                                         { step, isFinalTurn ->
@@ -1151,13 +1155,17 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                                     .joinToString("\n") { it.text }.trim()
                                 val reasoningText = aiMessage.parts.filterIsInstance<UIMessagePart.Reasoning>()
                                     .joinToString("\n") { it.reasoning }
-                                val decision = limitProactiveContact(parseProactiveDecision(
+                                val contact = parseProactiveDecision(
                                     rawText,
                                     reasoningText,
                                     hasJumpFlag,
                                     alwaysRespond = latestProactiveSetting.alwaysRespond,
-                                ), triggerSource == "manual" || proactiveState.followUpCount < latestProactiveSetting.maxFollowUpMessages.coerceIn(1, 8))
-                                val replyText = decision.message
+                                )
+                                // Parse contact/notes first. Only the spoken words go to notifications and state.
+                                val replyText = SpeechMarkup.transcript(contact.message)
+                                val mayContact = triggerSource == "manual" ||
+                                    proactiveState.followUpCount < latestProactiveSetting.maxFollowUpMessages.coerceIn(1, 8)
+                                val decision = limitProactiveContact(contact, mayContact && replyText.isNotBlank())
                                 runActivityNote = decision.activityNote
                                 decision.pendingTodos.forEach { todo ->
                                     runCatching { memoStore.add(title = todo) }
@@ -1177,24 +1185,6 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                                     stateStore.stopUntilUserReturns(proactiveState)
                                 }
 
-                                // 若移除了标记，同步更新 session 里 aiMessage 的文本 parts
-                                val cleanedAiMessage = if (rawText != replyText) {
-                                    var visibleTextWritten = false
-                                    aiMessage.copy(
-                                        parts = aiMessage.parts.map { part ->
-                                            if (part is UIMessagePart.Text) {
-                                                if (!visibleTextWritten) {
-                                                    visibleTextWritten = true
-                                                    UIMessagePart.Text(replyText)
-                                                } else {
-                                                    UIMessagePart.Text("")
-                                                }
-                                            } else {
-                                                part
-                                            }
-                                        }
-                                    )
-                                } else aiMessage
                                 trace.event(
                                     "decision",
                                     "send=${decision.shouldSend} wait=${decision.waitMinutes ?: 0} " +
@@ -1251,8 +1241,8 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                                         message = buildProactivePublishedMessage(
                                             finalMessages = finalMessages,
                                             runMessageIds = runAssistantMessageIds,
-                                            finalMessage = cleanedAiMessage,
-                                            replyText = replyText,
+                                            finalMessage = aiMessage,
+                                            replyText = decision.message,
                                             postcardImages = postcardImages,
                                         ),
                                         archiveRunId = task.taskId,

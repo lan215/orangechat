@@ -44,6 +44,7 @@ import me.rerere.rikkahub.data.interaction.buildAssistantSelfCustomizationTools
 import me.rerere.rikkahub.data.interaction.buildChatInteractionTools
 import me.rerere.rikkahub.data.interaction.buildRichChatTools
 import me.rerere.rikkahub.data.interaction.effectiveChatReactionPresets
+import me.rerere.rikkahub.data.listen.ListenTurnCatalog
 import me.rerere.rikkahub.data.listen.listenTools
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
@@ -180,6 +181,7 @@ internal class ChatToolBuilder(
         momentsTurnAnchorUserId: Uuid? = null,
         turnImageScope: TurnImageScope? = null,
         suppressAppWebSearch: Boolean = false,
+        listenCatalog: ListenTurnCatalog? = null,
     ): List<ToolCandidate> = buildList {
         fun addBuiltins(tools: Iterable<Tool>, moduleOverride: String? = null) {
             tools.forEach { add(ToolCatalogBuilder.builtinCandidate(it, moduleOverride = moduleOverride)) }
@@ -203,7 +205,7 @@ internal class ChatToolBuilder(
             conversation = conversation,
             headless = headless,
         )
-        addBuiltins(listenTools(invocationContext), moduleOverride = "gongdu")
+        addBuiltins(listenTools(invocationContext, listenCatalog), moduleOverride = "gongdu")
         addBuiltins(readingTools(invocationContext), moduleOverride = "gongdu")
         val momentsBudgetAnchorUserId = if (headless) {
             null

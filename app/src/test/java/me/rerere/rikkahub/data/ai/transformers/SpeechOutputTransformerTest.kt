@@ -11,6 +11,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SpeechOutputTransformerTest {
+    @Test fun `ElevenLabs controls stay in replay but never in assistant words or streaming prefixes`() {
+        val raw = "[whispers]你好[long pause]呀[laughs]。"
+        val displayed = speechTranscript(UIMessage.assistant(raw))
+        assertEquals("你好呀。", displayed.toText())
+        assertEquals(raw, displayed.speechText())
+        assertEquals(displayed, speechTranscript(displayed))
+        for (tail in listOf("[[vo", "[[/voi", "[whisp", "[short pa", "<#0.")) {
+            assertEquals("你好", speechTranscript(UIMessage.assistant("你好$tail")).toText())
+        }
+        val user = UIMessage.user(raw)
+        assertEquals(user, speechTranscript(user))
+        for (tail in listOf("[", "[s", "[[v", "(lau", "<#0.")) {
+            assertEquals("你好", speechTranscript(UIMessage.assistant("你好$tail"), streaming = true).toText())
+        }
+        assertEquals("你好[", speechTranscript(UIMessage.assistant("你好[")).toText())
+        assertEquals("你好[1]", speechTranscript(UIMessage.assistant("你好[1]")).toText())
+    }
+
     @Test fun `chat and external transcript stay clean while call and replay keep sentence controls`() {
         val raw = "[[voice emotion=happy speed=0.9 pitch=-2]]你好(laughs)<#0.3#>呀。[[/voice]]"
         val message = speechTranscript(UIMessage.assistant(raw))

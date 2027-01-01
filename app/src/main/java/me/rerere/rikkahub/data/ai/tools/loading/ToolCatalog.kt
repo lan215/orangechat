@@ -9,6 +9,7 @@ package me.rerere.rikkahub.data.ai.tools.loading
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import me.rerere.ai.core.Tool
+import me.rerere.rikkahub.data.ai.tools.LocalMomentsContract
 import java.security.MessageDigest
 import kotlin.uuid.Uuid
 
@@ -200,7 +201,7 @@ object ToolCatalogBuilder {
         rawName in setOf("search_web", "scrape_web", "web_fetch") -> "search"
         rawName in setOf("generate_image", "image_hub", "chat_images", "text_to_speech") -> "media"
         rawName.startsWith("gongdu_") || rawName in setOf("reading_tool", "music_tool") -> "gongdu"
-        rawName.startsWith("local_moments_") -> "moments"
+        rawName in LocalMomentsContract.toolNames || rawName.startsWith("local_moments_") -> "moments"
         rawName.startsWith("workspace_") || rawName in setOf("write_files", "list_zip_contents", "use_skill") -> "workspace"
         rawName in setOf(
             "get_time_info", "eval_javascript", "chart_display", "clipboard_tool",

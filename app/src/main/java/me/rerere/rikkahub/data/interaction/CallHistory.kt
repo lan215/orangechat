@@ -37,7 +37,9 @@ internal fun UIMessage.videoCallTranscriptEntry(userName: String, assistantName:
         annotations.any { it is ChatInteraction }) return null
     val words = parts.mapNotNull {
         when (it) {
-            is UIMessagePart.Text -> SpeechMarkup.transcript(VideoGiftProtocol.strip(it.text))
+            is UIMessagePart.Text -> if (role == MessageRole.ASSISTANT) {
+                SpeechMarkup.transcript(VideoGiftProtocol.strip(it.text))
+            } else it.text
             is UIMessagePart.VoiceMessage -> it.transcript
             else -> null
         }
@@ -59,19 +61,24 @@ internal fun ChatInteraction.linkedVideoCallTranscript(
     return resolvedVideoCallMessageIds(messages).mapNotNull { byId[it]?.videoCallTranscriptEntry(userName, assistantName) }
 }
 
+/** Older saved assistant lines can still contain delivery tags. User text is always literal. */
+internal fun ChatInteraction.displayTranscript(): List<CallTranscriptEntry>? = callTranscript?.map { row ->
+    if (row.role == "assistant") row.copy(text = SpeechMarkup.transcript(row.text)) else row
+}
+
 /** Video calls recover late revisions from exact IDs; ordinary voice keeps its legacy behavior. */
 internal fun ChatInteraction.transcriptFrom(messages: List<UIMessage>, userName: String, assistantName: String): List<CallTranscriptEntry> {
     if (videoCall && videoCallMessageIds.isNotEmpty()) {
         val recovered = linkedVideoCallTranscript(messages, userName, assistantName)
-        if (recovered.isEmpty()) return callTranscript.orEmpty()
+        if (recovered.isEmpty()) return displayTranscript().orEmpty()
         val existingIds = messages.mapTo(hashSetOf()) { it.id.toString() }
         if (videoCallMessageIds.all { it in existingIds }) return recovered
         // Preserve rows for removed originals while replacing revisions of still-present messages.
         val currentKeys = recovered.mapTo(hashSetOf()) { it.role to it.timestampMillis }
-        val missingRows = callTranscript.orEmpty().filter { (it.role to it.timestampMillis) !in currentKeys }
+        val missingRows = displayTranscript().orEmpty().filter { (it.role to it.timestampMillis) !in currentKeys }
         return (recovered + missingRows).sortedBy { it.timestampMillis }
     }
-    callTranscript?.let { return it }
+    displayTranscript()?.let { return it }
     val start = connectedAtMillis ?: return emptyList()
     val end = endedAtMillis ?: return emptyList()
     return messages.mapNotNull { message ->
@@ -80,7 +87,7 @@ internal fun ChatInteraction.transcriptFrom(messages: List<UIMessage>, userName:
             message.annotations.any { it is ChatInteraction }) return@mapNotNull null
         val words = message.parts.mapNotNull {
             when (it) {
-                is UIMessagePart.Text -> SpeechMarkup.transcript(it.text)
+                is UIMessagePart.Text -> if (message.role == MessageRole.ASSISTANT) SpeechMarkup.transcript(it.text) else it.text
                 is UIMessagePart.VoiceMessage -> it.transcript
                 else -> null
             }

@@ -148,6 +148,28 @@ class ProactiveActivityTest {
         assertEquals(original, injectProactiveActivities(original, listOf(pending), null))
     }
 
+    @Test fun oldMemoCardsAndExecutionRecordsAreExcludedFromNormalRequests() {
+        val memo = UIMessagePart.Tool("private", "proactive_memo", """{"title":"离开前的计划"}""",
+            output = listOf(UIMessagePart.Text("privatePlanMarker"))).withExecutionCheckpoint("completed")
+        val walk = UIMessagePart.Tool("walk", "explore", "{}",
+            output = listOf(UIMessagePart.Text("海边"))).withExecutionCheckpoint("completed")
+        val stored = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(memo, walk, UIMessagePart.Text("回来了")))
+        val user = UIMessage.user("去了哪里")
+        val records = listOf(
+            pending.copy(id = "tool-start:private", note = memo.toolName),
+            pending.copy(id = "tool:private", toolNames = listOf(memo.toolName)),
+            pending.copy(toolNames = listOf(memo.toolName, walk.toolName), toolDetails = listOf(proactiveToolDetail(memo))),
+        )
+        val request = injectProactiveActivities(listOf(stored, user), records, user.id.toString())
+        assertEquals(listOf(memo, walk), stored.getTools())
+        assertEquals(listOf(walk), request.first().getTools())
+        val serialized = Json.encodeToString(request)
+        assertFalse(serialized.contains("离开前的计划"))
+        assertFalse(serialized.contains("privatePlanMarker"))
+        assertFalse(serialized.contains("proactive_memo"))
+        assertTrue(request.last().toText().contains(walk.toolName))
+    }
+
     @Test fun `claimed history stays at original turn without reinjecting at new turn`() {
         val first = UIMessage.user("回来了")
         val next = UIMessage.user("继续")

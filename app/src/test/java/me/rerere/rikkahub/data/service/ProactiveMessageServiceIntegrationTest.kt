@@ -30,6 +30,7 @@ import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessageChoice
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.AppScope
+import me.rerere.rikkahub.data.ai.transformers.speechText
 import me.rerere.rikkahub.data.datastore.AssistantProactiveConfig
 import me.rerere.rikkahub.data.datastore.ProactiveGlobalPolicy
 import me.rerere.rikkahub.data.datastore.ProactiveMessageSetting
@@ -255,18 +256,56 @@ class ProactiveMessageServiceIntegrationTest {
         trigger()
         awaitBody(target, "我回来啦。")
         val saved = repository.getConversationById(target.conversation.id)!!
-        // Merged into ONE single assistant bubble while preserving all 11 executed tool cards!
+        // The wake can see all receipts. Only non-private tools belong in the chat bubble.
         assertEquals(target.conversation.currentMessages.size + 1, saved.currentMessages.size)
         val published = saved.currentMessages.last()
         assertEquals("我回来啦。", published.toText().trim())
-        assertEquals(11, published.getTools().size)
+        assertEquals(listOf("schedule_proactive_wakeup"), published.getTools().map { it.toolName })
+        assertFalse(JsonInstant.encodeToString(published).contains("探索任务-"))
         assertTrue(published.getTools().all { it.isExecuted })
         assertEquals(11, observedResults.size)
         val records = ProactiveActivityStore(app, target.assistant.id.toString(), target.conversation.id.toString()).snapshot()
         assertEquals(11, records.single { it.outcome == "决定发送主动消息" }.toolDetails.size)
         val memos = ProactiveMemoStore(app, target.assistant.id.toString(), target.conversation.id.toString()).openMemos()
         assertTrue(memos.any { it.title == "下次继续去森林" })
+        assertEquals(10, memos.count { it.title.startsWith("探索任务-") })
         assertEquals(3, provider.requests.size)
+    }
+
+    @Test fun lastAutomaticTurnRequestsOnlyTextEvenOnTheFirstStep() = runBlocking {
+        val target = installTargets(1).single()
+        enableWakeupTools(target)
+        settings.update { current ->
+            val proactive = current.proactiveMessageSetting
+            current.copy(proactiveMessageSetting = proactive.copy(
+                globalPolicy = proactive.globalPolicy.copy(dailyModelTurnLimit = 1),
+            ))
+        }
+        val assistantId = target.assistant.id.toString()
+        val conversationId = target.conversation.id.toString()
+        ProactiveWakeupStore(app).put(ProactiveWakeup(assistantId, conversationId,
+            System.currentTimeMillis() - 1000, "收尾"))
+        var advertisedTools = emptyList<String>()
+        provider.respond = { _, params ->
+            advertisedTools = params.tools.map { it.name }
+            if ("proactive_memo" in advertisedTools) {
+                UIMessage(role = MessageRole.ASSISTANT, parts = listOf(
+                    UIMessagePart.Tool("unwanted", "proactive_memo", """{"action":"add","title":"不应执行"}"""),
+                ))
+            } else UIMessage.assistant("[CONTACT] 今天先到这里。")
+        }
+        trigger("automatic")
+        val store = ProactiveTaskStore(app)
+        awaitCondition("final automatic turn must reach a terminal state") {
+            store.snapshot().tasks.any { it.status in setOf(
+                ProactiveTaskStatus.Sent, ProactiveTaskStatus.Failed, ProactiveTaskStatus.Cancelled,
+            ) }
+        }
+        assertTrue(advertisedTools.isEmpty())
+        assertTrue(ProactiveMemoStore(app, assistantId, conversationId).openMemos().isEmpty())
+        assertEquals(1, provider.requests.size)
+        assertEquals(1, store.snapshot().days.values.sumOf { it.modelTurns })
+        assertEquals("今天先到这里。", repository.getConversationById(target.conversation.id)!!.currentMessages.last().toText())
     }
 
     @Test fun proactiveOnDemandModeMountsCompactSurfaceThenLoadsDeferredGroupDynamically() = runBlocking {
@@ -445,6 +484,51 @@ class ProactiveMessageServiceIntegrationTest {
         assertEquals(due, executor.store.snapshot().nextSlots.getValue(target.assistant.id.toString()).dueAtMillis)
         executor.drain("manual") { claimed = true }
         assertTrue(claimed)
+    }
+
+    @Test fun contactCleansSpeechControlsAndPreservesOnlyDeliveryForReplay() = runBlocking {
+        shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        val notifications = shadowOf(app.getSystemService(android.app.NotificationManager::class.java))
+        val target = installTargets(1).single()
+        enableWakeupTools(target)
+        val delivery = "[whispers]晚安[short pause]啦[[voice emotion=happy]]。[[/voice]]"
+        provider.respond = { _, _ -> UIMessage.assistant("[CONTACT] $delivery\n[NOTE:记得喝水]") }
+        trigger()
+        awaitCondition("new contact") {
+            repository.getConversationById(target.conversation.id)!!.currentMessages.size >
+                target.conversation.currentMessages.size
+        }
+        val saved = repository.getConversationById(target.conversation.id)!!.currentMessages.last()
+        assertEquals("晚安啦。", saved.toText())
+        assertEquals(delivery, saved.speechText())
+        val id = target.conversation.id.hashCode()
+        awaitCondition("contact notification") { notifications.getNotification(id) != null }
+        val extras = notifications.getNotification(id).extras
+        assertEquals("晚安啦。", extras.getCharSequence(android.app.Notification.EXTRA_TEXT))
+        assertEquals("晚安啦。", extras.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT))
+    }
+
+    @Test fun reasoningOnlyTurnCleansTheFinalContactWithoutLosingElevenLabsDelivery() = runBlocking {
+        val target = installTargets(1).single()
+        enableWakeupTools(target)
+        provider.respond = { _, params ->
+            if (provider.requests.size == 1) {
+                UIMessage(role = MessageRole.ASSISTANT, parts = listOf(UIMessagePart.Reasoning("先想想")))
+            } else {
+                check(params.tools.isEmpty())
+                UIMessage.assistant("[CONTACT] [whispers]早呀[laughs]！")
+            }
+        }
+        trigger()
+        awaitCondition("finalized contact") {
+            repository.getConversationById(target.conversation.id)!!.currentMessages.size >
+                target.conversation.currentMessages.size
+        }
+        val saved = repository.getConversationById(target.conversation.id)!!.currentMessages.last()
+        assertEquals(2, provider.requests.size)
+        assertEquals("先想想", saved.parts.filterIsInstance<UIMessagePart.Reasoning>().single().reasoning)
+        assertEquals("早呀！", saved.parts.filterIsInstance<UIMessagePart.Text>().single().text)
+        assertEquals("[whispers]早呀[laughs]！", saved.speechText())
     }
 
     @Test fun nonForegroundEnrolledAssistantUsesItsProviderAndPersistsInItsRoomWindow() = runBlocking {

@@ -476,7 +476,7 @@ internal class VoiceCallTurnOrchestrator(
         ) return
         // 防御：任何协议标签都不允许进入气泡/字幕/TTS。
         val text = VideoGiftProtocol.strip(currentText)
-        host.uiState.update { it.copy(assistantText = SpeechMarkup.transcript(text)) }
+        host.uiState.update { it.copy(assistantText = SpeechMarkup.transcript(text, streaming = true)) }
         host.callTranscript.record(
             "assistant:" + entry.id,
             "assistant",

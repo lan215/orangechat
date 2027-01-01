@@ -393,7 +393,7 @@ internal class PluginHubImages(
                         )
                     val customName = (p["name"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
                     val customDesc = (p["description"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
-                    val bytes = candidate.file.readBytes()
+                    val bytes = imageHubService.readChatAttachment(candidate.file)
                     val sourceType = if (candidate.origin == "tool") ImageHubSourceType.GENERATED else ImageHubSourceType.UPLOAD
                     val created = imageHubService.publishFromRawBytes(
                         bytes = bytes,

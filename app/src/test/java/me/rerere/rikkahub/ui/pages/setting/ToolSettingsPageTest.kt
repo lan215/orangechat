@@ -12,11 +12,16 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import me.rerere.ai.core.Tool
 import me.rerere.rikkahub.data.ai.mcp.McpCommonOptions
 import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
 import me.rerere.rikkahub.data.ai.mcp.McpTool
+import me.rerere.rikkahub.data.ai.tools.LocalMomentsChatDraftContract
+import me.rerere.rikkahub.data.ai.tools.LocalMomentsContract
 import me.rerere.rikkahub.data.ai.tools.loading.AssistantToolLoadingConfig
 import me.rerere.rikkahub.data.ai.tools.loading.ToolCatalogBuilder
+import me.rerere.rikkahub.data.ai.tools.loading.ToolLoadScope
+import me.rerere.rikkahub.data.ai.tools.loading.ToolLoadSession
 import me.rerere.rikkahub.data.ai.tools.loading.ToolLoadingMode
 import me.rerere.rikkahub.data.datastore.DisplaySetting
 import me.rerere.rikkahub.data.datastore.Settings
@@ -125,6 +130,9 @@ class ToolSettingsPageTest {
         compose.onNodeWithText("工具设置").assertIsDisplayed()
         compose.onNodeWithText("工具加载（按助手）").assertIsDisplayed()
         compose.onNodeWithText("强制确认工具调用").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(
+            "开启后，仅在普通聊天中要求手动确认工具调用。后台主动消息可自行调用已获准的工具，无需逐次确认。",
+        ).performScrollTo().assertIsDisplayed()
 
         // Default mode is FULL; 常驻工具 is hidden until ON_DEMAND is selected.
         compose.onNodeWithText("常驻工具").assertDoesNotExist()
@@ -161,6 +169,41 @@ class ToolSettingsPageTest {
         assertFalse(afterReset.customizedPins)
         assertTrue(afterReset.pinnedGroups.isEmpty())
         assertTrue(afterReset.pinnedTools.isEmpty())
+    }
+
+    @Test
+    fun momentsGroupAndIndividualPinsMountOnlyTheSelectedAuthorizedToolsIncludingOldPins() {
+        val settings = sampleSettings()
+        val config = AssistantToolLoadingConfig(mode = ToolLoadingMode.ON_DEMAND, customizedPins = true)
+        val group = buildSelectablePinGroups(settings, settings.assistants.single(), emptyList())
+            .single { it.groupKey == "builtin:moments" }
+        val names = with(LocalMomentsContract) {
+            listOf(TOOL_LIST, TOOL_GET, TOOL_SEARCH, TOOL_COMMENTS, TOOL_MEDIA_GET,
+                TOOL_CHAT_EXCERPT_GET, TOOL_PUBLISH, LocalMomentsChatDraftContract.TOOL_NAME)
+        }
+        fun mounted(pins: AssistantToolLoadingConfig, authorized: List<String> = names): Set<String> {
+            val candidates = authorized.map { name ->
+                ToolCatalogBuilder.builtinCandidate(Tool(name, "fixture", execute = { emptyList() }))
+            }
+            return ToolLoadSession(assistantId.toString(), "chat", "run", ToolLoadScope.FOREGROUND, pins)
+                .resolveStepSnapshot(candidates, 4).mountedTools.map { it.name }.intersect(names.toSet())
+        }
+        val whole = togglePinnedGroup(config, group)
+        assertEquals(names.toSet(), mounted(whole))
+        assertEquals(names.take(3).toSet(), mounted(whole, names.take(3)))
+        assertEquals(names.map { "builtin:moments:$it" }.toSet(), group.tools.map { it.toolKey }.toSet())
+        names.forEach { name ->
+            val pinned = togglePinnedTool(config, group, "builtin:moments:$name")
+            assertEquals(setOf(name), mounted(pinned))
+        }
+        val oldPins = config.copy(pinnedTools = setOf(
+            "builtin:moments:local_moments_feed", "builtin:moments:local_moments_comment",
+            "builtin:moments:local_moments_publish", "plugin:unchanged:foo",
+        ))
+        val expected = setOf(LocalMomentsContract.TOOL_LIST, LocalMomentsContract.TOOL_COMMENTS, LocalMomentsContract.TOOL_PUBLISH)
+        assertEquals(expected, mounted(oldPins))
+        assertEquals(expected.map { "builtin:moments:$it" }.toSet() + "plugin:unchanged:foo", effectivePinnedTools(oldPins))
+        assertEquals(expected - LocalMomentsContract.TOOL_LIST, mounted(togglePinnedTool(oldPins, group, "builtin:moments:moments_list")))
     }
 
     @Test

@@ -13,7 +13,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -21,8 +25,10 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.room.Room
 import com.dokar.sonner.rememberToasterState
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import me.rerere.ai.provider.ModelType
@@ -202,6 +208,61 @@ class SettingFilesPageImageHubTest {
         awaitText("其中有 1 条“跟随原图”的已共享引用会失效。已独立保存的工作台副本不受影响。")
         tap(compose.activity.getString(R.string.setting_files_page_cancel_action))
         assertArrayEquals(png, runBlocking { hub.resolveOriginal(copy.id).bytes })
+    }
+
+    @Test
+    fun generatedDeletionWaitsForSuccessfulCheckIncludingAfterRetry() {
+        val first = CompletableDeferred<Int>()
+        val retry = CompletableDeferred<Int>()
+        var checks = 0
+        var confirmed: Int? = null
+        compose.setContent {
+            MaterialTheme {
+                GeneratedImageDeleteDialog(
+                    targets = setOf("photo.png"),
+                    busy = false,
+                    countRefs = { if (++checks == 1) first.await() else retry.await() },
+                    onDelete = { confirmed = it },
+                    onDismiss = {},
+                )
+            }
+        }
+        compose.onNodeWithText("正在检查共享引用…").assertExists()
+        compose.onNodeWithText("删除").assertIsNotEnabled()
+        first.completeExceptionally(IllegalStateException("query failed"))
+        awaitText("重试")
+        compose.onNodeWithText("删除").assertIsNotEnabled()
+        tap("重试")
+        compose.onNodeWithText("正在检查共享引用…").assertExists()
+        compose.onNodeWithText("删除").assertIsNotEnabled()
+        assertNull(confirmed)
+        retry.complete(2)
+        awaitText("其中有 2 条“跟随原图”的已共享引用会失效，已独立保存的副本不受影响。")
+        compose.onNodeWithText("删除").assertIsEnabled().performClick()
+        assertEquals(2, confirmed)
+    }
+
+    @Test
+    fun autoNamingPreservesDraftAndSavingKeepsTheLatestUntouchedField() {
+        val file = upload()
+        val ref = runBlocking { hub.publishFromManagedFile(file.id).also { hub.markNamingPending(it.id) } }
+        show()
+        tap("已共享")
+        awaitText("photo.png")
+        tap("photo.png")
+        sheetTap("编辑名称和描述")
+        compose.onNodeWithText("图片名称").performScrollTo().performTextReplacement("我的草稿")
+        runBlocking { hub.applyAutoNamingResult(ref.id, "识图名称", "识图描述") }
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(hasSetTextAction() and hasText("识图描述")).fetchSemanticsNodes().size == 1
+        }
+        compose.onNodeWithText("我的草稿").assertExists()
+        sheetTap("保存修改")
+        awaitText("编辑名称和描述")
+        val saved = runBlocking { requireNotNull(hub.getSharedItem(ref.id)) }
+        assertEquals("我的草稿", saved.displayName)
+        assertEquals("识图描述", saved.description)
+        assertTrue(saved.userEdited)
     }
 
     @Test

@@ -260,6 +260,37 @@ class ImageHubAutoNamingAndToolsTest {
     }
 
     @Test
+    fun addRejectsOversizedOrGrowingChatAttachmentsBeforePublishing() = runBlocking {
+        val source = File(files.getImagesDir(), "large.png").apply { writeBytes(solidPng(0xFF11AA88.toInt())) }
+        var reportedLength = 12_000_001L
+        val candidate = HubChatImageCandidate(
+            attachmentId = "oversized",
+            name = source.name,
+            origin = "user",
+            file = object : File(source.path) {
+                override fun length() = reportedLength
+            },
+        )
+        val tool = PluginHubImages(hub).hostBrowserTool(chatImageResolver = object : HubChatImageResolver {
+            override fun listChatImages() = listOf(candidate)
+            override fun resolveChatImage(attachmentId: String) = candidate
+        })
+        suspend fun assertRejected(code: ImageHubErrorCode) {
+            val result = tool.execute(buildJsonObject {
+                put("action", "add")
+                put("attachment_id", candidate.attachmentId)
+            }).single() as UIMessagePart.Text
+            val error = json.parseToJsonElement(result.text).jsonObject
+            assertEquals("false", error["success"]?.jsonPrimitive?.content)
+            assertEquals(code.code, error["code"]?.jsonPrimitive?.content)
+            assertTrue(hub.listShared().items.isEmpty())
+        }
+        assertRejected(ImageHubErrorCode.TOO_LARGE)
+        reportedLength = source.length() - 1
+        assertRejected(ImageHubErrorCode.SOURCE_CHANGED)
+    }
+
+    @Test
     fun imageHubToolSupportsListChatAddUpdatePreviewByCodeAndDelete() = runBlocking {
         val chatImgFile = File(files.getImagesDir(), "chat_test.png").apply {
             writeBytes(solidPng(0xFF11AA88.toInt()))

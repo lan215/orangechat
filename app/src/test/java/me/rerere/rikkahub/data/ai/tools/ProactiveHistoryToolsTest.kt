@@ -12,6 +12,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.withExecutionCheckpoint
+import me.rerere.rikkahub.data.service.ProactiveMemoStore
 import me.rerere.rikkahub.data.service.ProactiveRunArchive
 import org.junit.Assert.*
 import org.junit.Before
@@ -27,6 +28,38 @@ class ProactiveHistoryToolsTest {
     private val context get() = ApplicationProvider.getApplicationContext<Context>()
 
     @Before fun reset() { File(context.filesDir, "proactive_run_archive_v1").deleteRecursively() }
+
+    @Test fun silentWakeKeepsPrivateNotesForTheNextWakeOnly() = runBlocking {
+        val archive = ProactiveRunArchive(context, "bear", "home")
+        val memo = buildProactiveMemoTools(context, "bear", "home").single()
+        val add = buildJsonObject {
+            put("action", "add")
+            put("title", "memoTitleMarker")
+            put("share_plan", "privatePlanMarker")
+        }
+        val list = buildJsonObject { put("action", "list") }
+        for (args in listOf(add, list)) {
+            val call = UIMessagePart.Tool(
+                args.getValue("action").jsonPrimitive.content, memo.name, args.toString(), output = memo.execute(args),
+            )
+            archive.recordTool("trip", call.withExecutionCheckpoint("completed"))
+        }
+        archive.recordTool("trip", UIMessagePart.Tool("walk", "look_around", "{}",
+            output = listOf(UIMessagePart.Text("海豚"))).withExecutionCheckpoint("completed"))
+        archive.finish("trip", "silent", "")
+
+        val history = buildProactiveHistoryTools(context, "bear", "home").single()
+        val detail = history.execute(buildJsonObject { put("action", "detail"); put("run_id", "trip") })
+            .filterIsInstance<UIMessagePart.Text>().single().text
+        for (view in listOf(archive.list().toString(), archive.recentSummary(), detail)) {
+            assertFalse(view.contains("memoTitleMarker"))
+            assertFalse(view.contains("privatePlanMarker"))
+            assertFalse(view.contains("proactive_memo"))
+            assertTrue(view.contains("look_around"))
+        }
+        assertTrue(detail.contains("海豚"))
+        assertTrue(ProactiveMemoStore(context, "bear", "home").formatForProactivePrompt().contains("privatePlanMarker"))
+    }
 
     @Test fun `history tool reads silent complete process without executing actions`() = runBlocking {
         val archive = ProactiveRunArchive(context, "bear", "home")

@@ -74,6 +74,18 @@ class CallHistoryTest {
             persisted.transcriptFrom(listOf(user, revised), "我", "对方").map { it.text })
     }
 
+    @Test fun onlyAssistantDeliveryIsHiddenWhenRecoveringOlderCalls() {
+        val rows = listOf(
+            CallTranscriptEntry("user", "我", "[whispers]示例", 1200),
+            CallTranscriptEntry("assistant", "对方", "[whispers]晚安[long pause]呀", 1300),
+        )
+        val stored = card.copy(callTranscript = rows)
+        assertEquals(listOf("[whispers]示例", "晚安呀"), stored.transcriptFrom(emptyList(), "我", "对方").map { it.text })
+        assertEquals("[whispers]晚安[long pause]呀", rows.last().text)
+        val history = listOf(at(UIMessage.user(rows.first().text), 1200), at(UIMessage.assistant(rows.last().text), 1300))
+        assertEquals(listOf("[whispers]示例", "晚安呀"), card.transcriptFrom(history, "我", "对方").map { it.text })
+    }
+
     @Test fun dedicatedTranscriptIsAuthoritativeAndSurvivesBackupSerialization() {
         val row = CallTranscriptEntry("user", "严槿", "本次通话", 1200)
         val original: UIMessageAnnotation = card.copy(callTranscript = listOf(row))

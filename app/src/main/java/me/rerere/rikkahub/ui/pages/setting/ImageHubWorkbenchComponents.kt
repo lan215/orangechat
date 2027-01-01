@@ -154,6 +154,52 @@ private fun Exception.imageMessage(): String {
 }
 
 @Composable
+internal fun GeneratedImageDeleteDialog(
+    targets: Set<String>,
+    busy: Boolean,
+    countRefs: suspend (Set<String>) -> Int,
+    onDelete: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var attempt by remember(targets) { mutableStateOf(0) }
+    var result by remember(targets, attempt) { mutableStateOf<Result<Int>?>(null) }
+    LaunchedEffect(targets, attempt) {
+        result = try {
+            Result.success(countRefs(targets))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+    val refs = result?.getOrNull()
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text("删除选中的生成图片？") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("将删除选中的 ${targets.size} 张生成图片，删除后无法恢复。")
+                when {
+                    result == null -> Text("正在检查共享引用…")
+                    refs == null -> {
+                        Text("无法检查共享引用，请重试。", color = MaterialTheme.colorScheme.error)
+                        TextButton(enabled = !busy, onClick = { attempt++ }) { Text("重试") }
+                    }
+                    refs > 0 -> Text(
+                        "其中有 $refs 条“跟随原图”的已共享引用会失效，已独立保存的副本不受影响。",
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !busy && refs != null, onClick = { refs?.let(onDelete) }) { Text("删除") }
+        },
+        dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("取消") } },
+    )
+}
+
+@Composable
 internal fun GeneratedImages(
     service: ImageHubService,
     plugins: List<PluginInfo>,
@@ -189,48 +235,30 @@ internal fun GeneratedImages(
         }
     }
 
-    if (pendingDeleteNames != null) {
-        val targets = pendingDeleteNames!!
-        var affectedRefs by remember(targets) { mutableStateOf<Int?>(null) }
-        LaunchedEffect(targets) {
-            affectedRefs = runCatching { service.countSharedRefsForGeneratedFiles(targets) }.getOrDefault(0)
-        }
-        AlertDialog(
-            onDismissRequest = { if (!busy) pendingDeleteNames = null },
-            title = { Text("删除选中的生成图片？") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("将删除选中的 ${targets.size} 张生成图片，删除后无法恢复。")
-                    val refs = affectedRefs ?: 0
-                    if (refs > 0) {
-                        Text(
-                            "其中有 $refs 条“跟随原图”的已共享引用会失效，已独立保存的副本不受影响。",
-                            color = MaterialTheme.colorScheme.error,
-                        )
+    pendingDeleteNames?.let { targets ->
+        GeneratedImageDeleteDialog(
+            targets = targets,
+            busy = busy,
+            countRefs = service::countSharedRefsForGeneratedFiles,
+            onDismiss = { pendingDeleteNames = null },
+            onDelete = { refs ->
+                pendingDeleteNames = null
+                busy = true
+                scope.launch {
+                    try {
+                        val deleted = service.deleteGeneratedImages(targets, expectedRefCount = refs)
+                        toaster.show("已删除 $deleted 张生成图片")
+                        selectedNames = emptySet()
+                        onExitSelecting()
+                        refresh++
+                    } catch (e: Exception) {
+                        if (e is ImageHubException && e.errorCode == ImageHubErrorCode.SOURCE_CHANGED) {
+                            toaster.show("共享引用数量已变化，请重新确认删除")
+                        } else toaster.show(e.imageMessage())
+                    } finally {
+                        busy = false
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(enabled = !busy, onClick = {
-                    pendingDeleteNames = null
-                    busy = true
-                    scope.launch {
-                        try {
-                            val deleted = service.deleteGeneratedImages(targets)
-                            toaster.show("已删除 $deleted 张生成图片")
-                            selectedNames = emptySet()
-                            onExitSelecting()
-                            refresh++
-                        } catch (e: Exception) {
-                            toaster.show(e.imageMessage())
-                        } finally {
-                            busy = false
-                        }
-                    }
-                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = {
-                TextButton(enabled = !busy, onClick = { pendingDeleteNames = null }) { Text("取消") }
             },
         )
     }
@@ -875,8 +903,9 @@ internal fun WorkbenchDetails(
     }
     var choosing by remember { mutableStateOf(false) }
     var editingMeta by remember(shared?.id) { mutableStateOf(false) }
-    var editName by remember(shared?.id, shared?.displayName) { mutableStateOf(shared?.displayName.orEmpty()) }
-    var editDescription by remember(shared?.id, shared?.description) { mutableStateOf(shared?.description.orEmpty()) }
+    // Untouched fields follow the latest recognition result. Only explicitly edited fields are saved.
+    var editName by remember(shared?.id) { mutableStateOf<String?>(null) }
+    var editDescription by remember(shared?.id) { mutableStateOf<String?>(null) }
     var confirming by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var original by remember(shared) { mutableStateOf<ByteArray?>(null) }
@@ -974,14 +1003,14 @@ internal fun WorkbenchDetails(
                 is WorkbenchImage.Shared -> with(image.item) {
                     if (editingMeta) {
                         OutlinedTextField(
-                            value = editName,
+                            value = editName ?: displayName,
                             onValueChange = { editName = it.take(48) },
                             label = { Text("图片名称") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
                         OutlinedTextField(
-                            value = editDescription,
+                            value = editDescription ?: description,
                             onValueChange = { editDescription = it.take(200) },
                             label = { Text("简短描述") },
                             minLines = 2,
@@ -993,7 +1022,7 @@ internal fun WorkbenchDetails(
                             horizontalArrangement = Arrangement.End,
                         ) {
                             TextButton(enabled = !busy, onClick = { editingMeta = false }) { Text("取消") }
-                            TextButton(enabled = !busy && editName.isNotBlank(), onClick = {
+                            TextButton(enabled = !busy && (editName ?: displayName).isNotBlank(), onClick = {
                                 perform(dismissAfter = false) {
                                     service.updateMetadata(
                                         hubImageId = id,
@@ -1060,8 +1089,8 @@ internal fun WorkbenchDetails(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     TextButton(enabled = !busy, onClick = {
-                        editName = shared.displayName
-                        editDescription = shared.description
+                        editName = null
+                        editDescription = null
                         editingMeta = true
                     }) { Text("编辑名称和描述") }
                     if (autoNamer != null && available) {

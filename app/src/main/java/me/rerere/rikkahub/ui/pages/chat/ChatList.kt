@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListItemInfo
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -98,6 +99,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastCoerceAtLeast
 import androidx.compose.ui.zIndex
@@ -142,13 +144,32 @@ import me.rerere.rikkahub.ui.components.ui.ListSelectableItem
 import me.rerere.rikkahub.ui.components.ui.RabbitLoadingIndicator
 import me.rerere.rikkahub.ui.components.ui.Tooltip
 import me.rerere.rikkahub.ui.hooks.ImeLazyListAutoScroller
-import me.rerere.rikkahub.utils.plus
 import kotlin.math.roundToInt
 import kotlin.uuid.Uuid
 
 private const val TAG = "ChatList"
 private const val LoadingIndicatorKey = "LoadingIndicator"
 private const val ScrollBottomKey = "ScrollBottomKey"
+
+private val ChatListMargin = 16.dp
+private val ChatListBottomSpace = 32.dp
+
+/** Use the padding from the same layout pass as the rows, including during keyboard and capture changes. */
+internal class ChatReadableViewport(private val layout: LazyListLayoutInfo, density: Density) {
+    // LazyColumn offsets are relative to its content origin, so the viewport can start below zero.
+    private val top = layout.viewportStartOffset +
+        (layout.beforeContentPadding - with(density) { ChatListMargin.roundToPx() }).coerceAtLeast(0)
+    private val bottom = layout.viewportEndOffset -
+        (layout.afterContentPadding - with(density) { ChatListBottomSpace.roundToPx() }).coerceAtLeast(0)
+
+    val visibleKeys: List<Any>
+        get() = if (bottom <= top) emptyList() else layout.visibleItemsInfo.mapNotNull { row ->
+            row.key.takeIf { row.size > 0 && row.offset < bottom && row.offset + row.size > top }
+        }
+
+    // Retain a small overlap between pages, even at a 100% volume-key scroll ratio.
+    val pageHeightPx = (bottom - top - with(density) { ChatListMargin.roundToPx() }).coerceAtLeast(0)
+}
 
 /** Plain holder (not snapshot state) so tracking the previous list never triggers recomposition. */
 private class CompressedHistoryToggleAnchor(var show: Boolean, var nodes: List<MessageNode>)
@@ -375,12 +396,12 @@ private fun ChatListNormal(
     val density = LocalDensity.current
     val activity = LocalActivity.current as? me.rerere.rikkahub.RouteActivity
 
-    DisposableEffect(Unit) {
+    val volumeScrollEnabled = settings.displaySetting.enableVolumeKeyScroll
+    val volumeScrollRatio = settings.displaySetting.volumeKeyScrollRatio
+    DisposableEffect(activity, state, density, volumeScrollEnabled, volumeScrollRatio) {
         val listener: (Boolean) -> Boolean = { isVolumeUp ->
-            if (settings.displaySetting.enableVolumeKeyScroll) {
-                val bottomPaddingPx = with(density) { 16.dp.toPx() }
-                val scrollAmount = (state.layoutInfo.viewportSize.height - bottomPaddingPx) *
-                    settings.displaySetting.volumeKeyScrollRatio
+            if (volumeScrollEnabled) {
+                val scrollAmount = ChatReadableViewport(state.layoutInfo, density).pageHeightPx * volumeScrollRatio
                 scope.launch { state.scrollBy(if (isVolumeUp) -scrollAmount else scrollAmount) }
                 true
             } else false
@@ -504,10 +525,11 @@ private fun ChatListNormal(
         val lifecycleOwner = LocalLifecycleOwner.current
         val displayNodesById = remember(displayNodes) { displayNodes.associate { it.id to it.currentMessage } }
         val currentDisplayNodesById by rememberUpdatedState(displayNodesById)
-        LaunchedEffect(conversation.id, lifecycleOwner) {
+        LaunchedEffect(conversation.id, lifecycleOwner, state, density) {
             lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 snapshotFlow {
-                    visibleAssistantMessageIds(currentDisplayNodesById, state.layoutInfo.visibleItemsInfo.map { it.key })
+                    val viewport = ChatReadableViewport(state.layoutInfo, density)
+                    visibleAssistantMessageIds(currentDisplayNodesById, viewport.visibleKeys)
                 }.collect { visibleIds ->
                     if (!seenMessageIds.containsAll(visibleIds)) {
                         seenMessageIds = ChatReadMarks.record(readContext, conversation.id, visibleIds)
@@ -569,9 +591,11 @@ private fun ChatListNormal(
         // optionalHazeSource disables itself and we restore bottom layout padding for clean stitching.
         LazyColumn(
             state = state,
-            contentPadding = PaddingValues(16.dp) + PaddingValues(
-                top = topInset - viewportTop,
-                bottom = if (captureProgress) 16.dp else viewportBottom + 16.dp,
+            contentPadding = PaddingValues(
+                start = ChatListMargin,
+                end = ChatListMargin,
+                top = ChatListMargin + (topInset - viewportTop),
+                bottom = ChatListBottomSpace + if (captureProgress) 0.dp else viewportBottom,
             ),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),

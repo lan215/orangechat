@@ -5,6 +5,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SpeechMarkupTest {
+    @Test fun `ElevenLabs instructions are audible but not visible and normal brackets survive`() {
+        val raw = "[Whispers]晚安[short pause]呀[laughs]。"
+        assertEquals("晚安呀。", SpeechMarkup.transcript(raw))
+        assertTrue(SpeechMarkup.hasControls(raw))
+        assertEquals(raw, SpeechMarkup.plainText(raw))
+        assertEquals(raw, SpeechMarkup.prepare(raw) { it.replace(Regex("\\[[^]]+]"), "") })
+        val ordinary = "[CONTACT] [示例] [sad](https://example.org) [1] [voice chat]"
+        assertEquals(ordinary, SpeechMarkup.transcript(ordinary))
+        assertFalse(SpeechMarkup.hasControls(ordinary))
+    }
+
     @Test fun `different sentences keep independent delivery and plain sentences keep defaults`() {
         val raw = "开头。[[voice emotion=happy speed=1.2 pitch=2]]开心(laughs)。[[/voice]]" +
             "[[voice emotion=sad speed=0.7 pitch=-2 volume=0.5]]慢一点<#0.3#>好。[[/voice]]结尾。"

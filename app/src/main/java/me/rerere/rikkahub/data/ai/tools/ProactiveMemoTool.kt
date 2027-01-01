@@ -21,6 +21,8 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.service.ProactiveMemo
 import me.rerere.rikkahub.data.service.ProactiveMemoStore
 
+internal const val PROACTIVE_MEMO_TOOL = "proactive_memo"
+
 /**
  * Private sticky-note tool for proactive wakeups so the assistant can keep track of
  * unfinished personal errands (e.g. game progress, someone met while exploring, a planned surprise)
@@ -35,7 +37,7 @@ internal fun buildProactiveMemoTools(
     val store = ProactiveMemoStore(context, assistantId, conversationId)
     return listOf(
         Tool(
-            name = "proactive_memo",
+            name = PROACTIVE_MEMO_TOOL,
             description = "管理你留给下一次主动醒来的自己的私人未完事项小纸条（仅主动唤醒可见，不会发进聊天，也不占用永久记忆）。" +
                 "适合记下还没做完的小事、半路没聊完的探索、想改天再回去看的地点或打算之后再给的惊喜。" +
                 "支持 list（查看）、add（新增，默认7天有效，可设 expire_days 1..30）、update（更新进度）、complete（标记完成）、drop（放弃）。",

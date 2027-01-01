@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.ai.tools.loading
 
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -19,8 +20,10 @@ import me.rerere.rikkahub.data.ai.GenerationToolApproval
 import me.rerere.rikkahub.data.ai.executeGenerationToolBatch
 import me.rerere.rikkahub.data.ai.prepareGenerationToolApproval
 import me.rerere.rikkahub.data.ai.runGenerationToolLoop
+import me.rerere.rikkahub.data.ai.restoreToolTurnCheckpoint
+import me.rerere.rikkahub.data.ai.withToolTurnCheckpoint
 import me.rerere.rikkahub.data.ai.tools.ToolNaming
-import me.rerere.rikkahub.data.ai.withPinnedDefinitionVersion
+import me.rerere.rikkahub.data.listen.ListenTurnCatalog
 import me.rerere.rikkahub.data.ai.pinnedDefinitionVersion
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -187,8 +190,16 @@ class ToolLoadingIntegrationTest {
             forceConfirmToolCalls = false,
         )
         assertTrue(prepared.waitingForApproval)
-        val pausedCall = prepared.calls.single().withPinnedDefinitionVersion(versionV1)
-        val checkpoint = session1.exportCheckpoint("branch-1")
+        val branch = listOf(UIMessage.user("send"), UIMessage.assistant("earlier tool step"),
+            UIMessage(role = MessageRole.ASSISTANT, parts = listOf(rawCall)))
+        val checkpointed = prepared.withToolTurnCheckpoint(branch, session1, ListenTurnCatalog("a1", "c1"))
+        val persisted = branch.dropLast(1) + branch.last().copy(parts = checkpointed.calls)
+        val reloaded = json.decodeFromString<List<UIMessage>>(json.encodeToString(persisted))
+        val pausedCall = reloaded.last().getTools().single()
+        assertEquals(versionV1, pausedCall.pinnedDefinitionVersion)
+        val approvedCall = pausedCall.copy(approvalState = ToolApprovalState.Approved)
+        val approved = reloaded.dropLast(1) + reloaded.last().copy(parts = listOf(approvedCall))
+        val turn = ListenTurnCatalog("a1", "c1")
 
         // Resume with MUTATED schema ("to_address" instead of "recipient") -> must reject as stale_schema!
         val session2 = ToolLoadSession(
@@ -198,9 +209,13 @@ class ToolLoadingIntegrationTest {
             scope = ToolLoadScope.FOREGROUND,
             config = AssistantToolLoadingConfig(mode = ToolLoadingMode.ON_DEMAND),
         )
-        session2.restoreFromCheckpoint(checkpoint)
+        (listOf(UIMessage.user("different branch")) + approved.drop(1)).restoreToolTurnCheckpoint(session2, turn)
+        assertTrue(session2.loadedKeysSnapshot().isEmpty())
+        approved.restoreToolTurnCheckpoint(session2, ListenTurnCatalog("another-assistant", "c1"))
+        assertTrue(session2.loadedKeysSnapshot().isEmpty())
+        approved.restoreToolTurnCheckpoint(session2, turn)
+        assertTrue(session2.loadedKeysSnapshot().isNotEmpty())
         val resumedMutatedSnap = session2.resolveStepSnapshot(buildCandidates("to_address"), remainingToolSteps = 4)
-        val approvedCall = pausedCall.copy(approvalState = ToolApprovalState.Approved)
         val mutatedResults = executeGenerationToolBatch(
             approval = GenerationToolApproval(listOf(approvedCall)),
             definitions = resumedMutatedSnap.mountedTools,
@@ -218,7 +233,7 @@ class ToolLoadingIntegrationTest {
             scope = ToolLoadScope.FOREGROUND,
             config = AssistantToolLoadingConfig(mode = ToolLoadingMode.ON_DEMAND),
         )
-        session3.restoreFromCheckpoint(checkpoint)
+        approved.restoreToolTurnCheckpoint(session3, turn)
         val resumedSameSnap = session3.resolveStepSnapshot(buildCandidates("recipient"), remainingToolSteps = 4)
         val okResults = executeGenerationToolBatch(
             approval = GenerationToolApproval(listOf(approvedCall)),
@@ -228,6 +243,11 @@ class ToolLoadingIntegrationTest {
         )
         assertEquals(1, executions)
         assertEquals("sent", okResults.single().output.filterIsInstance<UIMessagePart.Text>().single().text)
+        assertFalse(okResults.single().metadata.orEmpty().containsKey("orange_tool_load_checkpoint"))
+        approved.restoreToolTurnCheckpoint(session3, turn)
+        assertTrue(session3.resolveStepSnapshot(emptyList(), 3).mountedTools.isEmpty())
+        assertTrue(session3.loadedKeysSnapshot().isEmpty())
+        assertFalse(session3.resolveStepSnapshot(buildCandidates("recipient"), 2).mountedTools.any { it.name == actionName })
     }
 
     @Test

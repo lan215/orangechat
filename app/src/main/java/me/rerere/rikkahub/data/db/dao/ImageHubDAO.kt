@@ -67,6 +67,10 @@ interface ImageHubDAO {
         ORDER BY created_at DESC, id DESC LIMIT 1""")
     suspend fun findActiveBySourceRef(sourceRef: String): ImageHubItemEntity?
 
+    @Query("""SELECT id FROM image_hub_items WHERE source_ref IN (:sourceRefs)
+        AND owner_scope = 'shared' AND storage_mode = 'ref' AND state = 'active'""")
+    suspend fun activeSharedRefIds(sourceRefs: List<String>): List<String>
+
     @Query("""SELECT * FROM image_hub_items WHERE owner_scope = 'shared' AND state != 'removed'
         ORDER BY created_at DESC, id DESC""")
     fun observeSharedItems(): Flow<List<ImageHubItemEntity>>

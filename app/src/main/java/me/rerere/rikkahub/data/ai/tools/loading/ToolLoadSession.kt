@@ -15,6 +15,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.Tool
+import me.rerere.rikkahub.data.listen.ListenSearchCheckpoint
 
 enum class ToolLoadScope {
     FOREGROUND,
@@ -38,7 +39,8 @@ data class ToolStepSnapshot(
 
 /**
  * Lightweight serializable checkpoint persisted when a foreground turn pauses for user approval.
- * Stores ONLY stable tool keys and schema definition versions — never closures or full schemas.
+ * Stores stable tool keys, definition versions and optional search receipt references.
+ * No closures, credentials, full schemas or song metadata.
  */
 @Serializable
 data class ToolLoadSessionCheckpoint(
@@ -48,6 +50,7 @@ data class ToolLoadSessionCheckpoint(
     val branchAnchorId: String,
     val loadedToolKeys: List<String> = emptyList(),
     val loadedDefinitionVersions: Map<String, String> = emptyMap(),
+    val listenSearch: ListenSearchCheckpoint? = null,
 )
 
 /**
@@ -62,10 +65,10 @@ class ToolLoadSession(
     val runId: String,
     val scope: ToolLoadScope,
     val config: AssistantToolLoadingConfig,
-    val maxMountedTools: Int = DEFAULT_MAX_MOUNTED_TOOLS,
     private val newGroupsNoticeProvider: (ToolCatalog) -> Pair<String, List<String>> = { "" to emptyList() },
 ) {
     private val loadedToolKeys = linkedSetOf<String>()
+    private val pinnedTools = config.resolvedPinnedTools
     private val loadedDefinitionVersions = linkedMapOf<String, String>()
     private val lock = Any()
 
@@ -146,6 +149,10 @@ class ToolLoadSession(
         val catalog = ToolCatalogBuilder.build(candidates, config.customGroupLabels)
         latestCatalog = catalog
 
+        // Even a completely empty authorized catalog invalidates previously loaded references.
+        loadedToolKeys.retainAll { catalog.candidateByKey(it) != null }
+        loadedDefinitionVersions.keys.retainAll(loadedToolKeys)
+
         if (isFinalTurn || catalog.candidates.isEmpty()) {
             val emptySnapshot = ToolStepSnapshot(
                 catalog = catalog,
@@ -178,10 +185,6 @@ class ToolLoadSession(
             return@synchronized fullSnapshot
         }
 
-        // Prune any previously loaded keys that were disabled, deleted, or unbound mid-run.
-        loadedToolKeys.retainAll { catalog.candidateByKey(it) != null }
-        loadedDefinitionVersions.keys.retainAll(loadedToolKeys)
-
         // Stable ordering: 1) essential & pinned resident tools (in catalog order),
         // 2) dynamically loaded tools (in insertion order so prompt cache prefix grows append-only),
         // 3) authorized dependencies of mounted tools,
@@ -206,11 +209,8 @@ class ToolLoadSession(
             d.alwaysResident ||
                 d.rawName in activeScenarioToolNames ||
                 d.providerName in activeScenarioToolNames ||
-                if (config.customizedPins) {
-                    d.groupKey in config.pinnedGroups || d.toolKey in config.pinnedTools
-                } else {
-                    d.recommendedPinned || d.groupKey in config.pinnedGroups || d.toolKey in config.pinnedTools
-                }
+                d.groupKey in config.pinnedGroups || d.toolKey in pinnedTools ||
+                (!config.customizedPins && d.recommendedPinned)
         }
         residentCandidates.forEach(::mountWithDependencies)
 
@@ -303,11 +303,9 @@ class ToolLoadSession(
 
     private fun handleLoadRequest(groups: List<String>, tools: List<String>): JsonObject = synchronized(lock) {
         val catalog = latestCatalog
-        val alreadyMounted = latestMountedKeys
         val added = linkedSetOf<String>()
         val alreadyLoaded = linkedSetOf<String>()
         val unavailable = linkedSetOf<String>()
-        val overBudget = linkedSetOf<String>()
 
         if (latestRemainingSteps <= 0) {
             val allRequested = (groups + tools).distinct()
@@ -320,74 +318,35 @@ class ToolLoadSession(
             }
         }
 
-        // Compute current mounted footprint (excluding meta tools).
-        val projectedMounted = alreadyMounted.toMutableSet()
-
-        fun expandWithDeps(keys: Collection<String>): Set<String> {
-            val expanded = linkedSetOf<String>()
-            keys.forEach { key ->
-                val c = catalog.candidateByKey(key) ?: return@forEach
-                expanded += key
-                c.descriptor.dependencyToolKeys.forEach { depKey ->
-                    if (catalog.candidateByKey(depKey) != null) expanded += depKey
-                }
-            }
-            return expanded
+        // A model can issue multiple load requests before the next snapshot. Keep those
+        // requests idempotent without exposing newly registered tools to the current step.
+        fun register(candidate: ToolCandidate) {
+            val descriptor = candidate.descriptor
+            val key = descriptor.toolKey
+            if (key in latestMountedKeys || !loadedToolKeys.add(key)) return
+            loadedDefinitionVersions[key] = descriptor.definitionVersion
+            added += catalog.shortRefOfTool(key)
         }
 
-        // Atomic per-group loading: if an entire group cannot fit in maxMountedTools, do NOT evict
-        // existing mounted tools; report the group in over_budget and suggest loading specific tools.
-        for (groupRef in groups) {
-            val group = catalog.groupByRef(groupRef)
-            if (group == null) {
-                unavailable += groupRef
-                continue
-            }
-            val expanded = expandWithDeps(group.toolKeys)
-            val delta = expanded - projectedMounted
-            if (delta.isEmpty()) {
-                alreadyLoaded += group.shortRef
-                continue
-            }
-            if (projectedMounted.size + delta.size > maxMountedTools) {
-                overBudget += group.shortRef
-                continue
-            }
-            projectedMounted += delta
-            delta.forEach { key ->
-                loadedToolKeys += key
-                catalog.candidateByKey(key)?.let {
-                    loadedDefinitionVersions[key] = it.descriptor.definitionVersion
+        fun load(ref: String, keys: List<String>) {
+            val before = loadedToolKeys.size
+            for (key in keys) {
+                val candidate = catalog.candidateByKey(key) ?: continue
+                register(candidate)
+                for (dependency in candidate.descriptor.dependencyToolKeys) {
+                    catalog.candidateByKey(dependency)?.let(::register)
                 }
-                added += catalog.shortRefOfTool(key)
             }
+            if (loadedToolKeys.size == before) alreadyLoaded += ref
         }
 
-        // Individual precision tool loading
-        for (toolRef in tools) {
-            val candidate = catalog.candidateByRef(toolRef)
-            if (candidate == null) {
-                unavailable += toolRef
-                continue
-            }
-            val expanded = expandWithDeps(listOf(candidate.descriptor.toolKey))
-            val delta = expanded - projectedMounted
-            if (delta.isEmpty()) {
-                alreadyLoaded += catalog.shortRefOfTool(candidate.descriptor.toolKey)
-                continue
-            }
-            if (projectedMounted.size + delta.size > maxMountedTools) {
-                overBudget += catalog.shortRefOfTool(candidate.descriptor.toolKey)
-                continue
-            }
-            projectedMounted += delta
-            delta.forEach { key ->
-                loadedToolKeys += key
-                catalog.candidateByKey(key)?.let {
-                    loadedDefinitionVersions[key] = it.descriptor.definitionVersion
-                }
-                added += catalog.shortRefOfTool(key)
-            }
+        for (ref in groups) {
+            val group = catalog.groupByRef(ref)
+            if (group == null) unavailable += ref else load(group.shortRef, group.toolKeys)
+        }
+        for (ref in tools) {
+            val key = catalog.candidateByRef(ref)?.descriptor?.toolKey
+            if (key == null) unavailable += ref else load(catalog.shortRefOfTool(key), listOf(key))
         }
 
         if (added.isEmpty()) {
@@ -401,14 +360,11 @@ class ToolLoadSession(
                 added.isNotEmpty() -> {
                     append("已登记加载 ${added.size} 项工具，将在下一步自动挂载真实定义；请在下一步直接调用对应工具。")
                 }
-                overBudget.isNotEmpty() -> {
-                    append("目标工具组超出本轮单次上限（最多 $maxMountedTools 项已挂载工具），未移除已有工具；请先用 search_tools(group=...) 浏览后按 tools 参数精确加载所需单个工具。")
-                }
                 consecutiveNoOpLoads >= 3 -> {
                     append("已连续 $consecutiveNoOpLoads 次加载无新增工具；请直接使用已挂载工具或直接回复，不要继续重复加载。")
                 }
                 alreadyLoaded.isNotEmpty() -> {
-                    append("请求的工具均已挂载，可直接调用。")
+                    append("请求的工具已挂载或已登记，将在下一步可用。")
                 }
                 else -> {
                     append("所选引用不可用或未获授权；可调用 search_tools 查看当前可见工具。")
@@ -420,13 +376,12 @@ class ToolLoadSession(
             put("added", buildJsonArray { added.forEach { add(JsonPrimitive(it)) } })
             put("already_loaded", buildJsonArray { alreadyLoaded.forEach { add(JsonPrimitive(it)) } })
             put("unavailable", buildJsonArray { unavailable.forEach { add(JsonPrimitive(it)) } })
-            put("over_budget", buildJsonArray { overBudget.forEach { add(JsonPrimitive(it)) } })
+            put("over_budget", buildJsonArray {})
             put("next_step_hint", hint)
         }
     }
 
     companion object {
-        const val DEFAULT_MAX_MOUNTED_TOOLS = 80
         private val checkpointJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
         fun encodeCheckpoint(checkpoint: ToolLoadSessionCheckpoint): String =
