@@ -13,6 +13,7 @@ import androidx.room.PrimaryKey
         Index(value = ["managed_file_id"]),
         Index(value = ["producer_id"]),
         Index(value = ["idempotency_key"], unique = true),
+        Index(value = ["code"]),
     ],
 )
 data class ImageHubItemEntity(
@@ -34,6 +35,11 @@ data class ImageHubItemEntity(
     @ColumnInfo("created_at") val createdAt: Long,
     @ColumnInfo("updated_at") val updatedAt: Long,
     @ColumnInfo("state") val state: String = "active",
+    @ColumnInfo("code", defaultValue = "0") val code: Int = 0,
+    @ColumnInfo("description", defaultValue = "''") val description: String = "",
+    @ColumnInfo("naming_status", defaultValue = "'none'") val namingStatus: String = "none",
+    @ColumnInfo("naming_error", defaultValue = "''") val namingError: String = "",
+    @ColumnInfo("user_edited", defaultValue = "0") val userEdited: Boolean = false,
 )
 
 @Entity(

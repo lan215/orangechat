@@ -41,6 +41,14 @@ object ImageHubItemState {
     const val REMOVED = "removed"
 }
 
+object ImageHubNamingStatus {
+    const val NONE = "none"
+    const val PENDING = "pending"
+    const val DONE = "done"
+    const val FAILED = "failed"
+    const val MANUAL = "manual"
+}
+
 // Internal locators, managed file IDs and idempotency keys never cross the bridge.
 data class ImageHubItem(
     val id: String,
@@ -57,10 +65,16 @@ data class ImageHubItem(
     val updatedAt: Long,
     val state: String,
     val effectiveState: String = state,
+    val code: Int = 0,
+    val description: String = "",
+    val namingStatus: String = ImageHubNamingStatus.NONE,
+    val namingError: String = "",
+    val userEdited: Boolean = false,
 ) {
     val isAvailable get() = effectiveState == ImageHubItemState.ACTIVE
     val isCopy get() = storageMode == ImageHubStorageMode.COPY
     val isRef get() = storageMode == ImageHubStorageMode.REF
+    val formattedCode: String get() = if (code > 0) code.toString().padStart(3, '0') else ""
 }
 
 data class ImageHubPage(val items: List<ImageHubItem>, val nextCursor: String?)

@@ -4,18 +4,25 @@ import me.rerere.rikkahub.data.datastore.ChatDisplayMode
 
 internal data class BubbleQuote(val author: String?, val text: String, val reply: String)
 
+internal fun extractBubbleQuoteAuthor(firstQuotedLine: String): String? {
+    val trimmed = firstQuotedLine.trim()
+    val withoutColon = trimmed.trimEnd('：', ':').trimEnd()
+    if (withoutColon.length > 4 && withoutColon.startsWith("**") && withoutColon.endsWith("**")) {
+        return withoutColon.removeSurrounding("**").trim().takeIf { it.isNotBlank() }
+    }
+    return null
+}
+
 /** Read a leading Markdown quote without rewriting the stored message or model context. */
 internal fun String.bubbleQuote(): BubbleQuote? {
     val lines = trimStart().lines()
-    if (lines.isEmpty() || !lines.first().startsWith(">")) return null
-    val count = lines.takeWhile { it.startsWith(">") }.size
-    val quoted = lines.take(count).map { it.removePrefix(">").removePrefix(" ") }
-    val first = quoted.firstOrNull().orEmpty()
-    val named = first.length > 4 && first.startsWith("**") && first.endsWith("**")
-    val text = (if (named) quoted.drop(1) else quoted).joinToString("\n").trim()
+    if (lines.isEmpty() || !lines.first().trimStart().startsWith(">")) return null
+    val count = lines.takeWhile { it.trimStart().startsWith(">") }.size
+    val quoted = lines.take(count).map { it.trimStart().removePrefix(">").removePrefix(" ") }
+    val author = quoted.firstOrNull()?.let(::extractBubbleQuoteAuthor)
+    val text = (if (author != null) quoted.drop(1) else quoted).joinToString("\n").trim()
     if (text.isBlank()) return null
-    return BubbleQuote(if (named) first.removeSurrounding("**") else null, text,
-        lines.drop(count).joinToString("\n").trimStart())
+    return BubbleQuote(author, text, lines.drop(count).joinToString("\n").trimStart())
 }
 
 internal fun quotedBubbleSelection(author: String, text: String): String {
@@ -25,10 +32,30 @@ internal fun quotedBubbleSelection(author: String, text: String): String {
     return "**$name**\n$body"
 }
 
-/** Keep citation and reply together; all other messages retain existing segmentation. */
-internal fun String.chatBubbleSegments(mode: ChatDisplayMode, splitByLine: Boolean): List<String> =
-    if (bubbleQuote() != null) listOf(this)
-    else if (mode == ChatDisplayMode.EVERYDAY || splitByLine) splitIntoBubbleSegments() else listOf(this)
+/** Keep citation and reply together; split multiple quote blocks cleanly when splitting is enabled. */
+internal fun String.chatBubbleSegments(mode: ChatDisplayMode, splitByLine: Boolean): List<String> {
+    val leadingQuote = bubbleQuote()
+    val shouldSplit = mode == ChatDisplayMode.EVERYDAY || splitByLine
+    if (leadingQuote != null) {
+        if (!shouldSplit || !leadingQuote.reply.containsLeadingQuoteBlockOutsideCode()) {
+            return listOf(this)
+        }
+    }
+    return if (shouldSplit) splitIntoBubbleSegments() else listOf(this)
+}
+
+private fun String.containsLeadingQuoteBlockOutsideCode(): Boolean {
+    var inFence = false
+    for (line in lineSequence()) {
+        val trimmed = line.trimStart()
+        if (trimmed.startsWith("```")) {
+            inFence = !inFence
+            continue
+        }
+        if (!inFence && trimmed.startsWith(">")) return true
+    }
+    return false
+}
 
 /**
  * Splits a long-pressed bubble into selectable sentences/paragraphs for the quick action menu.

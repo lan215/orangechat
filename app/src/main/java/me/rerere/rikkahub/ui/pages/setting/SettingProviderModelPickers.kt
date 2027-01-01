@@ -71,6 +71,13 @@ internal fun ModelPicker(
     onShowModal: (Boolean) -> Unit,
     onRetry: () -> Unit,
     useProviderMetadata: Boolean = false,
+    resolveModelCapabilities: (Model) -> Model = { candidate ->
+        candidate.copy(
+            inputModalities = ModelRegistry.MODEL_INPUT_MODALITIES.getData(candidate.modelId),
+            outputModalities = ModelRegistry.MODEL_OUTPUT_MODALITIES.getData(candidate.modelId),
+            abilities = ModelRegistry.MODEL_ABILITIES.getData(candidate.modelId),
+        )
+    },
     selectedModels: List<Model>,
     onModelSelected: (Model) -> Unit,
     onModelDeselected: (Model) -> Unit,
@@ -195,11 +202,7 @@ internal fun ModelPicker(
                                             if (useProviderMetadata) {
                                                 it
                                             } else {
-                                                it.copy(
-                                                    inputModalities = ModelRegistry.MODEL_INPUT_MODALITIES.getData(it.modelId),
-                                                    outputModalities = ModelRegistry.MODEL_OUTPUT_MODALITIES.getData(it.modelId),
-                                                    abilities = ModelRegistry.MODEL_ABILITIES.getData(it.modelId),
-                                                )
+                                                resolveModelCapabilities(it)
                                             }
                                         }
                                         ModelModalityTag(model = modelMeta)

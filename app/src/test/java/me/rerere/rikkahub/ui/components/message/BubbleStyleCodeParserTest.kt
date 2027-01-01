@@ -239,6 +239,55 @@ class BubbleStyleCodeParserTest {
     }
 
     @Test
+    fun autoNineSliceDetectorPreservesCornerDecorationsAcrossShortAndLongWideBubbles() {
+        // Synthetic 480x110 wide chat bubble (~4.36:1) with corner mascots in outer 50px and straight frame in middle.
+        val w = 480
+        val h = 110
+        val pixels = IntArray(w * h)
+        val fillColor = 0xFFFFFAF5.toInt()
+        val borderColor = 0xFFB9A594.toInt()
+        val mascotColor = 0xFFE6788C.toInt()
+        for (y in 18 until 92) {
+            for (x in 18 until 462) pixels[y * w + x] = fillColor
+        }
+        for (y in 15 until 20) {
+            for (x in 18 until 462) pixels[y * w + x] = borderColor
+        }
+        for (y in 90 until 95) {
+            for (x in 18 until 462) pixels[y * w + x] = borderColor
+        }
+        // Corner ornaments inside left 48px and right 48px
+        for (y in 4 until 38) {
+            for (x in 6 until 44) pixels[y * w + x] = mascotColor
+            for (x in 436 until 474) pixels[y * w + x] = mascotColor
+        }
+        for (y in 72 until 106) {
+            for (x in 6 until 44) pixels[y * w + x] = mascotColor
+            for (x in 436 until 474) pixels[y * w + x] = mascotColor
+        }
+
+        val detected = requireNotNull(detectAutoNineSlicePixels(pixels, w, h))
+        assertTrue("Left slice should tightly wrap corner mascot (< 0.16), was ${detected.sliceLeft}", detected.sliceLeft < 0.16f)
+        assertTrue("Right slice should tightly wrap corner mascot (< 0.16), was ${detected.sliceRight}", detected.sliceRight < 0.16f)
+
+        val refScale = 168.0 / h.toDouble()
+        val shortBubble = computeNineSliceGeometry(
+            w, h, 260, 168,
+            detected.sliceLeft, detected.sliceTop, detected.sliceRight, detected.sliceBottom,
+            maxCornerScale = refScale,
+        )
+        val longBubble = computeNineSliceGeometry(
+            w, h, 680, 168,
+            detected.sliceLeft, detected.sliceTop, detected.sliceRight, detected.sliceBottom,
+            maxCornerScale = refScale,
+        )
+        assertEquals(longBubble.destination[0].width, shortBubble.destination[0].width)
+        assertEquals(longBubble.destination[0].height, shortBubble.destination[0].height)
+        assertEquals(longBubble.destination[8].width, shortBubble.destination[8].width)
+        assertEquals(longBubble.destination[8].height, shortBubble.destination[8].height)
+    }
+
+    @Test
     fun nineSliceOddTinyAndZeroSizesDoNotOverlapOrLeaveGaps() {
         for (width in 0..21) for (height in 0..21) {
             val grid = computeNineSliceGeometry(8, 7, width, height, 0.48f, 0.48f, 0.48f, 0.48f)

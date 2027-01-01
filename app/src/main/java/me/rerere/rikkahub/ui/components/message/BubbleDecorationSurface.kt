@@ -63,6 +63,146 @@ import kotlin.math.sin
 /** Matching source/destination rectangles in row-major order. Empty tiles are skipped when drawn. */
 internal data class NineSliceRects(val source: List<IntRect>, val destination: List<IntRect>)
 
+internal data class DetectedNineSlice(
+    val sliceLeft: Float,
+    val sliceTop: Float,
+    val sliceRight: Float,
+    val sliceBottom: Float,
+)
+
+/**
+ * Detects the clean horizontal and vertical stretchable interior of a bubble frame bitmap so wide
+ * chat-bubble images (e.g. 936x216 with corner mascots/decorations) keep identical corner scale
+ * across both short ("喜欢嘛") and long messages instead of shrinking corners on narrow bubbles.
+ */
+internal fun detectAutoNineSlice(bitmap: android.graphics.Bitmap): DetectedNineSlice? {
+    if (bitmap.isRecycled || bitmap.width < 12 || bitmap.height < 12) return null
+    val w = bitmap.width
+    val h = bitmap.height
+    val pixels = try {
+        IntArray(w * h).also { bitmap.getPixels(it, 0, w, 0, 0, w, h) }
+    } catch (_: Throwable) {
+        return null
+    }
+    return detectAutoNineSlicePixels(pixels, w, h)
+}
+
+internal fun detectAutoNineSlicePixels(pixels: IntArray, width: Int, height: Int): DetectedNineSlice? {
+    if (width < 12 || height < 12 || pixels.size < width * height) return null
+    val w = width
+    val h = height
+
+    fun pixelDiff(c1: Int, c2: Int): Int {
+        val a1 = (c1 ushr 24) and 0xFF
+        val a2 = (c2 ushr 24) and 0xFF
+        if (a1 <= 8 && a2 <= 8) return 0
+        val da = abs(a1 - a2)
+        val dr = abs(((c1 ushr 16) and 0xFF) - ((c2 ushr 16) and 0xFF))
+        val dg = abs(((c1 ushr 8) and 0xFF) - ((c2 ushr 8) and 0xFF))
+        val db = abs((c1 and 0xFF) - (c2 and 0xFF))
+        return maxOf(da, dr, dg, db)
+    }
+
+    val diffThreshold = 26
+
+    val cx = w / 2
+    val refCol = IntArray(h) { y -> pixels[y * w + cx] }
+    val maxRowOutliers = (h / 100).coerceAtLeast(1)
+    fun columnMatchesRef(x: Int): Boolean {
+        var outliers = 0
+        for (y in 0 until h) {
+            if (pixelDiff(pixels[y * w + x], refCol[y]) > diffThreshold) {
+                outliers++
+                if (outliers > maxRowOutliers) return false
+            }
+        }
+        return true
+    }
+
+    var lx = cx
+    while (lx > 0 && columnMatchesRef(lx - 1)) lx--
+    var rx = cx
+    while (rx < w - 1 && columnMatchesRef(rx + 1)) rx++
+
+    val hasCleanHorizontalBand = (rx - lx) >= (w * 0.12f)
+    val defaultWideHorizontal = if (w > h * 1.4f) {
+        ((0.55f * h) / w.toFloat()).coerceIn(0.08f, 0.30f)
+    } else {
+        0.30f
+    }
+    val sliceLeft: Float
+    val sliceRight: Float
+    if (hasCleanHorizontalBand) {
+        val paddedL = (lx + 2).coerceAtMost(cx - 1)
+        val paddedR = (rx - 2).coerceAtLeast(cx + 1)
+        sliceLeft = (paddedL.toFloat() / w).coerceIn(0.05f, 0.48f)
+        sliceRight = ((w - paddedR).toFloat() / w).coerceIn(0.05f, 0.48f)
+    } else {
+        sliceLeft = defaultWideHorizontal
+        sliceRight = defaultWideHorizontal
+    }
+
+    val cy = h / 2
+    val refRow = IntArray(w) { x -> pixels[cy * w + x] }
+    val maxColOutliers = (w / 100).coerceAtLeast(1)
+    fun rowMatchesRef(y: Int): Boolean {
+        var outliers = 0
+        val rowOffset = y * w
+        for (x in 0 until w) {
+            if (pixelDiff(pixels[rowOffset + x], refRow[x]) > diffThreshold) {
+                outliers++
+                if (outliers > maxColOutliers) return false
+            }
+        }
+        return true
+    }
+
+    var ty = cy
+    while (ty > 0 && rowMatchesRef(ty - 1)) ty--
+    var by = cy
+    while (by < h - 1 && rowMatchesRef(by + 1)) by++
+
+    val hasCleanVerticalBand = (by - ty) >= (h * 0.08f)
+    val sliceTop: Float
+    val sliceBottom: Float
+    if (hasCleanVerticalBand) {
+        val paddedT = (ty + 2).coerceAtMost(cy - 1)
+        val paddedB = (by - 2).coerceAtLeast(cy + 1)
+        sliceTop = (paddedT.toFloat() / h).coerceIn(0.05f, 0.45f)
+        sliceBottom = ((h - paddedB).toFloat() / h).coerceIn(0.05f, 0.45f)
+    } else {
+        sliceTop = 0.30f
+        sliceBottom = 0.30f
+    }
+
+    return DetectedNineSlice(
+        sliceLeft = sliceLeft,
+        sliceTop = sliceTop,
+        sliceRight = sliceRight,
+        sliceBottom = sliceBottom,
+    )
+}
+
+internal fun detectAutoNineSliceFromFile(path: String): DetectedNineSlice? = runCatching {
+    if (path.isBlank()) return@runCatching null
+    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    android.graphics.BitmapFactory.decodeFile(path, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+    var sample = 1
+    val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+    while (maxDim / sample > 1024) sample *= 2
+    val opts = android.graphics.BitmapFactory.Options().apply {
+        inSampleSize = sample
+        inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888
+    }
+    val bmp = android.graphics.BitmapFactory.decodeFile(path, opts) ?: return@runCatching null
+    try {
+        detectAutoNineSlice(bmp)
+    } finally {
+        bmp.recycle()
+    }
+}.getOrNull()
+
 internal fun computeNineSliceGeometry(
     srcW: Int,
     srcH: Int,
@@ -182,22 +322,22 @@ internal fun BubbleDecorationSurface(
             setting.contentPaddingTopDp == 10f &&
             setting.contentPaddingEndDp == 14f &&
             setting.contentPaddingBottomDp == 10f
-    // CSS-only bubbles stay compact like native bubbles; nine-slice image frames reserve enough
-    // room so short text doesn't collide with decorative corners (default 15dp vertical, 18dp horizontal).
+    // CSS-only bubbles stay compact like native bubbles; nine-slice image frames reserve moderate
+    // room so short text clears decorative borders without leaving bloated side gaps.
     val rawSettingStart = if (mirrorHorizontally) setting.contentPaddingEndDp else setting.contentPaddingStartDp
     val rawSettingEnd = if (mirrorHorizontally) setting.contentPaddingStartDp else setting.contentPaddingEndDp
     val defaultStart = when {
-        hasFrame && hasDefaultPadding -> 18f
+        hasFrame && hasDefaultPadding -> 14f
         !hasFrame && hasDefaultPadding -> 10f
         else -> rawSettingStart
     }
     val defaultEnd = when {
-        hasFrame && hasDefaultPadding -> 18f
+        hasFrame && hasDefaultPadding -> 14f
         !hasFrame && hasDefaultPadding -> 10f
         else -> rawSettingEnd
     }
     val defaultV = when {
-        hasFrame && hasDefaultPadding -> 15f
+        hasFrame && hasDefaultPadding -> 11f
         !hasFrame && hasDefaultPadding -> 7f
         else -> setting.contentPaddingTopDp
     }
@@ -209,14 +349,18 @@ internal fun BubbleDecorationSurface(
     )
     val baseAlpha = fallbackAlpha.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 1f
     val alpha = style.opacity ?: baseAlpha
-    val imageAlpha = (style.imageOpacity ?: setting.imageOpacity).coerceIn(0f, 1f) *
-        if (alpha > 0.05f) alpha else 1f
+    val imageAlpha = (style.imageOpacity ?: setting.imageOpacity).coerceIn(0f, 1f) * alpha
     val outsetX = if (hasFrame) (style.frameOutsetHorizontalDp ?: setting.frameOutsetHorizontalDp).dp else 0.dp
     val outsetY = if (hasFrame) (style.frameOutsetVerticalDp ?: setting.frameOutsetVerticalDp).dp else 0.dp
     val mode = style.imageMode ?: setting.imageMode
     val surfaceBackdrop = MaterialTheme.colorScheme.background
     val sampledBitmapBg = remember(bitmap, surfaceBackdrop) {
         bitmap?.let { sampleBubbleInteriorColor(it, surfaceBackdrop) }
+    }
+    val autoDetectedSlices = remember(bitmap) {
+        bitmap?.let {
+            if (it.width > it.height * 1.4f) detectAutoNineSlice(it.asAndroidBitmap()) else null
+        }
     }
     val defaultTextColor = fallbackTextColor?.takeIf { it.alpha >= 0.5f } ?: contentColorFor(fallbackColor)
     val textColor = resolveReadableBubbleTextColor(
@@ -225,7 +369,7 @@ internal fun BubbleDecorationSurface(
         fallbackColor = fallbackColor,
         cssBackgroundColor = style.backgroundColor,
         cssGradient = style.gradient,
-        sampledBitmapBg = sampledBitmapBg,
+        sampledBitmapBg = sampledBitmapBg?.copy(alpha = imageAlpha),
         surfaceBackdrop = surfaceBackdrop,
         fillAlpha = alpha,
     )
@@ -236,7 +380,7 @@ internal fun BubbleDecorationSurface(
         onClick != null -> Modifier.clickable(onClick = onClick)
         else -> Modifier
     }
-    val sizeModifier = if (hasFrame) modifier.defaultMinSize(minWidth = 104.dp) else modifier
+    val sizeModifier = if (hasFrame) modifier.defaultMinSize(minWidth = 56.dp) else modifier
     Box(sizeModifier.drawWithCache {
         if (size.width <= 0f || size.height <= 0f) return@drawWithCache onDrawBehind { }
         val outsetXPx = outsetX.roundToPx().toFloat()
@@ -279,10 +423,19 @@ internal fun BubbleDecorationSurface(
                 } else {
                     1.0
                 }
+                val useAutoHorizontal = autoDetectedSlices != null &&
+                    style.sliceLeft == null && style.sliceRight == null &&
+                    setting.sliceLeft == 0.30f && setting.sliceRight == 0.30f
+                val useAutoVertical = autoDetectedSlices != null &&
+                    style.sliceTop == null && style.sliceBottom == null &&
+                    setting.sliceTop == 0.30f && setting.sliceBottom == 0.30f
+                val effSliceL = style.sliceLeft ?: if (useAutoHorizontal) autoDetectedSlices!!.sliceLeft else setting.sliceLeft
+                val effSliceR = style.sliceRight ?: if (useAutoHorizontal) autoDetectedSlices!!.sliceRight else setting.sliceRight
+                val effSliceT = style.sliceTop ?: if (useAutoVertical) autoDetectedSlices!!.sliceTop else setting.sliceTop
+                val effSliceB = style.sliceBottom ?: if (useAutoVertical) autoDetectedSlices!!.sliceBottom else setting.sliceBottom
                 computeNineSliceGeometry(
                     image.width, image.height, frameSize.width.roundToInt(), frameSize.height.roundToInt(),
-                    style.sliceLeft ?: setting.sliceLeft, style.sliceTop ?: setting.sliceTop,
-                    style.sliceRight ?: setting.sliceRight, style.sliceBottom ?: setting.sliceBottom,
+                    effSliceL, effSliceT, effSliceR, effSliceB,
                     maxCornerScale = maxCornerScale,
                 )
             } else {
@@ -375,8 +528,7 @@ internal fun resolveReadableBubbleTextColor(
 ): Color {
     if (explicitCssColor != null) return explicitCssColor
     val effectiveBackdrop = surfaceBackdrop.copy(alpha = 1f)
-    val interiorBg = when {
-        sampledBitmapBg != null -> sampledBitmapBg
+    val fill = when {
         cssGradient != null && cssGradient.colors.isNotEmpty() -> {
             val colors = cssGradient.colors
             val avg = Color(
@@ -390,10 +542,12 @@ internal fun resolveReadableBubbleTextColor(
         cssBackgroundColor != null ->
             cssBackgroundColor.copy(alpha = (cssBackgroundColor.alpha * fillAlpha).coerceIn(0f, 1f))
                 .compositeOver(effectiveBackdrop)
+        sampledBitmapBg != null -> effectiveBackdrop
         else ->
             fallbackColor.copy(alpha = (fallbackColor.alpha * fillAlpha).coerceIn(0f, 1f))
                 .compositeOver(effectiveBackdrop)
     }
+    val interiorBg = sampledBitmapBg?.compositeOver(fill) ?: fill
     val candidate = (fallbackTextColor?.takeIf { it.alpha >= 0.5f }
         ?: if (fallbackColor.luminance() > 0.5f) Color(0xFF1F2329) else Color(0xFFF5F7FA))
         .let { if (it.alpha < 0.85f) it.copy(alpha = 1f) else it }

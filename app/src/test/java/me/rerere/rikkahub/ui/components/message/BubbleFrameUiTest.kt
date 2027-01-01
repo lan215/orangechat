@@ -7,6 +7,7 @@ import android.graphics.Paint
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -18,15 +19,20 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
 import kotlinx.serialization.json.Json
+import me.rerere.ai.core.MessageRole
+import me.rerere.rikkahub.data.datastore.BubbleDecorationSetting
 import me.rerere.rikkahub.data.datastore.BubbleStickerCorner
 import me.rerere.rikkahub.data.datastore.BubbleFrameSetting
+import me.rerere.rikkahub.data.datastore.DisplayMaterialMode
 import me.rerere.rikkahub.data.datastore.DisplaySetting
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.ui.context.LocalDisplaySettings
+import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.pages.chat.chatBottomFade
 import me.rerere.rikkahub.ui.pages.chat.rememberChatBackgroundVisuals
 import me.rerere.rikkahub.ui.pages.setting.components.BubbleFrameSettingsCard
 import me.rerere.rikkahub.ui.theme.LocalDarkMode
+import me.rerere.rikkahub.ui.theme.LocalMaterialMode
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -42,6 +48,109 @@ import kotlin.math.roundToInt
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class BubbleFrameUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun chatKeepsStickersAndIgnoresLegacyBackgroundsWhenDecorationIsOff() {
+        var role by mutableStateOf(MessageRole.USER)
+        var display by mutableStateOf(DisplaySetting(
+            userBubbleFrame = BubbleFrameSetting(makeFrame().absolutePath),
+            userBubbleImagePath = makeFrame(android.graphics.Color.GREEN).absolutePath,
+            assistantBubbleImagePath = makeFrame(android.graphics.Color.BLUE).absolutePath,
+            userBubbleColor = 0xFFFF00FFL,
+            assistantBubbleColor = 0xFFFFFF00L,
+            showAssistantBubble = true,
+        ))
+        compose.setContent {
+            MaterialTheme {
+                CompositionLocalProvider(
+                    LocalDisplaySettings provides display,
+                    LocalSettings provides Settings(displaySetting = display),
+                    LocalMaterialMode provides DisplayMaterialMode.FLAT,
+                ) {
+                    Box(Modifier.fillMaxWidth().padding(30.dp)) {
+                        ChatMessageTextBubbles("同一条消息", role, null, emptyList(), emptyList(), null,
+                            onUserMessageClick = null, onClickCitation = {}, avatar = {}, onLongClick = null)
+                    }
+                }
+            }
+        }
+        compose.waitUntil(5000) { previewContainsFrame() }
+        assertTrue(previewContainsFrame(android.graphics.Color.MAGENTA))
+        assertFalse(previewContainsFrame(android.graphics.Color.GREEN))
+        compose.runOnIdle {
+            display = display.copy(
+                userBubbleDecoration = BubbleDecorationSetting(enabled = true, customCode = "background: #00FFFF;"),
+            )
+        }
+        assertTrue(previewContainsFrame(android.graphics.Color.CYAN))
+        assertFalse(previewContainsFrame(android.graphics.Color.GREEN))
+        assertTrue(previewContainsFrame())
+        compose.runOnIdle {
+            display = display.copy(userBubbleDecoration = display.userBubbleDecoration.copy(enabled = false))
+        }
+        assertTrue(previewContainsFrame(android.graphics.Color.MAGENTA))
+        assertFalse(previewContainsFrame(android.graphics.Color.GREEN))
+        assertTrue(previewContainsFrame())
+        compose.runOnIdle { role = MessageRole.ASSISTANT }
+        assertTrue(previewContainsFrame(android.graphics.Color.YELLOW))
+        assertFalse(previewContainsFrame(android.graphics.Color.BLUE))
+        assertFalse(previewContainsFrame())
+    }
+
+    @Test fun imageFadesContinuouslyThroughFivePercentDownToZero() {
+        val image = BubbleDecorationSetting(enabled = true, imagePath = makeFrame().absolutePath)
+        var opacity by mutableStateOf(1f)
+        var textColor = Color.Unspecified
+        compose.setContent {
+            MaterialTheme {
+                Box(Modifier.fillMaxSize().background(Color.White).padding(30.dp)) {
+                    BubbleDecorationSurface(
+                        decoration = image,
+                        fallbackColor = Color.Blue,
+                        fallbackCornerRadius = 0.dp,
+                        fallbackAlpha = opacity,
+                        fallbackTextColor = Color.White,
+                        modifier = Modifier.size(120.dp, 64.dp).testTag("frame"),
+                    ) {
+                        val color = LocalContentColor.current
+                        SideEffect { textColor = color }
+                    }
+                }
+            }
+        }
+        compose.waitUntil(5000) { framePixel(8) == android.graphics.Color.RED }
+        for ((alpha, expectedGreen) in listOf(0.06f to 240, 0.04f to 245, 0f to 255)) {
+            compose.runOnIdle { opacity = alpha }
+            val pixel = framePixel(8)
+            assertEquals(255, android.graphics.Color.red(pixel))
+            assertEquals("opacity=$alpha", expectedGreen.toFloat(), android.graphics.Color.green(pixel).toFloat(), 1f)
+            assertTrue("Text must be legible on the faded background", textColor.red < 0.3f && textColor.alpha == 1f)
+        }
+    }
+
+    @Test fun shortTextInsideImageBubbleStaysCompactWithoutExcessiveSidePadding() {
+        val image = BubbleDecorationSetting(enabled = true, imagePath = makeFrame().absolutePath)
+        compose.setContent {
+            MaterialTheme {
+                Box(Modifier.fillMaxSize().background(Color.White).padding(30.dp)) {
+                    BubbleDecorationSurface(
+                        decoration = image,
+                        fallbackColor = Color.White,
+                        fallbackCornerRadius = 16.dp,
+                        fallbackAlpha = 1f,
+                        modifier = Modifier.testTag("short-image-bubble"),
+                    ) {
+                        androidx.compose.material3.Text("你猜")
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        val widthDp = with(compose.density) {
+            compose.onNodeWithTag("short-image-bubble").fetchSemanticsNode().boundsInRoot.width.toDp()
+        }
+        assertTrue("Short text image bubble should stay compact (< 92dp), was $widthDp", widthDp < 92.dp)
+        assertTrue("Short text image bubble should retain minimum frame width (>= 56dp), was $widthDp", widthDp >= 56.dp)
+    }
 
     @Test fun stickerStaysAboveCornerWithoutStretchingWithBubble() {
         val file = makeFrame()
@@ -217,10 +326,10 @@ class BubbleFrameUiTest {
         snapshot("chat-bottom-fade.png")
     }
 
-    private fun makeFrame(): File {
+    private fun makeFrame(color: Int = android.graphics.Color.RED): File {
         val bitmap = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
-        Canvas(bitmap).drawColor(android.graphics.Color.RED)
-        return File(compose.activity.cacheDir, "frame.png").also { file ->
+        Canvas(bitmap).drawColor(color)
+        return File(compose.activity.cacheDir, "frame-$color.png").also { file ->
             file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
             bitmap.recycle()
         }
@@ -240,7 +349,7 @@ class BubbleFrameUiTest {
         return pixel
     }
 
-    private fun previewContainsFrame(): Boolean {
+    private fun previewContainsFrame(color: Int = android.graphics.Color.RED): Boolean {
         var visible = false
         compose.runOnIdle {
             val view = compose.activity.window.decorView
@@ -248,7 +357,7 @@ class BubbleFrameUiTest {
             view.draw(Canvas(bitmap))
             val pixels = IntArray(bitmap.width * bitmap.height)
             bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-            visible = pixels.any { it == android.graphics.Color.RED }
+            visible = pixels.any { it == color }
             bitmap.recycle()
         }
         return visible

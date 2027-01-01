@@ -105,6 +105,8 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.dokar.sonner.ToastType
 import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.materials.HazeMaterials
 import me.rerere.ai.provider.Model
@@ -193,7 +195,7 @@ fun ChatInput(
     onCancelClick: () -> Unit,
     onSendClick: () -> Unit,
     onLongSendClick: () -> Unit,
-    onStickerSend: (imageUri: String) -> Unit,
+    onStickerSend: (parts: List<UIMessagePart>) -> Unit,
     onVoiceMessage: ((url: String, duration: Long, transcript: String, sendAudio: Boolean) -> Unit)? = null,
     autoStartVoice: Boolean = false,
     onUpdateSetting: ((Settings) -> Unit)? = null,
@@ -676,10 +678,46 @@ fun ChatInput(
 
     if (showStickerPicker) {
         StickerPickerSheet(
+            sendOriginalImage = settings.displaySetting.stickerSendOriginalImage,
+            onSendOriginalImageChange = { enabled ->
+                onUpdateSetting?.invoke(
+                    settings.copy(
+                        displaySetting = settings.displaySetting.copy(
+                            stickerSendOriginalImage = enabled,
+                        )
+                    )
+                )
+            },
+            composeWithText = settings.displaySetting.stickerComposeWithText,
+            onComposeWithTextChange = { enabled ->
+                onUpdateSetting?.invoke(
+                    settings.copy(
+                        displaySetting = settings.displaySetting.copy(
+                            stickerComposeWithText = enabled,
+                        )
+                    )
+                )
+            },
             onDismiss = { showStickerPicker = false },
-            onStickerSelected = { imageUri ->
+            onStickerSelected = { selection, composeWithText ->
                 showStickerPicker = false
-                onStickerSend(imageUri)
+                if (composeWithText) {
+                    when (selection) {
+                        is StickerSelection.OriginalImage ->
+                            state.addOriginalSticker(selection.imageUri.toUri(), selection.name)
+                        is StickerSelection.MarkdownUrl ->
+                            state.addUrlSticker(selection.name, selection.url)
+                    }
+                } else {
+                    val parts = when (selection) {
+                        is StickerSelection.OriginalImage ->
+                            UIMessagePart.Image(selection.imageUri).withStickerName(selection.name).expandSticker()
+                        is StickerSelection.MarkdownUrl -> listOf(
+                            UIMessagePart.Text(selection.markdown),
+                        )
+                    }
+                    onStickerSend(parts)
+                }
             },
         )
     }
@@ -749,6 +787,14 @@ fun ChatInput(
         Modifier
     }
 
+    val inputGlassStyle = HazeStyle(
+        backgroundColor = hazeTintColor,
+        tint = HazeTint(hazeTintColor.copy(alpha = 0.34f)),
+        fallbackTint = HazeTint(hazeTintColor.copy(alpha = 0.56f)),
+        blurRadius = glassPolicy.blurRadiusDp.coerceAtLeast(10f).dp,
+        noiseFactor = 0f,
+    )
+
     Surface(
         color = Color.Transparent,
     ) {
@@ -760,8 +806,8 @@ fun ChatInput(
                     .clip(MaterialTheme.shapes.largeIncreased)
                     .optionalHazeEffect(
                         state = hazeState,
-                        style = HazeMaterials.ultraThin(containerColor = hazeTintColor),
-                        enabled = useRealtimeBlur,
+                        style = inputGlassStyle,
+                        enabled = useRealtimeBlur && !inputBgLoaded,
                     ),
                 shape = MaterialTheme.shapes.largeIncreased,
                 tonalElevation = 0.dp,

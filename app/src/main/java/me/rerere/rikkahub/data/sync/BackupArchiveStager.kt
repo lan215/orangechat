@@ -42,6 +42,8 @@ internal suspend fun stageBackupArchive(
     restoreDatabase: Boolean,
     includePlugins: Boolean,
     databaseDirectory: String = "databases",
+    validateSharedImages: Boolean = true,
+    nativeLibraryDir: String? = null,
 ): StagedBackup {
     require(archive.isFile && archive.length() <= MAX_BACKUP_ARCHIVE_BYTES) {
         "Backup archive exceeds maximum compressed size"
@@ -104,6 +106,8 @@ internal suspend fun stageBackupArchive(
                             val destination = when {
                                 restoreDatabase && name in listOf("rikka_hub.db", "rikka_hub-wal", "rikka_hub-shm") ->
                                     "$databaseDirectory/${if (name == "rikka_hub.db") "rikka_hub" else name}"
+                                restoreFiles && restoreDatabase && name.startsWith("images/") &&
+                                    isGeneratedImageName(name.substringAfter('/')) -> "files/$name"
                                 restoreFiles && name.startsWith("${FileFolders.IMAGE_HUB}/") &&
                                     '/' !in name.substringAfter('/') && !name.endsWith(".tmp") -> "files/$name"
                                 restoreFiles && name.startsWith("${FileFolders.PERSONA_REFS}/") &&
@@ -116,7 +120,10 @@ internal suspend fun stageBackupArchive(
                                 else -> null
                             }
                             if (destination != null) {
-                                totalBytes += copyEntry(input, transaction.stagePath(destination), remaining)
+                                val limit = if (destination.startsWith("files/images/")) {
+                                    minOf(remaining, MAX_HUB_ORIGINAL_BYTES)
+                                } else remaining
+                                totalBytes += copyEntry(input, transaction.stagePath(destination), limit)
                                 if (!destination.startsWith("$databaseDirectory/")) files += destination
                             } else {
                                 totalBytes += discardArchiveEntry(input, remaining)
@@ -135,7 +142,16 @@ internal suspend fun stageBackupArchive(
         "Backup contains no restorable data"
     }
     val databases = if (restoreDatabase) {
-        require(transaction.stagePath("$databaseDirectory/rikka_hub").isFile) { "Backup has no database" }
+        val snapshot = transaction.stagePath("$databaseDirectory/rikka_hub")
+        require(snapshot.isFile) { "Backup has no database" }
+        if (validateSharedImages) {
+            validateSharedGeneratedImages(
+                snapshot = snapshot,
+                transaction = transaction,
+                paths = files.filter { it.startsWith("files/images/") },
+                nativeLibraryDir = nativeLibraryDir,
+            )
+        }
         // Missing sidecars mean remove old live sidecars, never replay them against the restored DB.
         listOf("rikka_hub", "rikka_hub-wal", "rikka_hub-shm").map { "$databaseDirectory/$it" }
     } else emptyList()

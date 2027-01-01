@@ -10,6 +10,7 @@ import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.db.AppDatabase
+import me.rerere.rikkahub.data.db.entity.GenMediaEntity
 import me.rerere.rikkahub.data.db.fts.MessageFtsManager
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.FilesManager
@@ -65,6 +66,66 @@ class ImageHubServiceTest {
         } catch (error: ImageHubException) {
             assertEquals(code, error.errorCode)
         }
+    }
+
+    @Test
+    fun deletedHighestCodeStaysReservedWithoutPreferencesEvenWhenPoolEmpties() = runBlocking {
+        val prefs = context.getSharedPreferences(PluginHostGrantStore.IMAGE_HUB_GRANTS_PREFERENCES, 0)
+        val source = File(files.getImagesDir(), "restored.png").apply { writeBytes(png) }
+        val ref = hub.publishFromGeneratedFile(source.name)
+        val copy = hub.publishFromGeneratedFile(source.name, "copy", "retry")
+        assertEquals("002", copy.formattedCode)
+        prefs.edit().clear().commit()
+        assertTrue(hub.removeCopy(copy.id))
+        assertTrue(hub.unshare(ref.id))
+        assertNull(db.imageHubDao().getItemById(copy.id))
+        assertTrue(hub.listShared().items.isEmpty())
+        prefs.edit().clear().commit()
+        val restored = ImageHubService(context, files, db.imageHubDao())
+        val next = restored.publishFromGeneratedFile(source.name, idempotencyKey = "retry")
+        assertEquals("003", next.formattedCode)
+        assertNull(restored.resolveSharedByIdOrCode("002"))
+        assertTrue(restored.unshare(next.id))
+        prefs.edit().clear().commit()
+        assertEquals("004", restored.publishFromGeneratedFile(source.name).formattedCode)
+    }
+
+    @Test
+    fun deletingGeneratedFilesRechecksAllReferencesBeforeRemovingAnyFiles() = runBlocking {
+        val first = File(files.getImagesDir(), "first.png").apply { writeBytes(png) }
+        val second = File(files.getImagesDir(), "second.png").apply { writeBytes(png) }
+        val names = setOf(first.name, second.name)
+        val copy = hub.publishFromGeneratedFile(second.name, ImageHubStorageMode.COPY)
+        val initialCount = hub.countSharedRefsForGeneratedFiles(names)
+        assertEquals(0, initialCount)
+        val refs = listOf("one", "two").map { hub.publishFromGeneratedFile(second.name, idempotencyKey = it) }
+        assertEquals(2, hub.countSharedRefsForGeneratedFiles(names))
+        expect(ImageHubErrorCode.SOURCE_CHANGED) {
+            hub.deleteGeneratedImages(names, expectedRefCount = initialCount)
+        }
+        assertTrue(first.exists() && second.exists())
+        assertEquals(2, hub.deleteGeneratedImages(names, expectedRefCount = 2))
+        refs.forEach { assertEquals(ImageHubItemState.SOURCE_MISSING, hub.getSharedItem(it.id)?.state) }
+        assertArrayEquals(png, hub.resolveOriginal(copy.id).bytes)
+    }
+
+    @Test
+    fun deletingGeneratedFilesOnlyRemovesGalleryRowsForSuccessfullyDeletedPaths() = runBlocking {
+        val source = File(files.getImagesDir(), "native.png").apply { writeBytes(png) }
+        val gallery = db.genMediaDao()
+        val original = GenMediaEntity(path = "images/native.png", modelId = "fixture", prompt = "a", createAt = 1)
+        gallery.insert(original)
+        gallery.insert(original.copy(path = "images/missing.png"))
+        gallery.insert(original.copy(path = "other/native.png"))
+        hub.registerGeneratedFile(source.name, ImageHubProducers.NATIVE_IMGGEN, "imggen_generate")
+        val ref = hub.publishFromGeneratedFile(source.name)
+        val copy = hub.publishFromGeneratedFile(source.name, "copy")
+        assertEquals(1, hub.deleteGeneratedImages(setOf(source.name, "missing.png", "../other/native.png")))
+        assertEquals(setOf("images/missing.png", "other/native.png"), gallery.getAllMedia().map { it.path }.toSet())
+        assertFalse(source.exists())
+        assertNull(db.imageHubDao().getProvenance(source.name))
+        assertEquals(ImageHubItemState.SOURCE_MISSING, hub.getSharedItem(ref.id)?.state)
+        assertArrayEquals(png, hub.resolveOriginal(copy.id).bytes)
     }
 
     @Test

@@ -74,6 +74,8 @@ data class Settings(
     val suggestionPrompt: String = DEFAULT_SUGGESTION_PROMPT,
     val ocrModelId: Uuid = DEFAULT_OCR_MODEL_ID,
     val ocrPrompt: String = DEFAULT_OCR_PROMPT,
+    val imageHubAutoNamingEnabled: Boolean = true,
+    val imageHubVisionModelId: Uuid? = null,
     val compressModelId: Uuid? = null,
     val compressPrompt: String = DEFAULT_COMPRESS_PROMPT,
     val assistantId: Uuid = DEFAULT_ASSISTANT_ID,
@@ -88,6 +90,7 @@ data class Settings(
     val s3Config: S3Config = S3Config(),
     val ttsProviders: List<TTSProviderSetting> = DEFAULT_TTS_PROVIDERS,
     val selectedTTSProviderId: Uuid = DEFAULT_SYSTEM_TTS_ID,
+    val aiVoiceSwitchSetting: AiVoiceSwitchSetting = AiVoiceSwitchSetting(),
     val asrProviders: List<ASRProviderSetting> = emptyList(),
     val selectedASRProviderId: Uuid? = null,
     val voiceCallKeepListeningDuringReply: Boolean = true,
@@ -118,6 +121,24 @@ data class Settings(
         fun dummy() = Settings(init = true)
     }
 }
+
+@Serializable
+data class AiVoiceSwitchEntry(
+    val providerId: Uuid,
+    val enabled: Boolean = true,
+    val usageNote: String = "",
+)
+
+@Serializable
+data class AiVoiceSwitchSetting(
+    val enabled: Boolean = false,
+    val voices: List<AiVoiceSwitchEntry> = emptyList(),
+)
+
+data class ResolvedAiVoice(
+    val provider: TTSProviderSetting,
+    val usageNote: String = "",
+)
 
 @Serializable
 data class ImagePersonaReference(
@@ -262,6 +283,9 @@ data class DisplaySetting(
     val assistantBubbleDecoration: BubbleDecorationSetting = BubbleDecorationSetting(),
     val bubbleCornerRadius: Float = 16f,
     val bubbleImageOverlayEnabled: Boolean = false, // 关=纯图片, 开=图片+主题色遮罩
+    // 选择表情包弹窗偏好开关
+    val stickerSendOriginalImage: Boolean = false,
+    val stickerComposeWithText: Boolean = false,
 )
 
 @Serializable
@@ -293,6 +317,19 @@ fun Settings.isNotConfigured() = providers.all { it.models.isEmpty() }
 
 fun Settings.findModelById(uuid: Uuid): Model? {
     return this.providers.findModelById(uuid)
+}
+
+/**
+ * 解析共享图池后台识图所使用的视觉模型。
+ * 未选择模型（null）即关闭自动识图，不再复用 OCR 模型。
+ */
+fun Settings.resolveImageHubVisionModel(): Model? {
+    val id = imageHubVisionModelId ?: return null
+    val model = findModelById(id) ?: return null
+    if (model.findProvider(providers, checkOverwrite = false)?.enabled != true ||
+        model.providerOverwrite?.enabled == false
+    ) return null
+    return model
 }
 
 fun List<ProviderSetting>.findModelById(uuid: Uuid): Model? {
@@ -331,6 +368,19 @@ fun Settings.getSelectedTTSProvider(): TTSProviderSetting? {
     return selectedTTSProviderId?.let { id ->
         ttsProviders.find { it.id == id }
     } ?: ttsProviders.firstOrNull()
+}
+
+fun Settings.getEnabledAiSwitchVoices(): List<ResolvedAiVoice> {
+    if (!aiVoiceSwitchSetting.enabled) return emptyList()
+    val byId = aiVoiceSwitchSetting.voices.associateBy { it.providerId }
+    return ttsProviders.mapNotNull { provider ->
+        val entry = byId[provider.id]
+        if (entry?.enabled == true) {
+            ResolvedAiVoice(provider = provider, usageNote = entry.usageNote.trim())
+        } else {
+            null
+        }
+    }
 }
 
 fun Settings.getSelectedASRProvider(): ASRProviderSetting? {

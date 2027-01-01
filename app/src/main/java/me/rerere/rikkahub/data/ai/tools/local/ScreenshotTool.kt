@@ -31,7 +31,7 @@ import java.util.Date
 import java.util.Locale
 
 private const val SCREENSHOT_CACHE_DIR = "screenshots"
-private const val PICTURES_SUBDIR = "WatermelonChat/Screenshots"
+private const val PICTURES_SUBDIR = "西瓜瓣/Screenshots"
 private const val PRUNE_OLDER_THAN_MS = 60L * 60L * 1000L  // 1 hour — cache only
 
 private fun pruneOldCacheScreenshots(dir: File) {
@@ -46,7 +46,7 @@ private fun pruneOldCacheScreenshots(dir: File) {
 
 fun takeScreenshotTool(context: Context): Tool = Tool(
     name = "take_screenshot",
-    description = "Capture the current display via AccessibilityService and return it as a vision attachment. PNG also saved to Pictures/WatermelonChat/Screenshots/ — gallery_path in the result is the on-device absolute path. Protected surfaces may be blank or rejected. Screenshots can include visible private information.",
+    description = "Capture the current display via AccessibilityService and return it as a vision attachment. PNG also saved to Pictures/西瓜瓣/Screenshots/ — gallery_path in the result is the on-device absolute path. Protected surfaces may be blank or rejected. Screenshots can include visible private information.",
     needsApproval = true,
     parameters = {
         InputSchema.Obj(

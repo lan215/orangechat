@@ -94,6 +94,25 @@ class SettingVM(
         }
     }
 
+    fun updateAssistantToolLoading(
+        assistantId: Uuid,
+        update: (me.rerere.rikkahub.data.ai.tools.loading.AssistantToolLoadingConfig) -> me.rerere.rikkahub.data.ai.tools.loading.AssistantToolLoadingConfig,
+    ) {
+        viewModelScope.launch {
+            settingsStore.update { current ->
+                current.copy(
+                    assistants = current.assistants.map { assistant ->
+                        if (assistant.id == assistantId) {
+                            assistant.copy(toolLoading = update(assistant.toolLoading))
+                        } else {
+                            assistant
+                        }
+                    },
+                )
+            }
+        }
+    }
+
     fun addCustomTheme(theme: me.rerere.rikkahub.ui.theme.CustomTheme) {
         viewModelScope.launch {
             settingsStore.update { settings ->

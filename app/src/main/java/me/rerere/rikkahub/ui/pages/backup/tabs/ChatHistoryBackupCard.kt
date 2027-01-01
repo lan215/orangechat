@@ -108,7 +108,7 @@ internal fun ChatHistoryBackupCard() {
             } else {
                 ChatHistoryActions(
                     enabled = !busy,
-                    onExport = { export.launch("WatermelonChat_chats_${System.currentTimeMillis()}.zip") },
+                    onExport = { export.launch("西瓜瓣_chats_${System.currentTimeMillis()}.zip") },
                     onIncremental = {
                         mode = ChatHistoryRestoreMode.INCREMENTAL
                         restore.launch(arrayOf("application/zip", "application/octet-stream"))

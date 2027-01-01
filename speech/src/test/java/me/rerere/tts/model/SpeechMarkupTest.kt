@@ -5,6 +5,26 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SpeechMarkupTest {
+    @Test fun `only a streaming preview hides a possible ElevenLabs tag at the end`() {
+        for (suffix in listOf("[", "[s", "[sad", "[slow", "[sig", "[exc", "[pause", "[rus", "[whisp")) {
+            val raw = "log $suffix"
+            assertEquals("log ", SpeechMarkup.transcript(raw, streaming = true))
+            assertEquals(raw, SpeechMarkup.transcript(raw))
+            assertFalse(SpeechMarkup.hasControls(raw))
+        }
+    }
+
+    @Test fun `ElevenLabs instructions are audible but not visible and normal brackets survive`() {
+        val raw = "[Whispers]晚安[short pause]呀[laughs]。"
+        assertEquals("晚安呀。", SpeechMarkup.transcript(raw))
+        assertTrue(SpeechMarkup.hasControls(raw))
+        assertEquals(raw, SpeechMarkup.plainText(raw))
+        assertEquals(raw, SpeechMarkup.prepare(raw) { it.replace(Regex("\\[[^]]+]"), "") })
+        val ordinary = "[CONTACT] [示例] [sad](https://example.org) [1] [voice chat]"
+        assertEquals(ordinary, SpeechMarkup.transcript(ordinary))
+        assertFalse(SpeechMarkup.hasControls(ordinary))
+    }
+
     @Test fun `different sentences keep independent delivery and plain sentences keep defaults`() {
         val raw = "开头。[[voice emotion=happy speed=1.2 pitch=2]]开心(laughs)。[[/voice]]" +
             "[[voice emotion=sad speed=0.7 pitch=-2 volume=0.5]]慢一点<#0.3#>好。[[/voice]]结尾。"
@@ -84,6 +104,13 @@ class SpeechMarkupTest {
         val mixedCut = SpeechMarkup.streamPrefixLength(mixed)
         assertTrue(mixedCut > "你好。".length)
         assertTrue(mixed.take(mixedCut).endsWith("，"))
+    }
+
+    @Test fun `ElevenLabs directions do not make a short clause speak early or shift raw offsets`() {
+        assertEquals(0, SpeechMarkup.streamPrefixLength("[short pause]嗯，"))
+        assertEquals("好。".length, SpeechMarkup.streamPrefixLength("好。[whispers]嗯，"))
+        val clause = "[short pause]我今天走了很长很长的一段路，"
+        assertEquals(clause.length, SpeechMarkup.streamPrefixLength(clause + "[sad]好，"))
     }
 
     @Test fun `streaming never splits inside markup`() {

@@ -224,7 +224,7 @@ class ReadCoreadUiTest {
         checkBounds("很长很长的读书伙伴的阅读记录", "看我的·全部书籍")
     }
 
-    @Test fun miniBarCloseDisappearsAndRevokesAuthorizationWithoutDeletingBook() {
+    @Test fun miniBarCloseEndsTheSessionButKeepsAssistantConsentAndBook() {
         val context = object : ContextWrapper(RuntimeEnvironment.getApplication()) {
             private val root = temporary.newFolder()
             private val prefix = UUID.randomUUID().toString()
@@ -241,6 +241,7 @@ class ReadCoreadUiTest {
             compose.onNodeWithContentDescription("结束共读").assertIsDisplayed().performClick()
             compose.waitUntil(10_000) { compose.onAllNodesWithTag("read-mini-bar").fetchSemanticsNodes().isEmpty() }
             assertFalse(repo.isAuthorized("chat", "ai"))
+            assertTrue(repo.isStudyAuthorized("chat", "ai"))
             assertNull(repo.currentBook.value)
             assertEquals(1, repo.library.value.size)
         } finally { compose.activityRule.scenario.close(); koin.close(); repo.close() }

@@ -10,24 +10,37 @@ import android.app.Application
 import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.room.Room
 import com.dokar.sonner.rememberToasterState
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import me.rerere.ai.provider.ModelType
 import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.DisplaySetting
+import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.files.saveUploadFromBytes
@@ -40,6 +53,7 @@ import me.rerere.rikkahub.plugin.model.PluginInfo
 import me.rerere.rikkahub.plugin.model.PluginManifest
 import me.rerere.rikkahub.plugin.model.PluginWebViewPageConfig
 import me.rerere.rikkahub.testing.HostFileUriShadow
+import me.rerere.rikkahub.ui.components.ai.ModelSelector
 import me.rerere.rikkahub.ui.context.LocalDisplaySettings
 import me.rerere.rikkahub.ui.context.LocalToaster
 import org.junit.After
@@ -56,6 +70,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.uuid.Uuid
 
 @RunWith(RobolectricTestRunner::class)
 @Config(
@@ -67,6 +82,26 @@ import java.util.concurrent.atomic.AtomicReference
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class SettingFilesPageImageHubTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun aRemovedVisionModelCanStillBeClearedToResumeOcr() {
+        val settings = mutableStateOf(Settings(imageHubVisionModelId = Uuid.random(), providers = emptyList()))
+        compose.setContent {
+            MaterialTheme {
+                ModelSelector(
+                    modelId = settings.value.imageHubVisionModelId,
+                    providers = settings.value.providers,
+                    type = ModelType.CHAT,
+                    allowClear = true,
+                    onClear = { settings.value = settings.value.copy(imageHubVisionModelId = null) },
+                    onSelect = {},
+                )
+            }
+        }
+        compose.onNodeWithContentDescription("Clear").performClick()
+        compose.runOnIdle { assertNull(settings.value.imageHubVisionModelId) }
+        compose.onNodeWithContentDescription("Clear").assertDoesNotExist()
+    }
 
     private val scope = AppScope()
     private lateinit var db: AppDatabase
@@ -133,15 +168,13 @@ class SettingFilesPageImageHubTest {
         compose.onNodeWithText(label).performScrollTo().performClick()
     }
 
-    private fun assertReadOnly() {
+    private fun assertTabHasNoCleanupBroom() {
         compose.onNodeWithContentDescription("清理文件").assertDoesNotExist()
         compose.onNodeWithContentDescription(deleteLabel).assertDoesNotExist()
-        compose.onNodeWithText("多选").assertDoesNotExist()
-        compose.onAllNodesWithText("删除", substring = true).assertCountEquals(0)
     }
 
     @Test
-    fun switchingTabsResetsSelectionAndRestrictsCleanupToUploads() {
+    fun switchingTabsResetsSelectionAndSupportsMultiSelectAcrossAllTabs() {
         upload()
         show()
         awaitText("photo.png")
@@ -151,13 +184,19 @@ class SettingFilesPageImageHubTest {
             tap("全选")
             compose.onNodeWithText("删除（1）").assertExists()
             tap(tab)
-            assertReadOnly()
+            assertTabHasNoCleanupBroom()
+            // Switching tabs resets active multi-select mode while keeping multi-select button available.
+            compose.onNodeWithText("多选").assertExists()
+            compose.onNodeWithText("删除（1）").assertDoesNotExist()
             tap("上传文件")
-            compose.onNodeWithText("多选").assertIsNotSelected()
+            compose.onNodeWithText("多选").assertExists()
             compose.onNodeWithText("删除（1）").assertDoesNotExist()
             tap("多选")
             compose.onNodeWithText("删除（0）").assertExists()
-            tap("多选")
+            // Full-card tap in multi-select mode toggles selection.
+            tap("photo.png")
+            compose.onNodeWithText("删除（1）").assertExists()
+            tap("完成")
         }
     }
 
@@ -177,21 +216,116 @@ class SettingFilesPageImageHubTest {
     }
 
     @Test
-    fun legacyGeneratedImageIsReadOnlyAndCanBeSavedWithoutCompatiblePlugins() {
+    fun generatedDeletionWaitsForSuccessfulCheckIncludingAfterRetry() {
+        val first = CompletableDeferred<Int>()
+        val retry = CompletableDeferred<Int>()
+        val colors = lightColorScheme()
+        val busy = mutableStateOf(false)
+        var checks = 0
+        var confirmed: Int? = null
+        fun deleteColor() = mutableListOf<TextLayoutResult>().also { results ->
+            compose.onNodeWithText("删除", useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+        }.single().layoutInput.style.color
+        compose.setContent {
+            MaterialTheme(colorScheme = colors) {
+                GeneratedImageDeleteDialog(
+                    targets = setOf("photo.png"),
+                    busy = busy.value,
+                    countRefs = { if (++checks == 1) first.await() else retry.await() },
+                    onDelete = { confirmed = it },
+                    onDismiss = {},
+                )
+            }
+        }
+        compose.onNodeWithText("正在检查共享引用…").assertExists()
+        compose.onNodeWithText("删除").assertIsNotEnabled()
+        val disabledColor = deleteColor()
+        assertFalse(disabledColor == colors.error)
+        first.completeExceptionally(IllegalStateException("query failed"))
+        awaitText("重试")
+        compose.onNodeWithText("删除").assertIsNotEnabled()
+        tap("重试")
+        compose.onNodeWithText("正在检查共享引用…").assertExists()
+        compose.onNodeWithText("删除").assertIsNotEnabled()
+        assertNull(confirmed)
+        retry.complete(2)
+        awaitText("其中有 2 条“跟随原图”的已共享引用会失效，已独立保存的副本不受影响。")
+        assertEquals(colors.error, deleteColor())
+        compose.runOnIdle { busy.value = true }
+        compose.onNodeWithText("删除").assertIsNotEnabled()
+        assertEquals(disabledColor, deleteColor())
+        compose.runOnIdle { busy.value = false }
+        compose.onNodeWithText("删除").assertIsEnabled().performClick()
+        assertEquals(2, confirmed)
+    }
+
+    @Test
+    fun autoNamingPreservesDraftAndSavingKeepsTheLatestUntouchedField() {
+        val file = upload()
+        val ref = runBlocking { hub.publishFromManagedFile(file.id).also { hub.markNamingPending(it.id) } }
+        show()
+        tap("已共享")
+        awaitText("photo.png")
+        tap("photo.png")
+        sheetTap("编辑名称和描述")
+        compose.onNodeWithText("图片名称").performScrollTo().performTextReplacement("我的草稿")
+        awaitText("状态　可用")
+        val preview = compose.onNodeWithContentDescription("原图预览").fetchSemanticsNode().id
+        runBlocking { hub.applyAutoNamingResult(ref.id, "识图名称", "识图描述") }
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(hasSetTextAction() and hasText("识图描述")).fetchSemanticsNodes().size == 1
+        }
+        compose.onNodeWithText("我的草稿").assertExists()
+        // Replacing the preview, even for a single frame, gives it a different semantics node.
+        assertEquals(preview, compose.onNodeWithContentDescription("原图预览").fetchSemanticsNode().id)
+        sheetTap("保存修改")
+        awaitText("编辑名称和描述")
+        val saved = runBlocking { requireNotNull(hub.getSharedItem(ref.id)) }
+        assertEquals("我的草稿", saved.displayName)
+        assertEquals("识图描述", saved.description)
+        assertTrue(saved.userEdited)
+    }
+
+    @Test
+    fun openPreviewIsRemovedWhenItsGeneratedSourceBecomesUnavailable() {
+        val source = files.getImagesDir().resolve("preview.png").apply { writeBytes(png) }
+        runBlocking { hub.publishFromGeneratedFile(source.name) }
+        show()
+        tap("已共享")
+        awaitText(source.name)
+        tap(source.name)
+        awaitText("状态　可用")
+        compose.onNodeWithContentDescription("原图预览").assertExists()
+
+        runBlocking { assertEquals(1, hub.deleteGeneratedImages(setOf(source.name), expectedRefCount = 1)) }
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithContentDescription("原图预览").fetchSemanticsNodes().isEmpty()
+        }
+        compose.onNodeWithText("保存原图").assertDoesNotExist()
+        compose.onNodeWithText("移出共享").assertExists()
+    }
+
+    @Test
+    fun legacyGeneratedImageCanBeSavedAndMultiSelectedWithoutCompatiblePlugins() {
         val source = files.getImagesDir().resolve("legacy.png").apply { writeBytes(png) }
         show(listOf(editor(enabled = false), editor(permission = false), editor(page = false)))
         tap("生成图片")
         awaitText("legacy.png")
         compose.onNodeWithText("生成图片 · 未知来源").assertExists()
-        assertReadOnly()
+        assertTabHasNoCleanupBroom()
         tap("legacy.png")
         awaitText("保存原图")
         compose.onNodeWithText("用其他插件打开").assertDoesNotExist()
-        assertReadOnly()
         sheetTap("关闭")
         assertArrayEquals(png, source.readBytes())
         assertNull(opened.get())
         assertTrue(runBlocking { hub.listShared().items.isEmpty() })
+        // Generated tab supports multi-select with full-card tap area.
+        tap("多选")
+        tap("legacy.png")
+        compose.onNodeWithText("删除（1）").assertExists()
+        tap("完成")
     }
 
     @Test
@@ -204,8 +338,8 @@ class SettingFilesPageImageHubTest {
         tap("已共享")
         awaitText("原图已失效")
         awaitText("photo.png", 2)
-        compose.onAllNodesWithText("跟随原图").assertCountEquals(2)
-        compose.onNodeWithText("独立副本").assertExists()
+        compose.onAllNodesWithText("跟随原图", substring = true).assertCountEquals(2)
+        compose.onNodeWithText("独立副本", substring = true).assertExists()
         tap("独立保存")
         awaitText("photo.png")
         compose.onNodeWithText("原图已失效").assertDoesNotExist()
@@ -218,7 +352,7 @@ class SettingFilesPageImageHubTest {
         awaitText("photo.png", 2)
         compose.onNodeWithTag("mode-ref").performClick()
         awaitText("原图已失效")
-        compose.onNodeWithText("独立副本").assertDoesNotExist()
+        compose.onNodeWithText("独立副本", substring = true).assertDoesNotExist()
         tap("photo.png")
         compose.onNodeWithText("保存原图").assertDoesNotExist()
         sheetTap("移出共享")

@@ -14,6 +14,7 @@ import androidx.media3.session.SessionToken
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -22,6 +23,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -41,6 +44,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -75,10 +79,30 @@ class ListenRepository(context: Context, client: OkHttpClient) {
     private var generation = 0L
     private var preparedItemId: String? = null
     private var lastPersistedAt = 0L
-    @Volatile private var authorizationRevision = 0L
-    private data class AssistantLease(val conversationId: String, val assistantId: String, val revision: Long)
+    // Revocation invalidates only that assistant's outstanding song requests and turn snapshots.
+    private val grants = ConcurrentHashMap<String, Any>()
+    private val consentWrites = Mutex()
+    // Accessed under the repository monitor. Tool construction and playback only read this map.
+    private var searchGrantVersions = config.value.authorizedAssistantIds.associateWith { assistant ->
+        prefs.getString("search_grant_$assistant", null) ?: UUID.randomUUID().toString()
+    }
+    private data class AssistantLease(val conversationId: String, val assistantId: String, val grant: Any)
+
+    private fun assistantLease(conversationId: String, assistantId: String) =
+        AssistantLease(conversationId, assistantId, grants.getOrPut(assistantId) { Any() })
 
     init {
+        // Upgrade existing grants once, without disk writes from the synchronous tool lookup.
+        if (searchGrantVersions.keys.any { !prefs.contains("search_grant_$it") }) {
+            scope.launch(Dispatchers.IO) {
+                consentWrites.withLock {
+                    val versions = synchronized(this@ListenRepository) { searchGrantVersions }
+                    prefs.edit(commit = true) {
+                        versions.forEach { (id, version) -> putString("search_grant_$id", version) }
+                    }
+                }
+            }
+        }
         scope.launch {
             while (true) {
                 delay(500)
@@ -96,7 +120,46 @@ class ListenRepository(context: Context, client: OkHttpClient) {
         }
     }
 
-    suspend fun saveConfiguration(baseUrl: String, token: String) = withContext(Dispatchers.Main.immediate) {
+    /** Serialize consent edits in tap order. No network or disk IO runs under the player monitor. */
+    private suspend fun updateConsent(change: (ListenConfig) -> ListenConfig?) = withContext(NonCancellable) {
+        consentWrites.withLock {
+            val pending = withContext(Dispatchers.Main.immediate) {
+                synchronized(this@ListenRepository) {
+                    val old = config.value
+                    val next = change(old) ?: return@synchronized null
+                    val versions = next.authorizedAssistantIds.associateWith { id ->
+                        searchGrantVersions[id] ?: UUID.randomUUID().toString()
+                    }
+                    // Invalidate old leases immediately. New grants become usable only after commit.
+                    grants.keys.retainAll(next.authorizedAssistantIds)
+                    if (old.authorizedAssistantIds.containsAll(next.authorizedAssistantIds)) {
+                        searchGrantVersions = versions
+                        mutableConfig.value = next
+                    }
+                    next to versions
+                }
+            } ?: return@withLock
+            val (next, versions) = pending
+            withContext(Dispatchers.IO) {
+                val editor = prefs.edit()
+                    .putString("base_url", next.baseUrl)
+                    .putString("token", next.token)
+                    .putString("conversation_id", next.conversationId)
+                    .putString("assistant_id", next.assistantId)
+                    .putStringSet("authorized_assistants", next.authorizedAssistantIds)
+                // Also scrub orphaned grant revisions left by previous app versions.
+                prefs.all.keys.filter { it.startsWith("search_grant_") }.forEach { editor.remove(it) }
+                versions.forEach { (id, version) -> editor.putString("search_grant_$id", version) }
+                check(editor.commit()) { "陪听授权未能保存，请重试" }
+            }
+            synchronized(this@ListenRepository) {
+                searchGrantVersions = versions
+                mutableConfig.value = next
+            }
+        }
+    }
+
+    suspend fun saveConfiguration(baseUrl: String, token: String) {
         val parsed = baseUrl.trim().trimEnd('/').toHttpUrlOrNull()
         require(parsed != null && parsed.scheme == "https" && parsed.username.isEmpty() &&
             parsed.password.isEmpty() && parsed.query == null && parsed.fragment == null) {
@@ -106,78 +169,62 @@ class ListenRepository(context: Context, client: OkHttpClient) {
             "请填写有效的访问令牌"
         }
         val next = ListenConfig(parsed.toString().trimEnd('/'), token.trim())
-        val changed = config.value.baseUrl != next.baseUrl || config.value.token != next.token
-        if (changed) {
-            authorizationRevision++
+        updateConsent { current ->
+            if (current.baseUrl == next.baseUrl && current.token == next.token) return@updateConsent current
             generation++
             controller?.stop()
             controller?.clearMediaItems()
             preparedItemId = null
             mutableState.value = ListenState()
             persist()
-            mutableConfig.value = next
-        }
-        prefs.edit {
-            putString("base_url", next.baseUrl)
-            putString("token", next.token)
-            if (changed) {
-                remove("conversation_id")
-                remove("assistant_id")
-                remove("authorized_assistants")
-            }
+            next
         }
     }
 
-    @Synchronized
-    fun authorize(conversationId: String, assistantId: String, enabled: Boolean) {
-        require(!enabled || (config.value.configured && assistantId.isNotBlank())) {
+    suspend fun authorize(conversationId: String, assistantId: String, enabled: Boolean) = updateConsent { current ->
+        require(!enabled || (current.configured && assistantId.isNotBlank())) {
             "请先连接音乐服务并选择当前助手"
         }
-        if (assistantId.isBlank()) return
-        val currentIds = config.value.authorizedAssistantIds
-        val wasAuthorized = assistantId in currentIds || config.value.assistantId == assistantId
-        if (!enabled && !wasAuthorized) return
+        if (assistantId.isBlank()) return@updateConsent null
+        val currentIds = current.authorizedAssistantIds
         val nextIds = if (enabled) currentIds + assistantId else currentIds - assistantId
         val nextAssistant = when {
             enabled -> assistantId
-            config.value.assistantId == assistantId -> nextIds.firstOrNull().orEmpty()
-            else -> config.value.assistantId
+            current.assistantId == assistantId -> nextIds.firstOrNull().orEmpty()
+            else -> current.assistantId
         }
         val nextConversation = when {
             enabled && conversationId.isNotBlank() -> conversationId
             nextAssistant.isBlank() -> ""
-            else -> config.value.conversationId
+            else -> current.conversationId
         }
         if (enabled && state.value.queue.isEmpty() && conversationId.isNotBlank()) {
             mutableState.value = state.value.copy(conversationId = conversationId, ownerAssistantId = assistantId)
             persist()
         }
-        authorizationRevision++
-        mutableConfig.value = config.value.copy(
-            conversationId = nextConversation,
-            assistantId = nextAssistant,
-            authorizedAssistantIds = nextIds,
-        )
-        prefs.edit {
-            putString("conversation_id", config.value.conversationId)
-            putString("assistant_id", config.value.assistantId)
-            putStringSet("authorized_assistants", nextIds)
+        val revoked = state.value
+        if (!enabled && assistantId in currentIds && revoked.belongsTo(conversationId, assistantId) &&
+            revoked.current?.origin == "assistant" && revoked.loading
+        ) {
+            generation++
+            // Cancel ExoPlayer's playWhenReady as well as the outstanding source lookup.
+            controller?.pause()
+            mutableState.value = state.value.afterPlaybackInterrupted()
+            persist()
         }
-        scope.launch {
-            if (!enabled && state.value.current?.origin == "assistant" && state.value.loading) {
-                generation++
-                // A prepared ExoPlayer can still start after buffering finishes. Cancelling only
-                // the source lookup leaves playWhenReady armed after the companion is revoked.
-                controller?.pause()
-                mutableState.value = state.value.afterPlaybackInterrupted()
-                persist()
-            }
-        }
+        current.copy(conversationId = nextConversation, assistantId = nextAssistant, authorizedAssistantIds = nextIds)
     }
 
     fun isAuthorized(conversationId: String, assistantId: String): Boolean = config.value.let {
         it.configured && assistantId.isNotBlank() &&
             (assistantId in it.authorizedAssistantIds || it.assistantId == assistantId)
+    }
+
+    /** Opaque local revision, never a credential. A revoke/regrant invalidates paused searches too. */
+    @Synchronized
+    internal fun searchGrantVersion(conversationId: String, assistantId: String): String? {
+        if (!isAuthorized(conversationId, assistantId)) return null
+        return searchGrantVersions[assistantId]
     }
 
     /** Bind active playback to the chat; keeps same-assistant playback flowing and never revokes assistant consent. */
@@ -232,20 +279,14 @@ class ListenRepository(context: Context, client: OkHttpClient) {
         ListenAccount(it["loggedIn"]?.jsonPrimitive?.booleanOrNull == true, it.text("nickname"), it.text("avatarUrl"))
     }
     suspend fun logout() {
-        request("login/logout", body = buildJsonObject {})
-        clear()
-        synchronized(this) {
-            authorizationRevision++
-            mutableConfig.value = config.value.copy(
-                conversationId = "",
-                assistantId = "",
-                authorizedAssistantIds = emptySet(),
-            )
-            prefs.edit {
-                remove("conversation_id")
-                remove("assistant_id")
-                remove("authorized_assistants")
+        val source = config.value
+        request("login/logout", body = buildJsonObject {}, source = source)
+        updateConsent { current ->
+            check(current.baseUrl == source.baseUrl && current.token == source.token) {
+                "音乐服务配置已改变，请重新操作"
             }
+            clearPlayback()
+            current.copy(conversationId = "", assistantId = "", authorizedAssistantIds = emptySet())
         }
     }
     suspend fun notes(id: String): ListenNotes = json.decodeFromJsonElement(
@@ -267,14 +308,30 @@ class ListenRepository(context: Context, client: OkHttpClient) {
             playInternal(song, origin, message)
         }
 
-    suspend fun playForAssistant(song: ListenSong, conversationId: String, assistantId: String, message: String = "") =
+    // Legacy queues had a chat ID only. They can be claimed in that same chat.
+    private fun ListenState.belongsTo(chat: String, assistant: String): Boolean =
+        if (ownerAssistantId.isBlank()) conversationId == chat else ownerAssistantId == assistant
+
+    private fun bindAssistantQueue(conversationId: String, assistantId: String, expectedGrantVersion: String?) {
+        check(isAuthorized(conversationId, assistantId)) { "当前助手尚未授权一起听" }
+        check(expectedGrantVersion == null || searchGrantVersion(conversationId, assistantId) == expectedGrantVersion) {
+            "一起听授权已改变"
+        }
+        val current = state.value
+        check(current.queue.isEmpty() || current.belongsTo(conversationId, assistantId)) {
+            "其他聊天正在使用播放列表，请先由用户切换或清空列表"
+        }
+        bindConversation(conversationId, assistantId)
+    }
+
+    suspend fun playForAssistant(
+        song: ListenSong, conversationId: String, assistantId: String, message: String = "",
+        expectedGrantVersion: String? = null,
+    ) =
         withContext(Dispatchers.Main.immediate) {
             val lease = synchronized(this@ListenRepository) {
-                check(isAuthorized(conversationId, assistantId)) { "当前助手尚未授权一起听" }
-                if (state.value.conversationId != conversationId || state.value.ownerAssistantId != assistantId) {
-                    bindConversation(conversationId, assistantId)
-                }
-                AssistantLease(conversationId, assistantId, authorizationRevision)
+                bindAssistantQueue(conversationId, assistantId, expectedGrantVersion)
+                assistantLease(conversationId, assistantId)
             }
             playInternal(song, "assistant", message, lease)
         }
@@ -301,13 +358,13 @@ class ListenRepository(context: Context, client: OkHttpClient) {
             enqueueInternal(song, next, origin, message)
         }
 
-    suspend fun enqueueForAssistant(song: ListenSong, conversationId: String, assistantId: String, next: Boolean = false, message: String = "") =
+    suspend fun enqueueForAssistant(
+        song: ListenSong, conversationId: String, assistantId: String, next: Boolean = false, message: String = "",
+        expectedGrantVersion: String? = null,
+    ) =
         withContext(Dispatchers.Main.immediate) {
             synchronized(this@ListenRepository) {
-                check(isAuthorized(conversationId, assistantId)) { "当前助手尚未授权一起听" }
-                if (state.value.conversationId != conversationId || state.value.ownerAssistantId != assistantId) {
-                    bindConversation(conversationId, assistantId)
-                }
+                bindAssistantQueue(conversationId, assistantId, expectedGrantVersion)
                 enqueueInternal(song, next, "assistant", message)
             }
         }
@@ -415,7 +472,9 @@ class ListenRepository(context: Context, client: OkHttpClient) {
         persist()
     }
 
-    suspend fun clear() = withContext(Dispatchers.Main.immediate) {
+    suspend fun clear() = withContext(Dispatchers.Main.immediate) { clearPlayback() }
+
+    private fun clearPlayback() {
         generation++
         controller?.stop()
         controller?.clearMediaItems()
@@ -435,7 +494,7 @@ class ListenRepository(context: Context, client: OkHttpClient) {
         val itemId = stateAtStart.current?.id ?: return null
         val snapshot = nowPlayingContext(conversationId, assistantId, stateAtStart)
         if (snapshot.isEmpty()) return null
-        val lease = AssistantLease(conversationId, assistantId, authorizationRevision)
+        val lease = assistantLease(conversationId, assistantId)
         return ListenTurnContext(anchor, snapshot) {
             synchronized(this) {
                 val latest = state.value
@@ -545,7 +604,7 @@ class ListenRepository(context: Context, client: OkHttpClient) {
             config.value.baseUrl == source.baseUrl && config.value.token == source.token
 
     @Synchronized
-    private fun validLease(lease: AssistantLease): Boolean = lease.revision == authorizationRevision &&
+    private fun validLease(lease: AssistantLease): Boolean = grants[lease.assistantId] === lease.grant &&
         isAuthorized(lease.conversationId, lease.assistantId)
 
     private suspend fun connectController(): MediaController {
@@ -626,9 +685,11 @@ class ListenRepository(context: Context, client: OkHttpClient) {
         return value
     }
 
-    private suspend fun request(path: String, query: Map<String, String> = emptyMap(), body: JsonObject? = null): JsonObject =
+    private suspend fun request(
+        path: String, query: Map<String, String> = emptyMap(), body: JsonObject? = null,
+        source: ListenConfig = config.value,
+    ): JsonObject =
         withContext(Dispatchers.IO) {
-            val source = config.value
             check(source.configured) { "请先配置音乐服务" }
             val url = checkNotNull(source.baseUrl.toHttpUrlOrNull()).newBuilder()
                 .addPathSegments("api/listen/$path").apply { query.forEach { (key, value) -> addQueryParameter(key, value) } }.build()

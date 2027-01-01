@@ -14,6 +14,7 @@ import me.rerere.ai.provider.CustomHeader
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.rikkahub.data.ai.tools.LocalToolOption
+import me.rerere.rikkahub.data.ai.tools.loading.AssistantToolLoadingConfig
 import kotlin.uuid.Uuid
  
 @Serializable
@@ -84,6 +85,7 @@ data class Assistant(
     val groupAllowSilence: Boolean = false,
     // Empty follows the built-in text, including when reading an older card.
     val groupContinuationPrompt: String = "",
+    val toolLoading: AssistantToolLoadingConfig = AssistantToolLoadingConfig(),
 )
 
 internal const val DEFAULT_GROUP_CONTINUATION_PROMPT =

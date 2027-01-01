@@ -248,7 +248,7 @@ class SereinObservationTest {
                 it.execSQL("DROP TABLE snapshot_new");it.version=42
             }
             db=open()
-            assertEquals(44,db.openHelper.writableDatabase.version)
+            assertEquals(45,db.openHelper.writableDatabase.version)
             assertEquals("keep",db.sereinHookDao().snapshot("chat","u")!!.context)
             assertEquals("{}",db.sereinHookDao().snapshot("chat","u")!!.diagnostics)
             assertEquals(1,db.sereinHookDao().recent("chat","cfg").size)

@@ -149,7 +149,8 @@ private class ExactIdMatcher(
     private val id: String
 ) : TokenMatcher {
     override fun score(modelId: String, tokens: List<String>): Int? {
-        return if (modelId.equals(id, ignoreCase = true)) {
+        val normalized = ModelIdNormalizer.stripRelayWrappers(modelId)
+        return if (modelId.equals(id, ignoreCase = true) || normalized.equals(id, ignoreCase = true)) {
             EXACT_ID_BONUS + tokens.size
         } else {
             null
@@ -195,15 +196,15 @@ private const val EXACT_ID_BONUS = 1000
 
 private fun tokenize(modelId: String): List<String> {
     val tokens = mutableListOf<String>()
-    val input = modelId.lowercase()
+    val input = ModelIdNormalizer.stripRelayWrappers(modelId).lowercase()
     var index = 0
     while (index < input.length) {
         val ch = input[index]
         when {
-            ch.isLetter() -> {
+            ch in 'a'..'z' -> {
                 val start = index
                 index += 1
-                while (index < input.length && input[index].isLetter()) {
+                while (index < input.length && input[index] in 'a'..'z') {
                     index += 1
                 }
                 tokens.add(input.substring(start, index))
@@ -213,6 +214,15 @@ private fun tokenize(modelId: String): List<String> {
                 val start = index
                 index += 1
                 while (index < input.length && input[index].isDigit()) {
+                    index += 1
+                }
+                tokens.add(input.substring(start, index))
+            }
+
+            ch.isLetter() -> {
+                val start = index
+                index += 1
+                while (index < input.length && input[index].isLetter() && input[index] !in 'a'..'z') {
                     index += 1
                 }
                 tokens.add(input.substring(start, index))

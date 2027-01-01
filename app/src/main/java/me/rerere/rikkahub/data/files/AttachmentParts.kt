@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.files
 
+import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 
@@ -16,11 +17,18 @@ internal fun filterAttachments(
     messages: List<UIMessage>,
     keep: (UIMessagePart) -> Boolean,
 ): List<UIMessage> {
-    fun filter(parts: List<UIMessagePart>): List<UIMessagePart> {
+    fun filter(parts: List<UIMessagePart>, userMessage: Boolean = false): List<UIMessagePart> {
         var changed = false
-        val result = parts.mapNotNull { part ->
+        var removedCaption = -1
+        val result = parts.mapIndexedNotNull { index, part ->
+            if (index == removedCaption) return@mapIndexedNotNull null
             if (part.attachmentUrl() != null && !keep(part)) {
                 changed = true
+                if (userMessage && part is UIMessagePart.Image &&
+                    part.pairedStickerName(parts.getOrNull(index + 1)) != null
+                ) {
+                    removedCaption = index + 1
+                }
                 null
             } else if (part is UIMessagePart.Tool) {
                 val output = filter(part.output)
@@ -35,7 +43,7 @@ internal fun filterAttachments(
     }
     var changed = false
     val result = messages.map { message ->
-        val parts = filter(message.parts)
+        val parts = filter(message.parts, userMessage = message.role == MessageRole.USER)
         val records = message.groupReceipts.map { receipt ->
             val output = filter(receipt.output)
             if (output === receipt.output) receipt else receipt.copy(output = output)

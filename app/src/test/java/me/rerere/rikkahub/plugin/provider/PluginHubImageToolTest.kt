@@ -15,6 +15,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.AppScope
+import me.rerere.rikkahub.data.ai.executeGenerationToolBatch
+import me.rerere.rikkahub.data.ai.prepareGenerationToolApproval
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.files.saveUploadFromBytes
@@ -171,6 +173,51 @@ class PluginHubImageToolTest {
         } catch (e: ImageHubException) {
             assertEquals(ImageHubErrorCode.NOT_FOUND_OR_DENIED, e.errorCode)
         }
+    }
+
+    @Test
+    fun deletingAnIndependentCopyFollowsGlobalApprovalSettings() = runBlocking {
+        val copy = hub.publishFromRawBytes(solidPng(20, 20, 0xFFFF0000.toInt()), "a.png")
+        val definitions = listOf(hubImages.hostBrowserTool())
+        val input = buildJsonObject { put("action", "delete"); put("hub_image_id", copy.id) }.toString()
+        val call = UIMessagePart.Tool("remove", "image_hub", input)
+        val pending = prepareGenerationToolApproval(listOf(call), definitions,
+            autoApproveAllTools = false, forceConfirmToolCalls = true)
+        assertTrue(pending.waitingForApproval)
+        assertTrue(executeGenerationToolBatch(pending, definitions, json).isEmpty())
+        assertNotNull(hub.getSharedItem(copy.id))
+        val auto = prepareGenerationToolApproval(pending.calls, definitions,
+            autoApproveAllTools = true, forceConfirmToolCalls = true)
+        assertFalse(auto.waitingForApproval)
+        val allowed = prepareGenerationToolApproval(listOf(call), definitions,
+            autoApproveAllTools = false, forceConfirmToolCalls = false)
+        assertFalse(allowed.waitingForApproval)
+        executeGenerationToolBatch(allowed, definitions, json)
+        assertEquals(null, hub.getSharedItem(copy.id))
+    }
+
+    @Test
+    fun pluginReadGrantsCannotMutateSharedItems() = runBlocking {
+        val upload = files.saveUploadFromBytes(solidPng(48, 32, 0xFFFF0000.toInt()), "a.png", "image/png")
+        val copy = hub.publishFromManagedFile(upload.id, "copy")
+        val ref = hub.publishFromManagedFile(upload.id, "ref")
+        grants.setGrant(consumerPluginId, ImageHubGrant.READ, true)
+        val readOnly = hubImages.browserTool { listOf(hubConsumerPlugin()) }
+        val host = hubImages.hostBrowserTool()
+        val removeCopy = buildJsonObject { put("action", "delete"); put("hub_image_id", copy.id) }
+        val unshare = buildJsonObject { put("action", "delete"); put("hub_image_id", ref.id) }
+        readOnly.execute(unshare)
+        readOnly.execute(buildJsonObject {
+            put("action", "update")
+            put("hub_image_id", copy.id)
+            put("name", "非法改名")
+        })
+        assertEquals(ref, hub.getSharedItem(ref.id))
+        assertEquals(copy, hub.getSharedItem(copy.id))
+        readOnly.execute(removeCopy)
+        assertNotNull(hub.getSharedItem(copy.id))
+        host.execute(unshare)
+        assertEquals(null, hub.getSharedItem(ref.id))
     }
 
     @Test

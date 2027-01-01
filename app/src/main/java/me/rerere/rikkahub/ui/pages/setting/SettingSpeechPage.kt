@@ -12,12 +12,14 @@ import me.rerere.hugeicons.stroke.StopCircle
 import me.rerere.hugeicons.stroke.DragDropHorizontal
 import me.rerere.hugeicons.stroke.PencilEdit01
 import me.rerere.hugeicons.stroke.Add01
+import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.hugeicons.stroke.Mic01
 import me.rerere.hugeicons.stroke.Settings03
 import me.rerere.hugeicons.stroke.Tools
 import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.VolumeHigh
 import me.rerere.hugeicons.stroke.MusicNote03
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +38,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import me.rerere.rikkahub.ui.theme.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import me.rerere.rikkahub.ui.theme.materialModeBorderStroke
@@ -70,10 +73,13 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.rikkahub.R
 import me.rerere.asr.ASRProviderSetting
+import me.rerere.rikkahub.data.datastore.AiVoiceSwitchEntry
+import me.rerere.rikkahub.data.datastore.AiVoiceSwitchSetting
 import me.rerere.rikkahub.data.datastore.DEFAULT_SYSTEM_TTS_ID
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.ui.components.nav.BackButton
@@ -177,6 +183,9 @@ fun SettingSpeechPage(vm: SettingVM = koinViewModel()) {
                     keepListeningDuringReply = settings.voiceCallKeepListeningDuringReply,
                     onlyReadQuoted = settings.displaySetting.ttsOnlyReadQuoted,
                     autoPlayAfterGeneration = settings.displaySetting.autoPlayTTSAfterGeneration,
+                    ttsProviders = settings.ttsProviders,
+                    selectedTTSProviderId = settings.selectedTTSProviderId,
+                    aiVoiceSwitchSetting = settings.aiVoiceSwitchSetting,
                     onKeepListeningChange = { enabled ->
                         vm.updateSettings(settings.copy(voiceCallKeepListeningDuringReply = enabled))
                     },
@@ -185,6 +194,9 @@ fun SettingSpeechPage(vm: SettingVM = koinViewModel()) {
                     },
                     onAutoPlayChange = { enabled ->
                         vm.updateDisplaySetting(settings.displaySetting.copy(autoPlayTTSAfterGeneration = enabled))
+                    },
+                    onAiVoiceSwitchSettingChange = { updated ->
+                        vm.updateSettings(settings.copy(aiVoiceSwitchSetting = updated))
                     },
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -319,11 +331,26 @@ private fun SpeechSettingsTab(
     keepListeningDuringReply: Boolean,
     onlyReadQuoted: Boolean,
     autoPlayAfterGeneration: Boolean,
+    ttsProviders: List<TTSProviderSetting>,
+    selectedTTSProviderId: kotlin.uuid.Uuid,
+    aiVoiceSwitchSetting: AiVoiceSwitchSetting,
     onKeepListeningChange: (Boolean) -> Unit,
     onOnlyReadQuotedChange: (Boolean) -> Unit,
     onAutoPlayChange: (Boolean) -> Unit,
+    onAiVoiceSwitchSettingChange: (AiVoiceSwitchSetting) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var showAiVoiceSheet by remember { mutableStateOf(false) }
+    val voiceEntryById = remember(aiVoiceSwitchSetting.voices) {
+        aiVoiceSwitchSetting.voices.associateBy { it.providerId }
+    }
+    val enabledVoices = remember(ttsProviders, voiceEntryById) {
+        ttsProviders.mapNotNull { provider ->
+            val entry = voiceEntryById[provider.id]
+            if (entry?.enabled == true) provider to entry.usageNote.trim() else null
+        }
+    }
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -363,6 +390,277 @@ private fun SpeechSettingsTab(
                         )
                     },
                 )
+            }
+        }
+
+        item {
+            CardGroup(
+                title = { Text("AI 自主选择声线") },
+            ) {
+                item(
+                    headlineContent = { Text("允许 AI 切换声线") },
+                    supportingContent = {
+                        Text("开启后，AI 可根据对话内容、语言与情境，从指定声线中为每条语音消息单独选声；不影响默认声线、自动朗读与实时通话。")
+                    },
+                    trailingContent = {
+                        Switch(
+                            checked = aiVoiceSwitchSetting.enabled,
+                            onCheckedChange = { enabled ->
+                                onAiVoiceSwitchSettingChange(aiVoiceSwitchSetting.copy(enabled = enabled))
+                            },
+                        )
+                    },
+                )
+                if (aiVoiceSwitchSetting.enabled) {
+                    item(
+                        onClick = { showAiVoiceSheet = true },
+                        headlineContent = { Text("可用声线（多选）") },
+                        supportingContent = {
+                            if (enabledVoices.isEmpty()) {
+                                Text("暂未勾选声线，点此选择并为每个声线填写用途备注")
+                            } else {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    enabledVoices.forEach { (provider, note) ->
+                                        val displayName = provider.name.ifBlank {
+                                            stringResource(R.string.setting_tts_page_default_name)
+                                        }
+                                        val vendor = ttsProviderVendorName(provider)
+                                        val summary = if (note.isNotBlank()) {
+                                            "$displayName · $vendor（$note）"
+                                        } else {
+                                            "$displayName · $vendor"
+                                        }
+                                        Text(
+                                            text = summary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                        trailingContent = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = "${enabledVoices.size} 个",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (enabledVoices.isNotEmpty()) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                )
+                                Icon(
+                                    imageVector = HugeIcons.ArrowRight01,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    if (showAiVoiceSheet) {
+        AiVoiceSwitchConfigSheet(
+            ttsProviders = ttsProviders,
+            selectedTTSProviderId = selectedTTSProviderId,
+            aiVoiceSwitchSetting = aiVoiceSwitchSetting,
+            onDismiss = { showAiVoiceSheet = false },
+            onSave = { updated ->
+                onAiVoiceSwitchSettingChange(updated)
+                showAiVoiceSheet = false
+            },
+        )
+    }
+}
+
+@Composable
+private fun ttsProviderVendorName(provider: TTSProviderSetting): String = when (provider) {
+    is TTSProviderSetting.OpenAI -> stringResource(R.string.setting_tts_page_provider_openai)
+    is TTSProviderSetting.Gemini -> stringResource(R.string.setting_tts_page_provider_gemini)
+    is TTSProviderSetting.MiniMax -> "MiniMax"
+    is TTSProviderSetting.SystemTTS -> stringResource(R.string.setting_tts_page_provider_system)
+    is TTSProviderSetting.Qwen -> "Qwen"
+    is TTSProviderSetting.Groq -> "Groq"
+    is TTSProviderSetting.XAI -> "xAI"
+    is TTSProviderSetting.MiMo -> "MiMo"
+    is TTSProviderSetting.ElevenLabs -> "ElevenLabs"
+}
+
+@Composable
+private fun AiVoiceSwitchConfigSheet(
+    ttsProviders: List<TTSProviderSetting>,
+    selectedTTSProviderId: kotlin.uuid.Uuid,
+    aiVoiceSwitchSetting: AiVoiceSwitchSetting,
+    onDismiss: () -> Unit,
+    onSave: (AiVoiceSwitchSetting) -> Unit,
+) {
+    val bottomSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var draftEntries by remember(aiVoiceSwitchSetting, ttsProviders) {
+        mutableStateOf(aiVoiceSwitchSetting.voices.associateBy { it.providerId })
+    }
+    val checkedCount = remember(draftEntries, ttsProviders) {
+        ttsProviders.count { draftEntries[it.id]?.enabled == true }
+    }
+
+    me.rerere.rikkahub.ui.components.ui.AppModalSheet(
+        onDismissRequest = onDismiss,
+        sheetState = bottomSheetState,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .fillMaxHeight(0.82f)
+                .imePadding(),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "可用声线（多选）",
+                    style = MaterialTheme.typography.headlineSmall,
+                )
+                Tag(type = if (checkedCount > 0) TagType.SUCCESS else TagType.DEFAULT) {
+                    Text("已选 $checkedCount 个")
+                }
+            }
+            Text(
+                text = "直接复用「文字转语音」里的现有配置，可跨账号、跨供应商勾选，并为每个声线单独填写用途备注；关闭总开关后会保留记录。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            if (ttsProviders.isEmpty()) {
+                Box(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "请先在「文字转语音」页面添加至少一个声线配置",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(ttsProviders, key = { it.id }) { provider ->
+                        val current = draftEntries[provider.id]
+                        val isChecked = current?.enabled == true
+                        val note = current?.usageNote.orEmpty()
+                        val displayName = provider.name.ifBlank {
+                            stringResource(R.string.setting_tts_page_default_name)
+                        }
+                        val vendor = ttsProviderVendorName(provider)
+
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (isChecked) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                } else {
+                                    CustomColors.listItemColors.containerColor
+                                },
+                            ),
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            val next = (current ?: AiVoiceSwitchEntry(providerId = provider.id, enabled = false))
+                                                .copy(enabled = !isChecked)
+                                            draftEntries = draftEntries + (provider.id to next)
+                                        },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Checkbox(
+                                        checked = isChecked,
+                                        onCheckedChange = { checked ->
+                                            val next = (current ?: AiVoiceSwitchEntry(providerId = provider.id, enabled = false))
+                                                .copy(enabled = checked)
+                                            draftEntries = draftEntries + (provider.id to next)
+                                        },
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Text(
+                                                text = displayName,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false),
+                                            )
+                                            if (provider.id == selectedTTSProviderId) {
+                                                Tag(type = TagType.INFO) { Text("默认") }
+                                            }
+                                        }
+                                        Text(
+                                            text = vendor,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                                OutlinedTextField(
+                                    value = note,
+                                    onValueChange = { updatedNote ->
+                                        val next = (current ?: AiVoiceSwitchEntry(providerId = provider.id, enabled = false))
+                                            .copy(usageNote = updatedNote)
+                                        draftEntries = draftEntries + (provider.id to next)
+                                    },
+                                    placeholder = { Text("用途备注（选填，如：普通话自然，日常聊天）") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    textStyle = MaterialTheme.typography.bodyMedium,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(stringResource(R.string.cancel))
+                }
+                TextButton(
+                    onClick = {
+                        val persisted = ttsProviders.mapNotNull { provider ->
+                            draftEntries[provider.id]?.takeIf { it.enabled || it.usageNote.isNotBlank() }
+                        }
+                        onSave(aiVoiceSwitchSetting.copy(voices = persisted))
+                    },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(stringResource(R.string.chat_page_save))
+                }
             }
         }
     }

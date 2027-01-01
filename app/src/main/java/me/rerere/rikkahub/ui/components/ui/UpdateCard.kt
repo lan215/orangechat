@@ -14,16 +14,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import me.rerere.rikkahub.BuildConfig
 import me.rerere.rikkahub.ui.pages.chat.ChatVM
-import me.rerere.rikkahub.utils.Version
 import me.rerere.rikkahub.utils.onSuccess
 
 @Composable
 fun UpdateCard(vm: ChatVM) {
     val state by vm.updateState.collectAsStateWithLifecycle()
     state.onSuccess { info ->
-        if (Version(info.version) > Version(BuildConfig.VERSION_NAME)) {
+        if (vm.updateChecker.allowed(info) && me.rerere.rikkahub.utils.XgbUpdates.newer(info)) {
             Card(onClick = { vm.updateChecker.presentUpdate(info) }) {
                 Column(Modifier.fillMaxWidth().padding(12.dp)) {
                     Text("发现新版本 ${info.version}", style = MaterialTheme.typography.titleMedium)

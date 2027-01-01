@@ -23,12 +23,29 @@ class HostGeneratedImageLibraryTest {
     fun generatedImageNamesAreSimpleBoundedImageFiles() {
         assertTrue(isGeneratedImageName("chat_1234.png"))
         assertTrue(isGeneratedImageName("plugin_ab-cd.webp"))
+        assertTrue(isGeneratedImageName("plugin_ab-cd.gif"))
         assertTrue(isGeneratedImageName("1700000000000_model_0.jpeg"))
         assertFalse(isGeneratedImageName("notes.txt"))
         assertFalse(isGeneratedImageName("../images/chat_1.png"))
         assertFalse(isGeneratedImageName("chat_1"))
         assertFalse(isGeneratedImageName(".png"))
         assertFalse(isGeneratedImageName("chat_1.png.exe"))
+    }
+
+    @Test
+    fun generatedGifUsesItsOriginalBytesAndHonorsTheCanvasLimit() {
+        val bytes = java.util.Base64.getDecoder().decode("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==")
+        write("plugin_animated.gif", bytes, lastModified = 1000L)
+        write("plugin_large.gif", bytes.copyOf().apply {
+            this[6] = 0xb8.toByte()
+            this[7] = 0x0b
+            this[8] = 0x98.toByte()
+            this[9] = 0x08
+        }, lastModified = 2000L)
+        val library = HostGeneratedImageLibrary(directory)
+        val image = library.list().items.single()
+        assertEquals("image/gif", image.mime)
+        assertTrue(library.readBytes(image).contentEquals(bytes))
     }
 
     @Test

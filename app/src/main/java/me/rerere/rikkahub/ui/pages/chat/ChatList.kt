@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListItemInfo
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -77,6 +78,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
@@ -98,6 +100,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastCoerceAtLeast
 import androidx.compose.ui.zIndex
@@ -123,6 +126,7 @@ import me.rerere.rikkahub.data.interaction.avatarInteraction
 import me.rerere.rikkahub.data.interaction.withoutVideoCallCardMessages
 import me.rerere.rikkahub.service.ChatError
 import me.rerere.rikkahub.service.ToolCallDeleteResult
+import me.rerere.rikkahub.service.deletableToolCount
 import me.rerere.rikkahub.ui.components.message.ChatMessage
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.utils.repliedUserMessageIds
@@ -142,13 +146,32 @@ import me.rerere.rikkahub.ui.components.ui.ListSelectableItem
 import me.rerere.rikkahub.ui.components.ui.RabbitLoadingIndicator
 import me.rerere.rikkahub.ui.components.ui.Tooltip
 import me.rerere.rikkahub.ui.hooks.ImeLazyListAutoScroller
-import me.rerere.rikkahub.utils.plus
 import kotlin.math.roundToInt
 import kotlin.uuid.Uuid
 
 private const val TAG = "ChatList"
 private const val LoadingIndicatorKey = "LoadingIndicator"
 private const val ScrollBottomKey = "ScrollBottomKey"
+
+private val ChatListMargin = 16.dp
+private val ChatListBottomSpace = 32.dp
+
+/** Use the padding from the same layout pass as the rows, including during keyboard and capture changes. */
+internal class ChatReadableViewport(private val layout: LazyListLayoutInfo, density: Density) {
+    // LazyColumn offsets are relative to its content origin, so the viewport can start below zero.
+    private val top = layout.viewportStartOffset +
+        (layout.beforeContentPadding - with(density) { ChatListMargin.roundToPx() }).coerceAtLeast(0)
+    private val bottom = layout.viewportEndOffset -
+        (layout.afterContentPadding - with(density) { ChatListBottomSpace.roundToPx() }).coerceAtLeast(0)
+
+    val visibleKeys: List<Any>
+        get() = if (bottom <= top) emptyList() else layout.visibleItemsInfo.mapNotNull { row ->
+            row.key.takeIf { row.size > 0 && row.offset < bottom && row.offset + row.size > top }
+        }
+
+    // Retain a small overlap between pages, even at a 100% volume-key scroll ratio.
+    val pageHeightPx = (bottom - top - with(density) { ChatListMargin.roundToPx() }).coerceAtLeast(0)
+}
 
 /** Plain holder (not snapshot state) so tracking the previous list never triggers recomposition. */
 private class CompressedHistoryToggleAnchor(var show: Boolean, var nodes: List<MessageNode>)
@@ -243,11 +266,19 @@ private enum class ChatMultiSelectMode {
     DELETE_TOOL_CALLS,
 }
 
+// Centre at 69% of the available chat width, not 69% of the leftover space.
+internal fun groupPillLeft(width: Int, pill: Int): Int =
+    (width * 0.69f - pill / 2f).roundToInt().coerceIn(0, (width - pill).coerceAtLeast(0))
+
 // Keep the touch target taller than the visible pill. The whole row is not clickable.
 @Composable
 internal fun GroupContinuePill(onClick: () -> Unit) {
     Box(
-        modifier = Modifier.height(48.dp)
+        modifier = Modifier.layout { measurable, constraints ->
+            val child = measurable.measure(constraints.copy(minWidth = 0))
+            val width = if (constraints.hasBoundedWidth) constraints.maxWidth else maxOf(child.width, constraints.minWidth)
+            layout(width, child.height) { child.place(groupPillLeft(width, child.width), 0) }
+        }.height(48.dp)
             .clip(RoundedCornerShape(50))
             .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -401,12 +432,12 @@ private fun ChatListNormal(
     val density = LocalDensity.current
     val activity = LocalActivity.current as? me.rerere.rikkahub.RouteActivity
 
-    DisposableEffect(Unit) {
+    val volumeScrollEnabled = settings.displaySetting.enableVolumeKeyScroll
+    val volumeScrollRatio = settings.displaySetting.volumeKeyScrollRatio
+    DisposableEffect(activity, state, density, volumeScrollEnabled, volumeScrollRatio) {
         val listener: (Boolean) -> Boolean = { isVolumeUp ->
-            if (settings.displaySetting.enableVolumeKeyScroll) {
-                val bottomPaddingPx = with(density) { 16.dp.toPx() }
-                val scrollAmount = (state.layoutInfo.viewportSize.height - bottomPaddingPx) *
-                    settings.displaySetting.volumeKeyScrollRatio
+            if (volumeScrollEnabled) {
+                val scrollAmount = ChatReadableViewport(state.layoutInfo, density).pageHeightPx * volumeScrollRatio
                 scope.launch { state.scrollBy(if (isVolumeUp) -scrollAmount else scrollAmount) }
                 true
             } else false
@@ -530,10 +561,11 @@ private fun ChatListNormal(
         val lifecycleOwner = LocalLifecycleOwner.current
         val displayNodesById = remember(displayNodes) { displayNodes.associate { it.id to it.currentMessage } }
         val currentDisplayNodesById by rememberUpdatedState(displayNodesById)
-        LaunchedEffect(conversation.id, lifecycleOwner) {
+        LaunchedEffect(conversation.id, lifecycleOwner, state, density) {
             lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 snapshotFlow {
-                    visibleAssistantMessageIds(currentDisplayNodesById, state.layoutInfo.visibleItemsInfo.map { it.key })
+                    val viewport = ChatReadableViewport(state.layoutInfo, density)
+                    visibleAssistantMessageIds(currentDisplayNodesById, viewport.visibleKeys)
                 }.collect { visibleIds ->
                     if (!seenMessageIds.containsAll(visibleIds)) {
                         seenMessageIds = ChatReadMarks.record(readContext, conversation.id, visibleIds)
@@ -587,20 +619,29 @@ private fun ChatListNormal(
         val viewportTop = fixedTopInset?.coerceAtMost(topInset) ?: topInset
         val viewportBottom = innerPadding.calculateBottomPadding()
         val captureProgress = LocalScrollCaptureInProgress.current
-        // Keep hazeSource completely off the LazyColumn subtree and constrain the list cleanly
-        // above the bottom input bar so Android and OEM (MIUI/HyperOS) scrolling screenshots
-        // discover, scroll, and stitch both Glass and Flat chats without stalling or overlapping.
+        val materialMode = LocalMaterialMode.current
+        val useChatListHazeSource = me.rerere.rikkahub.ui.theme.currentGlassRenderPolicy(
+            settings.displaySetting,
+            materialMode,
+        ).inputAndBarHazeEnabled
+        // During normal chat browsing, extend the LazyColumn behind the bottom input bar and feed it
+        // into hazeState (zIndex = 0f, above AssistantBackground at -2f) so frosted-glass ChatInput
+        // visibly blurs scrolling chat bubbles/stickers underneath. During OEM/Android scroll capture,
+        // optionalHazeSource disables itself and we restore bottom layout padding for clean stitching.
         LazyColumn(
             state = state,
-            contentPadding = PaddingValues(16.dp) + PaddingValues(
-                top = topInset - viewportTop,
-                bottom = 16.dp,
+            contentPadding = PaddingValues(
+                start = ChatListMargin,
+                end = ChatListMargin,
+                top = ChatListMargin + (topInset - viewportTop),
+                bottom = ChatListBottomSpace + if (captureProgress) 0.dp else viewportBottom,
             ),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = viewportTop, bottom = viewportBottom),
+                .padding(top = viewportTop, bottom = if (captureProgress) viewportBottom else 0.dp)
+                .optionalHazeSource(state = hazeState, enabled = useChatListHazeSource, zIndex = 0f),
         ) {
             itemsIndexed(
                 items = displayNodes,
@@ -704,7 +745,7 @@ private fun ChatListNormal(
                                                 selectedItems.addAll(
                                                     conversation.messageNodes
                                                         .subList(0, targetIdx + 1)
-                                                        .filterNot { it.id in compressedNodeIds }
+                                                        .filter { it.id !in compressedNodeIds && it.currentMessage.deletableToolCount() > 0 }
                                                         .map { it.id }
                                                 )
                                             }
@@ -885,15 +926,15 @@ private fun ChatListNormal(
                                             }
                                         }
                                         ChatMultiSelectMode.DELETE_TOOL_CALLS -> {
-                                            val toolCount = conversation.messageNodes
-                                                .filter { it.id in chosenIds && it.id !in compressedNodeIds }
-                                                .sumOf { n -> n.currentMessage.groupReceipts.size + n.currentMessage.parts.count { it is UIMessagePart.Tool } }
+                                            val eligible = conversation.messageNodes.filter {
+                                                it.id in chosenIds && it.id !in compressedNodeIds && it.currentMessage.deletableToolCount() > 0
+                                            }
                                             if (chosenIds.isEmpty()) {
                                                 toaster.show("请先选择至少一条消息", type = ToastType.Warning)
-                                            } else if (toolCount == 0) {
-                                                toaster.show("所选消息中没有可删除的工具调用记录", type = ToastType.Info)
+                                            } else if (eligible.isEmpty()) {
+                                                toaster.show("只能删除工具调用已全部完成的消息记录", type = ToastType.Info)
                                             } else {
-                                                pendingToolDeleteIds = chosenIds
+                                                pendingToolDeleteIds = eligible.mapTo(mutableSetOf()) { it.id }
                                             }
                                         }
                                         null -> Unit
@@ -912,7 +953,7 @@ private fun ChatListNormal(
                     it.id in targetIds && it.id !in compressedNodeIds
                 }
                 val totalTools = targetNodes.sumOf { n ->
-                    n.currentMessage.parts.count { it is UIMessagePart.Tool }
+                    n.currentMessage.deletableToolCount()
                 }
                 AlertDialog(
                     onDismissRequest = { pendingToolDeleteIds = null },

@@ -38,7 +38,11 @@ class ModelCapabilityCatalog private constructor(private val providers: List<Cat
         val models: Map<String, CatalogCapabilities>,
     )
 
-    /** Exact identifiers only. Unknown endpoints may use a consensus, never a guessed alias. */
+    /**
+     * Exact identifiers win first. Relay-wrapped names (e.g. `[kiro自营-个人号-量c]claude-opus-4-6-thinking`)
+     * fall back through normalized canonical candidates. Unknown endpoints require a unanimous
+     * consensus or a canonical first-party provider match for recognized model families.
+     */
     fun resolve(provider: ProviderSetting, model: Model): Pair<CatalogCapabilities, String>? {
         val effective = model.providerOverwrite ?: provider
         if (effective is ProviderSetting.Codex) return null // Codex uses authenticated provider metadata.
@@ -56,12 +60,34 @@ class ModelCapabilityCatalog private constructor(private val providers: List<Cat
         }
         val hosts = providers.filter { (it.host != null && it.host == host) || it.id == nativeProviderId }
         val matchingProviders = if (nativeProviderId != null) hosts else hosts.ifEmpty { providers }
-        val candidates = matchingProviders.mapNotNull { entry ->
-            entry.models[model.modelId]?.let { Triple(entry.id, model.modelId, it) }
+        val lookupIds = ModelIdNormalizer.catalogCandidates(
+            rawModelId = model.modelId,
+            allowArbitraryNamespaceStrip = nativeProviderId == null,
+        )
+        val explicitThinking = ModelIdNormalizer.hasExplicitThinkingSuffix(model.modelId)
+        val explicitNoThinking = ModelIdNormalizer.hasExplicitNoThinkingSuffix(model.modelId)
+
+        for (candidateId in lookupIds) {
+            val candidates = matchingProviders.mapNotNull { entry ->
+                entry.models[candidateId]?.let { Triple(entry.id, candidateId, it) }
+            }
+            if (candidates.isEmpty()) continue
+            val selected = if (candidates.map { it.third }.distinct().size == 1) {
+                candidates.first()
+            } else if (nativeProviderId == null) {
+                val canonicalProvider = ModelIdNormalizer.canonicalProviderId(candidateId)
+                candidates.firstOrNull { it.first == canonicalProvider } ?: continue
+            } else {
+                continue
+            }
+            val adjusted = when {
+                explicitThinking -> selected.third.copy(reasoning = true)
+                explicitNoThinking -> selected.third.copy(reasoning = false)
+                else -> selected.third
+            }
+            return adjusted to "models.dev:${selected.first}/${selected.second}"
         }
-        if (candidates.isEmpty() || candidates.map { it.third }.distinct().size != 1) return null
-        val selected = candidates.first()
-        return selected.third to "models.dev:${selected.first}/${selected.second}"
+        return null
     }
 
     fun refresh(provider: ProviderSetting): ProviderSetting {

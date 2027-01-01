@@ -4,6 +4,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.chrisbanes.haze.HazeState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.getAssistantById
@@ -52,6 +54,7 @@ internal fun rememberChatCallOverlayTarget(conversation: Conversation): ChatCall
 @Composable
 internal fun ChatCallOverlay(
     conversation: Conversation,
+    responseScope: CoroutineScope,
     glass: HazeState? = null,
     inDeck: Boolean = false,
 ) {
@@ -62,7 +65,6 @@ internal fun ChatCallOverlay(
     val toaster = LocalToaster.current
     val tts = LocalTTSState.current
     val permission = rememberPermissionState(PermissionRecordAudio)
-    val scope = rememberCoroutineScope()
     val callTarget = rememberChatCallOverlayTarget(conversation)
     val targetId = callTarget.targetId ?: return
     val pending = callTarget.pending
@@ -79,7 +81,8 @@ internal fun ChatCallOverlay(
             return
         }
         busy = true
-        scope.launch {
+        // Publishing "connecting" or "declined" removes this card before the save completes.
+        responseScope.launch {
             try {
                 val result = service.respondChatInteraction(targetUuid, card.id, "user", action)
                 if (action == "accept" && result.status == "connecting") {
@@ -89,6 +92,8 @@ internal fun ChatCallOverlay(
                 } else if (action == "decline" && result.status == "declined") {
                     service.notifyVoiceCallDeclined(targetUuid)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 toaster.show(e.message ?: "Call operation failed")
             } finally {

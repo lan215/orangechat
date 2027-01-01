@@ -11,6 +11,7 @@ import android.net.Uri
 import android.util.Log
 import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.ui.components.ai.visibleTextParts
 import me.rerere.rikkahub.ui.context.Navigator
 import kotlin.uuid.Uuid
 
@@ -37,5 +38,6 @@ fun navigateToChatPage(
 }
 
 fun Context.copyMessageToClipboard(message: UIMessage) {
-    this.writeClipboardText(message.toText())
+    val visibleText = message.visibleTextParts().joinToString("\n") { it.text }
+    if (visibleText.isNotEmpty()) writeClipboardText(visibleText)
 }

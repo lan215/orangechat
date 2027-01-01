@@ -69,7 +69,7 @@ class NsdServiceRegistrar(
                 serviceType,
                 serviceName,
                 port,
-                "WatermelonChat Web Server"
+                "西瓜瓣 Web 服务"
             )
             mdns.registerService(serviceInfo)
 

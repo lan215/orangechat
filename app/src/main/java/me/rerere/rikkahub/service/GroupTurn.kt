@@ -83,9 +83,19 @@ internal fun isGroupInput(parts: List<UIMessagePart>): Boolean = !parts.isEmptyI
     }
 }
 
-internal fun groupInputTitle(message: UIMessage): String = message.toText().trim().lineSequence().first().take(32).ifBlank {
+private fun UIMessagePart.Image.isRoomSticker(): Boolean =
+    metadata?.get("group_sticker") == JsonPrimitive(true) || metadata?.get(me.rerere.rikkahub.data.files.STICKER_NAME) != null
+
+// Hidden captions and standalone sticker links are model input, not manual routing instructions.
+private fun List<UIMessagePart>.roomProse() = filterIsInstance<UIMessagePart.Text>().filter {
+    it.metadata?.get(me.rerere.rikkahub.data.files.STICKER_NAME) == null &&
+        me.rerere.rikkahub.ui.components.ai.parseStandaloneStickerMarkdown(it.text) == null
+}
+
+internal fun groupInputTitle(message: UIMessage): String = message.parts.roomProse().joinToString("\n") { it.text }.trim().lineSequence().first().take(32).ifBlank {
     when {
-        message.parts.any { it is UIMessagePart.Image && it.metadata?.get("group_sticker") == JsonPrimitive(true) } -> "[表情包]"
+        message.parts.any { it is UIMessagePart.Image && it.isRoomSticker() } -> "[表情包]"
+        message.parts.any { it is UIMessagePart.Text && me.rerere.rikkahub.ui.components.ai.parseStandaloneStickerMarkdown(it.text) != null } -> "[表情包]"
         message.parts.any { it is UIMessagePart.Image } -> "[图片]"
         else -> "[语音]"
     }
@@ -137,7 +147,7 @@ internal fun groupHistory(
         remaining -= included.size
         val voices = parts.filter { it is UIMessagePart.VoiceMessage || it is UIMessagePart.Audio }
         val sticker = line.role == MessageRole.USER && line.parts.any {
-            it is UIMessagePart.Image && it.metadata?.get("group_sticker") == JsonPrimitive(true)
+            it is UIMessagePart.Image && it.isRoomSticker()
         }
         val caption = when {
             included.size < images.size && sticker -> "$text\n[表情包未传入模型，请勿猜测内容]"
@@ -194,7 +204,7 @@ internal fun groupInputMentions(
     role: MessageRole, parts: List<UIMessagePart>, roster: List<Pair<Uuid, String>>,
 ): List<Uuid> {
     if (role != MessageRole.USER) return emptyList()
-    val prose = parts.filterIsInstance<UIMessagePart.Text>().firstOrNull()?.text ?: return emptyList()
+    val prose = parts.roomProse().firstOrNull()?.text ?: return emptyList()
     return mentionedMembers(prose, roster)
 }
 
@@ -247,7 +257,7 @@ internal fun floorContext(group: Assistant, names: List<String>, history: List<U
             }
             else -> return@mapNotNull null
         }
-        val text = msg.parts.filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text }.trim()
+        val text = msg.parts.roomProse().joinToString("\n") { it.text }.trim()
         if (text.isEmpty() || text == "[SKIP]") return@mapNotNull null
         buildJsonObject { put("speaker", number); put("text", text.take(350)) }
     }.take(6).toList().asReversed()
@@ -373,7 +383,7 @@ internal suspend fun ChatService.completeGroupTurn(
                 "拍一拍对象已变化，请重新选择成员"
             }
         }
-        val raw = if (pat == null) lastInput?.toText().orEmpty() else ""
+        val raw = if (pat == null) lastInput?.parts?.roomProse()?.joinToString("\n") { it.text }.orEmpty() else ""
         val targets = checkedMentionTargets(group, lastInput)
         val direct = patMember?.let { members.indexOf(it.id) } ?: GroupFloor.directAddress(raw, roster.map { it.second })
         val choice = if (targets.isNotEmpty()) -1 else if (direct >= 0) direct

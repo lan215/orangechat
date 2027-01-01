@@ -72,6 +72,27 @@ class SearchPickerUiTest {
         )
     }
 
+    @Test fun openCodeClaudeCannotEnableUnsupportedBuiltInSearch() {
+        assertBuiltInSearchVisible(
+            ProviderSetting.OpenAI(
+                baseUrl = "https://opencode.ai/zen/v1",
+                models = listOf(Model(modelId = "claude-sonnet-4-6")),
+            ),
+            expectedVisible = false,
+        )
+    }
+
+    @Test fun oldOpenCodeClaudeSearchFlagDoesNotHideAppSearch() {
+        assertBuiltInSearchVisible(
+            ProviderSetting.OpenAI(
+                baseUrl = "https://opencode.ai/zen/v1",
+                models = listOf(Model(modelId = "claude-sonnet-4-6", tools = setOf(BuiltInTools.Search))),
+            ),
+            expectedVisible = true,
+            expectAppSearch = true,
+        )
+    }
+
     @Test fun claudeModelHidesBuiltInSearchWhenOff() {
         assertBuiltInSearchVisible(
             ProviderSetting.Claude(models = listOf(Model(modelId = "claude-sonnet-4-6"))),
@@ -88,7 +109,9 @@ class SearchPickerUiTest {
         )
     }
 
-    private fun assertBuiltInSearchVisible(provider: ProviderSetting, expectedVisible: Boolean) {
+    private fun assertBuiltInSearchVisible(
+        provider: ProviderSetting, expectedVisible: Boolean, expectAppSearch: Boolean = false,
+    ) {
         var settings by mutableStateOf(Settings(providers = listOf(provider), searchServices = emptyList()))
         val app = compose.activity.application
         val koin = koinApplication { modules(module {
@@ -115,6 +138,7 @@ class SearchPickerUiTest {
             val webSearch = compose.activity.getString(R.string.use_web_search)
             val builtIn = compose.activity.getString(R.string.built_in_search_title)
             compose.onNodeWithContentDescription(webSearch).performClick()
+            if (expectAppSearch) compose.onNodeWithText(webSearch).assertIsDisplayed()
             if (expectedVisible) {
                 compose.onNodeWithText(builtIn).assertIsDisplayed()
                 compose.onAllNodes(isToggleable()).onFirst().assertIsOn().performClick().assertIsOff()

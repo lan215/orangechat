@@ -28,6 +28,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Switch
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.rikkahub.ui.theme.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -61,6 +63,7 @@ import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.openUrl
 import me.rerere.rikkahub.utils.plus
 import me.rerere.rikkahub.utils.ProjectLinks
+import me.rerere.rikkahub.utils.XgbUpdates
 import me.rerere.rikkahub.utils.aboutBuildLabel
 import me.rerere.rikkahub.utils.aboutUpdateStatus
 import me.rerere.rikkahub.utils.UiState
@@ -77,6 +80,12 @@ fun SettingAboutPage() {
     val updateChecker: UpdateChecker = koinInject()
     val scope = rememberCoroutineScope()
     var updateState by remember { mutableStateOf<UiState<UpdateInfo>>(UiState.Idle) }
+    val includeBeta by updateChecker.includeBeta.collectAsStateWithLifecycle()
+    fun checkNow() {
+        if (updateState is UiState.Loading) return
+        updateState = UiState.Loading
+        scope.launch { updateChecker.checkUpdate(force = true).collect { updateState = it } }
+    }
     val emojiOptions = remember {
         listOf(
             "🎉", "✨", "🌟", "💫", "🎊", "🥳", "🎈", "🎆", "🎇", "🧨",
@@ -164,21 +173,33 @@ fun SettingAboutPage() {
                             ),
                             leadingContent = { Icon(HugeIcons.Code, null) },
                             supportingContent = {
-                                Text(aboutBuildLabel(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE.toString(),
+                                Text(aboutBuildLabel(XgbUpdates.currentLabel, BuildConfig.VERSION_CODE.toString(),
                                     BuildConfig.GIT_COMMIT, BuildConfig.BUILD_TIME,
                                     BuildConfig.APPLICATION_ID, BuildConfig.BUILD_TYPE))
                             },
                             headlineContent = { Text(stringResource(R.string.about_page_version)) },
                         )
+                        if (XgbUpdates.enabled) {
+                            item(
+                                headlineContent = { Text("同时接收测试版") },
+                                supportingContent = {
+                                    Text(if (includeBeta) "正式版和测试版 · 测试版可能不稳定" else "只接收正式版，切换渠道不会降级")
+                                },
+                                trailingContent = {
+                                    Switch(checked = includeBeta, enabled = updateState !is UiState.Loading,
+                                        onCheckedChange = { value ->
+                                            if (updateState !is UiState.Loading) {
+                                                updateChecker.setIncludeBeta(value)
+                                                checkNow()
+                                            }
+                                        })
+                                },
+                            )
+                        }
                         item(
-                            onClick = {
-                                if (updateState !is UiState.Loading) {
-                                    updateState = UiState.Loading
-                                    scope.launch { updateChecker.checkUpdate(force = true).collect { updateState = it } }
-                                }
-                            },
+                            onClick = { checkNow() },
                             leadingContent = { Icon(HugeIcons.Code, null) },
-                            supportingContent = { Text(aboutUpdateStatus(updateState, BuildConfig.VERSION_NAME)) },
+                            supportingContent = { Text(aboutUpdateStatus(updateState, XgbUpdates.currentLabel)) },
                             headlineContent = { Text("检查更新") },
                             trailingContent = {
                                 if (updateState is UiState.Loading) CircularProgressIndicator(Modifier.size(24.dp))
@@ -199,18 +220,18 @@ fun SettingAboutPage() {
                         modifier = Modifier.padding(horizontal = 8.dp),
                     ) {
                         item(
-                            onClick = { context.openUrl(ProjectLinks.HOME) },
+                            onClick = { context.openUrl(XgbUpdates.home) },
                             leadingContent = { Icon(HugeIcons.Earth, null) },
                             supportingContent = {
-                                Text(ProjectLinks.HOME)
+                                Text(if (XgbUpdates.enabled) "西瓜瓣 · GitHub 发布页" else XgbUpdates.home)
                             },
                             headlineContent = { Text(stringResource(R.string.about_page_website)) },
                         )
                         item(
-                            onClick = { context.openUrl(ProjectLinks.HOME) },
+                            onClick = { context.openUrl(if (XgbUpdates.enabled) "${XgbUpdates.SOURCE}/tree/lab/standalone" else ProjectLinks.HOME) },
                             leadingContent = { Icon(HugeIcons.Github, null) },
                             supportingContent = {
-                                Text(ProjectLinks.HOME)
+                                Text(if (XgbUpdates.enabled) "查看西瓜瓣源代码" else ProjectLinks.HOME)
                             },
                             headlineContent = { Text(stringResource(R.string.about_page_github)) },
                         )
@@ -223,20 +244,20 @@ fun SettingAboutPage() {
                         item(
                             onClick = { context.openUrl(ProjectLinks.ISSUES) },
                             leadingContent = { Icon(HugeIcons.Github, null) },
-                            supportingContent = { Text(ProjectLinks.ISSUES) },
+                            supportingContent = { Text("前往上游项目反馈") },
                             headlineContent = { Text("问题反馈") },
                         )
                         item(
-                            onClick = { context.openUrl(ProjectLinks.RELEASES) },
+                            onClick = { context.openUrl(XgbUpdates.releases) },
                             leadingContent = { Icon(HugeIcons.Earth, null) },
-                            supportingContent = { Text("打开本项目发布页，按当前安装渠道核对") },
+                            supportingContent = { Text(if (XgbUpdates.enabled) "查看所有版本，含公开测试版" else "打开本项目发布页，按当前安装渠道核对") },
                             headlineContent = { Text("版本发布") },
                         )
                         item(
-                            onClick = { context.openUrl(ProjectLinks.LICENSE) },
+                            onClick = { context.openUrl(if (XgbUpdates.enabled) "${XgbUpdates.SOURCE}/blob/lab/standalone/LICENSE" else ProjectLinks.LICENSE) },
                             leadingContent = { Icon(HugeIcons.File02, null) },
                             supportingContent = {
-                                Text(ProjectLinks.LICENSE)
+                                Text("查看开源许可与署名")
                             },
                             headlineContent = { Text(stringResource(R.string.about_page_license)) },
                         )

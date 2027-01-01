@@ -135,6 +135,19 @@ class MessageQueuePanelTest {
         }
     }
 
+    @Test fun queuedStickerHasOneRemovalControlAndCancelKeepsItsOriginalName() {
+        val parts = UIMessagePart.Image("file:///queued-cat.gif").withStickerName("猫").expandSticker()
+        state = state.copy(messages = listOf(entry.copy(parts = parts)))
+        show()
+        compose.onNodeWithText("1. [表情包]猫").assertIsDisplayed()
+        compose.onNodeWithTag("queue_edit_${entry.id}").performClick()
+        compose.onNodeWithTag("queue_attachment_remove_1").assertDoesNotExist()
+        compose.onNodeWithTag("queue_attachment_remove_0").performClick()
+        compose.onNodeWithText("保存").assertIsNotEnabled()
+        compose.onNodeWithText("取消").performClick()
+        compose.runOnIdle { assertEquals(parts, state.messages.single().parts) }
+    }
+
     @Test fun editorCannotSaveEmptyPayloadAndRemovingAttachmentChangesOnlyDraft() {
         val image = UIMessagePart.Image("file:///queued-only.png")
         state = state.copy(messages = listOf(entry.copy(parts = listOf(image))))

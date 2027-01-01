@@ -22,12 +22,15 @@ internal fun aboutBuildLabel(
     builtAt: String,
     applicationId: String,
     buildType: String,
-): String = "$version / $code\n构建基线 $commit / $builtAt\n$applicationId / $buildType"
+): String = if (applicationId == XgbUpdates.APP) version
+else "$version / $code\n构建基线 $commit / $builtAt\n$applicationId / $buildType"
 
 internal fun aboutUpdateStatus(state: UiState<UpdateInfo>, currentVersion: String): String = when (state) {
     UiState.Idle -> "仅检查本项目正式版"
     UiState.Loading -> "正在检查本项目正式版…"
-    is UiState.Success -> if (Version(state.data.version) > Version(currentVersion)) {
+    is UiState.Success -> if (state.data.xgbCode != null && state.data.downloads.isEmpty()) {
+        "当前渠道暂无更高版本（$currentVersion）"
+    } else if (XgbUpdates.newer(state.data, currentVersion)) {
         "发现新版本 ${state.data.version}，可直接下载更新"
     } else {
         "当前已是最新版本（$currentVersion）"

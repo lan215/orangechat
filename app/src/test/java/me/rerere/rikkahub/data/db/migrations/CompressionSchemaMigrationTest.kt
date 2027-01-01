@@ -181,7 +181,7 @@ class CompressionSchemaMigrationTest {
                     // the production APP_DATABASE_MIGRATIONS path is exercised below on the same file.
                     assertTrue(
                         error?.message.orEmpty(),
-                        error?.message.orEmpty().contains("A migration from 32 to 44 was required but not found") ||
+                        error?.message.orEmpty().contains("A migration from 32 to 45 was required but not found") ||
                             error?.message.orEmpty().contains("Migration didn't properly handle"),
                     )
                 } finally { oldRoom.close() }
@@ -201,7 +201,7 @@ class CompressionSchemaMigrationTest {
                 try {
                     // Opening here invokes Room's actual migration, full schema validation and identity update.
                     val db = room.openHelper.writableDatabase
-                    assertEquals(44, db.version)
+                    assertEquals(45, db.version)
                     db.query("SELECT compression_history FROM ConversationEntity").use {
                         while (it.moveToNext()) assertEquals("[]", it.getString(0))
                     }

@@ -282,6 +282,13 @@ data class ToolCallDeleteResult(
     val removedToolCallCount: Int,
 )
 
+// An unfinished batch still owns the approval state and can be resumed by the generation loop.
+internal fun UIMessage.deletableToolCount(): Int {
+    val calls = getTools()
+    if (groupReceipts.any { it.state != "done" && it.state != "denied" }) return 0
+    return if (calls.all { it.isExecuted }) calls.size + groupReceipts.size else 0
+}
+
 internal fun buildConversationAfterDeleteToolCalls(
     conversation: Conversation,
     nodeIds: Set<Uuid>,
@@ -297,7 +304,7 @@ internal fun buildConversationAfterDeleteToolCalls(
         }
         val activeIdx = node.selectIndex.coerceIn(0, node.messages.lastIndex)
         val activeMsg = node.messages[activeIdx]
-        val toolCount = activeMsg.groupReceipts.size + activeMsg.parts.count { it is UIMessagePart.Tool }
+        val toolCount = activeMsg.deletableToolCount()
         if (toolCount == 0) {
             return@mapNotNull node
         }

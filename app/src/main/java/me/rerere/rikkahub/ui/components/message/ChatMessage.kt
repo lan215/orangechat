@@ -15,10 +15,18 @@ import androidx.compose.material3.Icon
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import me.rerere.hugeicons.HugeIcons
-import me.rerere.hugeicons.stroke.Tools
+import me.rerere.hugeicons.stroke.Brain01
+import me.rerere.hugeicons.stroke.Image02
+import me.rerere.hugeicons.stroke.MagicWand01
+import me.rerere.hugeicons.stroke.Message02
+import me.rerere.hugeicons.stroke.QuillWrite01
+import me.rerere.hugeicons.stroke.Search01
 import me.rerere.rikkahub.ui.components.ui.ChainOfThought
 import me.rerere.hugeicons.stroke.ArrowDown01
 import me.rerere.hugeicons.stroke.ArrowUp01
+import me.rerere.rikkahub.data.ai.transformers.interactionTranscript
+import me.rerere.rikkahub.data.ai.transformers.speechTranscript
+import me.rerere.rikkahub.data.service.withoutPrivateMemoCards
 import me.rerere.rikkahub.data.interaction.withoutVideoCallTranscriptText
 import me.rerere.rikkahub.data.interaction.withoutJumpControl
 import me.rerere.rikkahub.utils.quotedBubbleSelection
@@ -74,12 +82,57 @@ import me.rerere.rikkahub.data.interaction.avatarInteractionText
 import me.rerere.rikkahub.data.interaction.reactionSegments
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.MessageNode
+import me.rerere.rikkahub.ui.components.ai.visibleTextParts
 import me.rerere.rikkahub.ui.components.richtext.buildMarkdownPreviewHtml
 import me.rerere.rikkahub.ui.components.ui.toComposeColor
 import me.rerere.rikkahub.ui.context.LocalDisplaySettings
 import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.rikkahub.utils.base64Encode
 import java.util.Locale
+
+private fun GroupReceipt.displayAction(): String = when (action) {
+    "source_message_search" -> "搜索历史消息"
+    "search_memory", "search_memories", "breath_search" -> "查询记忆"
+    "manage_mail" -> "管理邮件"
+    "get_photo" -> "查看照片"
+    "list_stickers" -> "查看表情包"
+    "view_sticker" -> "查看表情包"
+    else -> action.ifBlank { "工具" }
+}
+
+private fun groupRecordIcon(name: String) = when (name) {
+    "搜索历史消息" -> HugeIcons.Search01
+    "查询记忆" -> HugeIcons.Brain01
+    "发送邮件", "回复邮件" -> HugeIcons.QuillWrite01
+    "阅读邮件", "读取邮件", "查看邮件列表", "管理邮件" -> HugeIcons.Message02
+    "绘图" -> HugeIcons.MagicWand01
+    "浏览图库", "展示照片", "查看照片", "查看聊天图片", "发送表情包", "查看表情包" -> HugeIcons.Image02
+    else -> getToolIcon(name, null)
+}
+
+// A summary is visible without opening the individual receipt. Never promote private payloads.
+internal fun GroupReceipt.rowPreview(): String? {
+    if (!showsInlineImages() || source == GROUP_PAT) return null
+    val first = output.filterIsInstance<UIMessagePart.Text>().firstOrNull { it.text.isNotBlank() }
+        ?.text?.trim().orEmpty()
+    if (first.isEmpty()) return if (output.any { it is UIMessagePart.Image }) "图片已在聊天中显示" else null
+    // Prefer a short human-readable field, not a raw JSON object or an encoded attachment.
+    val text = when (first.first()) {
+        '{' -> {
+            if (first.length > 8192) return "查看返回内容"
+            val json = runCatching { JsonInstant.parseToJsonElement(first) }.getOrNull()
+            listOf("title", "summary", "message", "answer", "text").firstNotNullOfOrNull { key ->
+                json.getStringContent(key)?.trim()?.takeIf { it.isNotEmpty() }
+            } ?: return "查看返回内容"
+        }
+        '[' -> return "查看返回内容"
+        else -> first
+    }
+    if (text.startsWith("data:", ignoreCase = true) || text.startsWith('{') || text.startsWith('[')) return "查看返回内容"
+    val line = text.lineSequence().first()
+    return if (line.length <= 128) line else line.take(if (line[127].isHighSurrogate()) 127 else 128) + "…"
+}
 
 // Read-only group receipts, never executable tool calls. Keep timeline images and pats outside the fold.
 @Composable
@@ -95,49 +148,42 @@ internal fun GroupToolRecords(
         val prefix = if (speaker.isBlank()) "" else "$speaker · "
         ReceiptToggle("${prefix}工具记录（${tools.size}）", open) { open = !open }
         if (open) {
-            // The summary already folds the entire list. Do not add a second step-count fold.
+            // A single selection for the entire timeline. Discard it on collapse or replacement.
+            var selected by remember(speaker, tools) { mutableStateOf<Int?>(null) }
             ChainOfThought(steps = tools.indices.toList(), collapsedVisibleCount = tools.size) { index ->
                 val receipt = tools[index]
-                val name = when (receipt.action) {
-                    "source_message_search" -> "搜索历史消息"
-                    "search_memory", "search_memories", "breath_search" -> "查询记忆"
-                    else -> receipt.action.ifBlank { "工具" }
-                }
+                val name = receipt.displayAction()
                 val status = when (receipt.state) {
                     "done" -> ""
                     "denied" -> " · 未执行"
                     else -> " · 结果未确认"
                 }
-                androidx.compose.runtime.key(index, receipt.source, receipt.action) {
-                    ChainOfThoughtStep(
-                        icon = { Icon(HugeIcons.Tools, null, Modifier.size(16.dp), tint = LocalContentColor.current.copy(alpha = 0.7f)) },
-                        label = { Text("$name$status", style = MaterialTheme.typography.bodySmall,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    ) {
-                        val mode = when (receipt.visibility) {
-                            "public" -> "公开"
-                            "action" -> "仅动作可见"
-                            else -> "私密"
+                val preview = remember(receipt) { receipt.rowPreview() }
+                ChainOfThoughtStep(
+                    icon = {
+                        Icon(groupRecordIcon(name), null, Modifier.size(16.dp),
+                            tint = LocalContentColor.current.copy(alpha = 0.7f))
+                    },
+                    label = {
+                        Column {
+                            Text("$name$status", style = MaterialTheme.typography.titleSmall,
+                                color = colors.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            if (preview != null) Text(preview, style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("${receipt.action} · $mode", style = MaterialTheme.typography.labelMedium,
-                                color = colors.onSurfaceVariant)
-                            Text("参数", style = MaterialTheme.typography.labelMedium)
-                            ReceiptText(receipt.args)
-                            val outputText = remember(receipt.output) {
-                                receipt.output.filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text }
-                            }
-                            if (outputText.isNotBlank()) {
-                                Text("返回内容", style = MaterialTheme.typography.labelMedium)
-                                ReceiptText(outputText)
-                            }
-                            if (!receipt.showsInlineImages()) {
-                                val images = receipt.output.filterIsInstance<UIMessagePart.Image>()
-                                if (images.isNotEmpty()) renderImages(images, false)
-                            }
-                        }
-                    }
-                }
+                    },
+                    onClick = { selected = index },
+                )
+            }
+            selected?.let { index ->
+                val receipt = tools.getOrNull(index) ?: return@let
+                GroupReceiptPreviewSheet(
+                    receipt = receipt,
+                    name = receipt.displayAction(),
+                    showImages = !receipt.showsInlineImages(),
+                    renderImages = { renderImages(it, false) },
+                    onDismissRequest = { selected = null },
+                )
             }
         }
     }
@@ -232,7 +278,11 @@ fun ChatMessage(
     onMention: (() -> Unit)? = null,
 ) {
     val sourceMessage = node.messages[node.selectIndex]
-    val renderedMessage = me.rerere.rikkahub.data.ai.transformers.interactionTranscript(sourceMessage, streaming = loading).withoutJumpControl().let { original ->
+    // Also cover messages saved by older versions, without rewriting history or user input.
+    val spoken = remember(sourceMessage, loading) {
+        speechTranscript(sourceMessage.withoutPrivateMemoCards(), streaming = loading)
+    }
+    val renderedMessage = interactionTranscript(spoken, streaming = loading).withoutJumpControl().let { original ->
         if (original.role == MessageRole.USER && original.parts.any {
                 it is UIMessagePart.Text && it.text.startsWith("\u2063[orange-watch-auto]")
             }
@@ -268,6 +318,7 @@ fun ChatMessage(
         onAvatarInteraction?.let { callback -> { callback(message) } },
         onMention = onMention,
     )
+    val visibleText = remember(message.parts, message.role) { message.visibleTextParts() }
     val settings = LocalDisplaySettings.current
     val everyday = settings.chatDisplayMode == ChatDisplayMode.EVERYDAY
     val timestamp = remember(message.createdAt, message.role, everyday, hasAssistantResponse, hasUserRead) {
@@ -307,6 +358,7 @@ fun ChatMessage(
                         else assistant?.name?.takeIf { it.isNotBlank() } ?: model?.displayName ?: "AI")
             } else {
                 RichChatCard(card, conversationId, readOnly,
+                    modifier = Modifier.padding(top = 10.dp),
                     senderName = if (card.actor == "user") settings.userNickname.ifBlank { "我" }
                         else assistant?.name?.takeIf { it.isNotBlank() } ?: model?.displayName ?: "AI")
                 val headerShowsTime = settings.showDateBelowName && when (message.role) {
@@ -326,7 +378,7 @@ fun ChatMessage(
             }
             if (message.role == MessageRole.USER && !everyday) {
                 Column(Modifier.align(Alignment.End).padding(top = 4.dp)) {
-                    InteractionMessageActions(sourceMessage, node, readOnly, model, onUpdate, onRegenerate,
+                    InteractionMessageActions(spoken, node, readOnly, model, onUpdate, onRegenerate,
                         onEdit, onDelete, onShare, onFork, isFavorite, onToggleFavorite)
                 }
             }
@@ -463,8 +515,7 @@ fun ChatMessage(
                 onReact = onReact,
                 bubbleAvatar = { ChatBubbleAvatar(message.role == MessageRole.USER, model, assistant, avatarGesture) },
                 onBubbleLongClick = {
-                    val fallbackText = message.parts.filterIsInstance<UIMessagePart.Text>()
-                        .joinToString("\n") { it.text }.ifBlank { "[附件消息]" }
+                    val fallbackText = visibleText.joinToString("\n") { it.text }.ifBlank { "[附件消息]" }
                     longPressedSegment = fallbackText
                 },
                 onBubbleDoubleClick = { showActionsSheet = true },
@@ -486,7 +537,7 @@ fun ChatMessage(
             }
         }
  
-        if (message.parts.none { it is UIMessagePart.Text }) {
+        if (visibleText.isEmpty()) {
             MessageReactionBar("", reactions, reactionPresets, onReact)
         }
 
@@ -506,7 +557,7 @@ fun ChatMessage(
             ) {
                 ChatMessageActionButtons(
                     readOnly = readOnly,
-                    message = sourceMessage,
+                    message = spoken,
                     onRegenerate = onRegenerate,
                     node = node,
                     onUpdate = onUpdate,
@@ -569,7 +620,7 @@ fun ChatMessage(
                     Column {
                         ChatMessageActionButtons(
                             readOnly = readOnly,
-                            message = sourceMessage,
+                            message = spoken,
                             node = node,
                             onUpdate = onUpdate,
                             onRegenerate = { showActionsSheet = false; onRegenerate() },
@@ -585,10 +636,7 @@ fun ChatMessage(
                 it is UIMessagePart.Reasoning || it is UIMessagePart.Tool
             }) ({ showProcessSheet = true }) else null,
             onWebViewPreview = {
-                val textContent = message.parts
-                    .filterIsInstance<UIMessagePart.Text>()
-                    .joinToString("\n\n") { it.text }
-                    .trim()
+                val textContent = visibleText.joinToString("\n\n") { it.text }.trim()
                 if (textContent.isNotBlank()) {
                     val htmlContent = buildMarkdownPreviewHtml(
                         context = context,

@@ -28,7 +28,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import me.rerere.ai.ui.GroupReceipt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -84,94 +86,165 @@ internal fun ToolCallPreviewSheet(
         memoryAction in listOf(MemoryActions.CREATE, MemoryActions.EDIT)
     val memoryId = (content as? JsonObject)?.get("id")?.jsonPrimitiveOrNull?.intOrNull
 
+    ToolPreviewSheetFrame(onDismissRequest) {
+        when {
+            rawToolName == LocalMomentsChatDraftContract.TOOL_NAME -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text("朋友圈草稿完整预览", style = MaterialTheme.typography.titleLarge)
+                    MomentsChatDraftPreviewContent(
+                        preview = LocalMomentsChatSelectionStore.preview(conversationId, arguments),
+                        receipt = momentsDraftReceipt(output),
+                    )
+                    TextButton(onClick = onDismissRequest, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                        Text("关闭")
+                    }
+                }
+            }
+
+            toolName.startsWith("workspace_") && content.getStringContent("error") != null -> {
+                Text(
+                    content.getStringContent("error").orEmpty().substringBefore("\n\tat "),
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(16.dp).verticalScroll(rememberScrollState()),
+                )
+            }
+
+            // workspace_write_file / workspace_edit_file 即使未执行 (content == null)
+            // 也能基于入参预览内容/diff, 先于 null 兜底分支处理
+            toolName == ToolNames.WORKSPACE_WRITE_FILE -> WorkspaceFileContentPreview(
+                path = arguments.getStringContent("path"),
+                code = arguments.getStringContent("text"),
+            )
+
+            toolName == ToolNames.WORKSPACE_EDIT_FILE -> WorkspaceEditFilePreview(
+                arguments = arguments,
+                toolName = toolName,
+                output = output,
+                memoryRepo = memoryRepo,
+                scope = scope,
+                onDismissRequest = onDismissRequest,
+            )
+
+            content == null -> GenericToolPreview(
+                toolName = toolName,
+                arguments = arguments,
+                output = emptyList(),
+                isMemoryOperation = false,
+                memoryId = null,
+                memoryRepo = memoryRepo,
+                scope = scope,
+                onDismissRequest = onDismissRequest,
+            )
+
+            toolName == ToolNames.SEARCH_WEB -> SearchWebPreview(
+                arguments = arguments,
+                content = content,
+            )
+
+            toolName == ToolNames.SCRAPE_WEB -> ScrapeWebPreview(content = content)
+
+            toolName == ToolNames.WORKSPACE_READ_FILE -> WorkspaceFileContentPreview(
+                path = arguments.getStringContent("path"),
+                code = content.getStringContent("text"),
+            )
+
+            toolName == ToolNames.WORKSPACE_SHELL -> WorkspaceShellPreview(
+                arguments = arguments,
+                content = content,
+            )
+
+            else -> GenericToolPreview(
+                toolName = toolName,
+                arguments = arguments,
+                output = output,
+                isMemoryOperation = isMemoryOperation,
+                memoryId = memoryId,
+                memoryRepo = memoryRepo,
+                scope = scope,
+                onDismissRequest = onDismissRequest,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ToolPreviewSheetFrame(onDismissRequest: () -> Unit, body: @Composable () -> Unit) {
     ModalBottomSheet(
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         onDismissRequest = onDismissRequest,
         containerColor = popupContainerColor(BottomSheetDefaults.ContainerColor),
-        content = {
-            when {
-                rawToolName == LocalMomentsChatDraftContract.TOOL_NAME -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Text("朋友圈草稿完整预览", style = MaterialTheme.typography.titleLarge)
-                        MomentsChatDraftPreviewContent(
-                            preview = LocalMomentsChatSelectionStore.preview(conversationId, arguments),
-                            receipt = momentsDraftReceipt(output),
-                        )
-                        TextButton(onClick = onDismissRequest, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-                            Text("关闭")
-                        }
+    ) { body() }
+}
+
+// Group history has no execution, approval, repository or live tool dependency.
+@Composable
+internal fun GroupReceiptPreviewSheet(
+    receipt: GroupReceipt,
+    name: String,
+    showImages: Boolean,
+    renderImages: @Composable (List<UIMessagePart.Image>) -> Unit,
+    onDismissRequest: () -> Unit,
+) {
+    val mode = when (receipt.visibility) {
+        "public" -> "公开"
+        "action" -> "仅动作可见"
+        else -> "私密"
+    }
+    ToolPreviewSheetFrame(onDismissRequest) {
+        ToolPreviewBody(headerAction = {
+            TextButton(onClick = onDismissRequest) { Text("关闭") }
+        }) {
+            Text("${receipt.action.ifBlank { name }} · $mode", style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            FormItem(label = { Text(stringResource(R.string.chat_message_tool_call_label, name)) }) {
+                GroupReceiptValue(receipt.args.ifBlank { "无参数" })
+            }
+            FormItem(label = { Text(stringResource(R.string.chat_message_tool_call_result)) }) {
+                val images = receipt.output.filterIsInstance<UIMessagePart.Image>()
+                val texts = receipt.output.filterIsInstance<UIMessagePart.Text>().filter { it.text.isNotBlank() }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    texts.forEach { GroupReceiptValue(it.text) }
+                    if (images.isNotEmpty()) {
+                        if (showImages) renderImages(images) else Text("图片已在聊天中显示")
+                    }
+                    when {
+                        receipt.state == "denied" -> Text("未执行")
+                        receipt.state != "done" -> Text("结果未确认")
+                        images.isEmpty() && texts.isEmpty() -> Text("没有返回内容")
+                        else -> Unit
                     }
                 }
-
-                toolName.startsWith("workspace_") && content.getStringContent("error") != null -> {
-                    Text(
-                        content.getStringContent("error").orEmpty().substringBefore("\n\tat "),
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(16.dp).verticalScroll(rememberScrollState()),
-                    )
-                }
-
-                // workspace_write_file / workspace_edit_file 即使未执行 (content == null)
-                // 也能基于入参预览内容/diff, 先于 null 兜底分支处理
-                toolName == ToolNames.WORKSPACE_WRITE_FILE -> WorkspaceFileContentPreview(
-                    path = arguments.getStringContent("path"),
-                    code = arguments.getStringContent("text"),
-                )
-
-                toolName == ToolNames.WORKSPACE_EDIT_FILE -> WorkspaceEditFilePreview(
-                    arguments = arguments,
-                    toolName = toolName,
-                    output = output,
-                    memoryRepo = memoryRepo,
-                    scope = scope,
-                    onDismissRequest = onDismissRequest,
-                )
-
-                content == null -> GenericToolPreview(
-                    toolName = toolName,
-                    arguments = arguments,
-                    output = emptyList(),
-                    isMemoryOperation = false,
-                    memoryId = null,
-                    memoryRepo = memoryRepo,
-                    scope = scope,
-                    onDismissRequest = onDismissRequest,
-                )
-
-                toolName == ToolNames.SEARCH_WEB -> SearchWebPreview(
-                    arguments = arguments,
-                    content = content,
-                )
-
-                toolName == ToolNames.SCRAPE_WEB -> ScrapeWebPreview(content = content)
-
-                toolName == ToolNames.WORKSPACE_READ_FILE -> WorkspaceFileContentPreview(
-                    path = arguments.getStringContent("path"),
-                    code = content.getStringContent("text"),
-                )
-
-                toolName == ToolNames.WORKSPACE_SHELL -> WorkspaceShellPreview(
-                    arguments = arguments,
-                    content = content,
-                )
-
-                else -> GenericToolPreview(
-                    toolName = toolName,
-                    arguments = arguments,
-                    output = output,
-                    isMemoryOperation = isMemoryOperation,
-                    memoryId = memoryId,
-                    memoryRepo = memoryRepo,
-                    scope = scope,
-                    onDismissRequest = onDismissRequest,
-                )
             }
-        },
+        }
+    }
+}
+
+@Composable
+private fun GroupReceiptValue(value: String) {
+    // Keep large or non-JSON responses readable without parsing arbitrary payloads on every frame.
+    val json = remember(value) {
+        if (value.length <= 16384 && value.trimStart().let { it.startsWith('{') || it.startsWith('[') }) {
+            runCatching { JsonInstantPretty.encodeToString(JsonInstant.parseToJsonElement(value)) }.getOrNull()
+        } else null
+    }
+    if (json == null) {
+        androidx.compose.foundation.text.selection.SelectionContainer { ReceiptText(value) }
+    } else {
+        ToolPreviewJson(json)
+    }
+}
+
+@Composable
+private fun ToolPreviewJson(value: String) {
+    HighlightCodeBlock(
+        code = value,
+        language = "json",
+        style = TextStyle(fontSize = 10.sp, lineHeight = 12.sp),
     )
 }
 
@@ -321,50 +394,29 @@ internal fun GenericToolPreview(
     scope: CoroutineScope,
     onDismissRequest: () -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxHeight(0.8f)
-            .padding(16.dp)
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = stringResource(R.string.chat_message_tool_call_title),
-                style = MaterialTheme.typography.headlineSmall,
-                textAlign = TextAlign.Center,
-            )
-
-            if (isMemoryOperation && memoryId != null) {
-                IconButton(
-                    onClick = {
-                        scope.launch {
-                            memoryRepo.deleteMemory(memoryId)
-                            onDismissRequest()
-                        }
-                    },
-                ) {
-                    Icon(
-                        imageVector = HugeIcons.Delete01,
-                        contentDescription = "Delete memory",
-                    )
-                }
+    ToolPreviewBody(headerAction = {
+        if (isMemoryOperation && memoryId != null) {
+            IconButton(
+                onClick = {
+                    scope.launch {
+                        memoryRepo.deleteMemory(memoryId)
+                        onDismissRequest()
+                    }
+                },
+            ) {
+                Icon(
+                    imageVector = HugeIcons.Delete01,
+                    contentDescription = "Delete memory",
+                )
             }
         }
+    }) {
         FormItem(
             label = {
                 Text(stringResource(R.string.chat_message_tool_call_label, toolName))
             },
         ) {
-            HighlightCodeBlock(
-                code = JsonInstantPretty.encodeToString(arguments),
-                language = "json",
-                style = TextStyle(fontSize = 10.sp, lineHeight = 12.sp),
-            )
+            ToolPreviewJson(JsonInstantPretty.encodeToString(arguments))
         }
         if (output.isNotEmpty()) {
             FormItem(
@@ -399,5 +451,30 @@ internal fun GenericToolPreview(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ToolPreviewBody(headerAction: @Composable () -> Unit, fields: @Composable () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxHeight(0.8f)
+            .padding(16.dp)
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.chat_message_tool_call_title),
+                style = MaterialTheme.typography.headlineSmall,
+                textAlign = TextAlign.Center,
+            )
+            headerAction()
+        }
+        fields()
     }
 }

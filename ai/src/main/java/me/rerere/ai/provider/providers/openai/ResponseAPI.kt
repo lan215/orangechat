@@ -36,6 +36,7 @@ import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
+import me.rerere.ai.provider.supportsDirectGif
 import me.rerere.ai.provider.providers.PartGroup
 import me.rerere.ai.provider.providers.groupPartsByToolBoundary
 import me.rerere.ai.registry.ModelRegistry
@@ -245,7 +246,7 @@ class ResponseAPI(
             }
 
             // messages
-            put("input", buildMessages(messages))
+            put("input", buildMessages(messages, allowDirectGif = params.model.supportsDirectGif(providerSetting)))
 
             // reasoning
             if (params.model.abilities.contains(ModelAbility.REASONING)) {
@@ -309,19 +310,22 @@ class ResponseAPI(
         }.mergeCustomBody(params.customBody)
     }
 
-    internal fun buildMessages(messages: List<UIMessage>) = buildJsonArray {
+    internal fun buildMessages(messages: List<UIMessage>): JsonArray =
+        buildMessages(messages, allowDirectGif = false)
+
+    internal fun buildMessages(messages: List<UIMessage>, allowDirectGif: Boolean): JsonArray = buildJsonArray {
         messages
             .filter { it.isValidToUpload() && it.role != MessageRole.SYSTEM }
             .forEach { message ->
                 if (message.role == MessageRole.ASSISTANT) {
-                    addAssistantItems(message)
+                    addAssistantItems(message, allowDirectGif)
                 } else {
-                    addUserItems(message)
+                    addUserItems(message, allowDirectGif)
                 }
             }
     }
 
-    private fun JsonArrayBuilder.addAssistantItems(message: UIMessage) {
+    private fun JsonArrayBuilder.addAssistantItems(message: UIMessage, allowDirectGif: Boolean = false) {
         val groups = groupPartsByToolBoundary(message.parts)
         val contentBuffer = mutableListOf<UIMessagePart>()
 
@@ -425,7 +429,7 @@ class ResponseAPI(
                                     })
                                     imageOutput.forEach { imagePart ->
                                         add(buildJsonObject {
-                                            imagePart.encodeBase64().onSuccess { encodedImage ->
+                                            imagePart.encodeBase64(allowDirectGif = allowDirectGif).onSuccess { encodedImage ->
                                                 put("type", "input_image")
                                                 put("image_url", encodedImage.base64)
                                             }.onFailure {
@@ -444,18 +448,22 @@ class ResponseAPI(
 
         // 输出剩余内容
         if (contentBuffer.isNotEmpty()) {
-            addContentItem(MessageRole.ASSISTANT, contentBuffer)
+            addContentItem(MessageRole.ASSISTANT, contentBuffer, allowDirectGif)
         }
     }
 
-    private fun JsonArrayBuilder.addUserItems(message: UIMessage) {
+    private fun JsonArrayBuilder.addUserItems(message: UIMessage, allowDirectGif: Boolean = false) {
         val contentParts = message.parts.filter { it is UIMessagePart.Text || it is UIMessagePart.Image }
         if (contentParts.isNotEmpty()) {
-            addContentItem(message.role, contentParts)
+            addContentItem(message.role, contentParts, allowDirectGif)
         }
     }
 
-    private fun JsonArrayBuilder.addContentItem(role: MessageRole, parts: List<UIMessagePart>) {
+    private fun JsonArrayBuilder.addContentItem(
+        role: MessageRole,
+        parts: List<UIMessagePart>,
+        allowDirectGif: Boolean = false,
+    ) {
         val usableParts = parts.filter { part ->
             when (part) {
                 is UIMessagePart.Text -> part.text.isNotBlank()
@@ -483,7 +491,7 @@ class ResponseAPI(
 
                             is UIMessagePart.Image -> {
                                 add(buildJsonObject {
-                                    part.encodeBase64().onSuccess { encodedImage ->
+                                    part.encodeBase64(allowDirectGif = allowDirectGif).onSuccess { encodedImage ->
                                         put("type", if (role == MessageRole.USER) "input_image" else "output_image")
                                         put("image_url", encodedImage.base64)
                                     }.onFailure {

@@ -141,7 +141,7 @@ internal fun normalizeGalleryFileName(fileName: String, ext: String): String {
         .substringAfterLast('/')
         .substringAfterLast('\\')
         .substringBeforeLast('.')
-        .ifBlank { "WatermelonChat_${System.currentTimeMillis()}" }
+        .ifBlank { "西瓜瓣_${System.currentTimeMillis()}" }
     return "$base.$ext"
 }
 
@@ -177,7 +177,7 @@ private fun Context.writeBytesToSystemGallery(
             put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
             put(
                 MediaStore.MediaColumns.RELATIVE_PATH,
-                "${Environment.DIRECTORY_PICTURES}/WatermelonChat",
+                "${Environment.DIRECTORY_PICTURES}/西瓜瓣",
             )
             put(MediaStore.MediaColumns.DATE_ADDED, nowSec)
             put(MediaStore.MediaColumns.DATE_MODIFIED, nowSec)
@@ -207,7 +207,7 @@ private fun Context.writeBytesToSystemGallery(
     } else {
         @Suppress("DEPRECATION")
         val picturesDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES)
-        val appDir = File(picturesDir, "WatermelonChat")
+        val appDir = File(picturesDir, "西瓜瓣")
         check(appDir.isDirectory || appDir.mkdirs()) { "无法创建相册目录" }
         val image = File(appDir, displayName)
         try {
@@ -233,7 +233,7 @@ private fun Context.writeBytesToSystemGallery(
 fun Context.saveImageFileToGallery(
     activity: Activity?,
     file: File,
-    fileName: String = "WatermelonChat_${System.currentTimeMillis()}.png",
+    fileName: String = "西瓜瓣_${System.currentTimeMillis()}.png",
 ): Uri {
     require(file.isFile && file.length() > 0L) { "源图片文件不存在或为空" }
     val (mime, ext) = detectGalleryImageFormat(file, fileName)
@@ -246,7 +246,7 @@ fun Context.saveImageFileToGallery(
 fun Context.exportImage(
     activity: Activity,
     bitmap: Bitmap,
-    fileName: String = "WatermelonChat_${System.currentTimeMillis()}.png",
+    fileName: String = "西瓜瓣_${System.currentTimeMillis()}.png",
 ) {
     val safeName = normalizeGalleryFileName(fileName, "png")
     writeBytesToSystemGallery(activity, safeName, "image/png") { output ->
@@ -257,7 +257,7 @@ fun Context.exportImage(
 fun Context.exportImageFile(
     activity: Activity,
     file: File,
-    fileName: String = "WatermelonChat_${System.currentTimeMillis()}.png",
+    fileName: String = "西瓜瓣_${System.currentTimeMillis()}.png",
 ) {
     saveImageFileToGallery(activity, file, fileName)
 }

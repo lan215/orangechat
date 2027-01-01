@@ -420,7 +420,7 @@ class ReadRepository internal constructor(
                 sameParagraphHuman.firstOrNull { it.start <= start && it.end >= end }?.let { return@withLock it }
                 // Merge overlapping pure highlights into a single clean range.
                 val overlappingPure = sameParagraphHuman.filter {
-                    it.note.isBlank() && it.replies.isEmpty() && it.start <= end && it.end >= start
+                    it.isPlainHighlight && it.start <= end && it.end >= start
                 }
                 if (overlappingPure.isNotEmpty()) {
                     val mergedStart = minOf(start, overlappingPure.minOf { it.start })
@@ -455,7 +455,7 @@ class ReadRepository internal constructor(
                 }?.let { return@withLock it }
                 // Upgrade an existing pure highlight on the exact same range instead of duplicating it.
                 sameParagraphHuman.firstOrNull {
-                    it.start == start && it.end == end && it.note.isBlank() && it.replies.isEmpty()
+                    it.start == start && it.end == end && it.isPlainHighlight
                 }?.let { existingPure ->
                     val upgraded = existingPure.copy(note = note)
                     val next = saved.map { if (it.id == existingPure.id) upgraded else it }
@@ -524,6 +524,25 @@ class ReadRepository internal constructor(
             }
         }
         if (currentBook.value?.id == book.id) mutableAnnotations.value = next
+    }
+
+    suspend fun removeHighlights(
+        selection: List<ReadAnnotation>, conversationId: String, assistantId: String,
+    ): Int = withContext(Dispatchers.IO) {
+        ready.await()
+        mutex.withLock {
+            val book = checkNotNull(currentBook.value) { "请先打开一本书" }
+            check(session.value.conversationId == conversationId) { "当前聊天已改变" }
+            // Compare the whole selection snapshot: a highlight can be merged or upgraded without changing its ID.
+            val selected = selection.toSet()
+            val saved = readNotes(book.id, book)
+            val next = saved.filterNot {
+                it.isPlainHighlight && it.conversationId == conversationId &&
+                    it.assistantId == assistantId && it in selected
+            }
+            if (next.size != saved.size) saveNotes(book, next) {}
+            saved.size - next.size
+        }
     }
 
     suspend fun deleteAnnotation(id: String, conversationId: String) = withContext(Dispatchers.IO) {
@@ -928,30 +947,6 @@ class ReadRepository internal constructor(
             else -> error("不支持的阅读动作")
         }
     }
-
-    suspend fun studySummary(conversationId: String, assistantId: String): JsonObject =
-        study(conversationId, assistantId) {
-            val humanBook = session.value.takeIf { it.conversationId == chat }?.bookId
-            val current = humanBook ?: selected
-            buildJsonObject {
-                put("shelf", JsonArray(library.value.map { JsonPrimitive(it.title.readTake(48)) }))
-                put("allow_read_ahead", ahead)
-                if (selected != null && selected != current) {
-                    val picked = library.value.first { it.id == selected }
-                    put("assistant_book", picked.title.readTake(100))
-                    put("assistant_book_id", picked.id)
-                    put("assistant_book_progress", json.encodeToJsonElement(savedMark(picked.id, chat, assistant)))
-                }
-                if (current != null) {
-                    val snapshot = snapshot(current)
-                    put("bookId", current)
-                    put("title", snapshot.book.title.readTake(100))
-                    put("human_progress", json.encodeToJsonElement(snapshot.progress))
-                    put("assistant_progress", json.encodeToJsonElement(mark(snapshot)))
-                    put("recent_margins", snapshot.recentMargins(chat, assistant))
-                }
-            }
-        }
 
     suspend fun addCompanionJournal(conversationId: String, assistantId: String, text: String): ReadRecord =
         addCompanionJournal(conversationId, assistantId, text, null)

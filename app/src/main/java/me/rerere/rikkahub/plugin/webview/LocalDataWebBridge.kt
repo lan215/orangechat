@@ -15,6 +15,8 @@ import me.rerere.rikkahub.plugin.localtasks.LocalTaskService
 import me.rerere.rikkahub.plugin.localtasks.LocalTaskBridge
 import me.rerere.rikkahub.plugin.localtasks.PluginImageToolResultSource
 import me.rerere.rikkahub.data.files.FilesManager
+import me.rerere.rikkahub.data.files.GENERATED_IMAGE_EXTENSIONS
+import me.rerere.ai.util.GifContactSheet
 import me.rerere.ai.provider.ProviderManager
 import me.rerere.rikkahub.data.ai.UsageRecorder
 import me.rerere.rikkahub.ui.components.ui.toComposeColor
@@ -406,7 +408,6 @@ internal fun resolveDarkTheme(colorMode: String?, systemNight: Boolean): Boolean
 }
 
 private val generatedImageStem = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,110}")
-private val generatedImageExtensions = setOf("png", "jpg", "jpeg", "webp")
 private val generatedImageId = Regex("[a-f0-9]{64}")
 
 /** Simple-name gate: no separators, bounded, known image extension. */
@@ -415,7 +416,7 @@ internal fun isGeneratedImageName(name: String): Boolean {
     if (name.any { it == '/' || it == '\\' }) return false
     val dot = name.lastIndexOf('.')
     if (dot <= 0 || dot == name.length - 1) return false
-    if (name.substring(dot + 1).lowercase() !in generatedImageExtensions) return false
+    if (name.substring(dot + 1).lowercase() !in GENERATED_IMAGE_EXTENSIONS) return false
     return generatedImageStem.matches(name.substring(0, dot))
 }
 
@@ -496,6 +497,7 @@ internal class HostGeneratedImageLibrary(
         val mime = mimeFor(file.name) ?: return null
         val header = runCatching { readHeader(file) }.getOrNull() ?: return null
         if (!ImageHeaders.isRecognized(header)) return null
+        if (mime == "image/gif" && runCatching { GifContactSheet.validateHeader(header, length) }.isFailure) return null
         val dimensions = runCatching { ImageHeaders.dimensions(header) }.getOrNull()
         return Image(
             id = sha256Hex(file.name),
@@ -528,6 +530,7 @@ internal class HostGeneratedImageLibrary(
         "png" -> "image/png"
         "jpg", "jpeg" -> "image/jpeg"
         "webp" -> "image/webp"
+        "gif" -> "image/gif"
         else -> null
     }
 

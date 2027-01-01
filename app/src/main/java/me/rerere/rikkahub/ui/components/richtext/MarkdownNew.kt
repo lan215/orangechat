@@ -771,16 +771,16 @@ private fun HtmlInlineAsComposable(
                     val src = node.attr("src")
                     val alt = node.attr("alt")
                     if (src.isNotEmpty()) {
-                        ZoomableAsyncImage(
+                        FittedRoundedZoomableAsyncImage(
                             model = src,
                             contentDescription = alt.takeIf { it.isNotEmpty() },
+                            shape = RoundedCornerShape(10.dp),
+                            minLongestEdge = 120.dp,
+                            maxWidth = 280.dp,
+                            maxHeight = 360.dp,
                             onClick = safeLink?.let { destination ->
                                 { runCatching { uriHandler.openUri(destination) } }
                             },
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .widthIn(min = 120.dp)
-                                .heightIn(min = 120.dp),
                         )
                     }
                 }

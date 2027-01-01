@@ -273,7 +273,7 @@ internal fun SessionFloatingCardDeck(
                     },
             ) {
                 when (kind) {
-                    FloatingCardKind.CALL -> ChatCallOverlay(conversation, glass, inDeck = true)
+                    FloatingCardKind.CALL -> ChatCallOverlay(conversation, responseScope = scope, glass = glass, inDeck = true)
                     FloatingCardKind.LISTEN -> ListenMiniBar(
                         conversationId = conversationId,
                         glass = glass,

@@ -14,6 +14,9 @@ import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.util.GifContactSheet
+import me.rerere.rikkahub.data.files.GENERATED_IMAGE_EXTENSIONS
+import me.rerere.rikkahub.data.files.GENERATED_IMAGE_MIMES
 import me.rerere.rikkahub.plugin.data.PluginDataStore
 import me.rerere.rikkahub.plugin.model.PluginToolParameter
 import java.io.ByteArrayOutputStream
@@ -22,6 +25,16 @@ import java.security.MessageDigest
 
 /** Only resolves attachments from the invoking tool surface's branch snapshot. */
 class PluginChatImages(private val context: Context) {
+    private fun attachmentBounds(bytes: ByteArray): BitmapFactory.Options {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        require(bounds.outWidth in 1..8192 && bounds.outHeight in 1..8192 &&
+            bounds.outWidth.toLong() * bounds.outHeight <= 16777216) { "Unsupported image dimensions" }
+        require(bounds.outMimeType in GENERATED_IMAGE_MIMES) { "Unsupported image format" }
+        if (bounds.outMimeType == "image/gif") GifContactSheet.validateHeader(bytes)
+        return bounds
+    }
+
     data class Source(
         val id: String, val messageId: String, val uri: String, val name: String,
         val origin: String = "user", val toolName: String? = null,
@@ -33,7 +46,7 @@ class PluginChatImages(private val context: Context) {
                 val uri = when (part) {
                     is UIMessagePart.Image -> part.url
                     is UIMessagePart.Document -> if (part.mime.startsWith("image/") ||
-                        part.fileName.substringAfterLast('.', "").lowercase() in listOf("png", "jpg", "jpeg", "webp")) part.url else null
+                        part.fileName.substringAfterLast('.', "").lowercase() in GENERATED_IMAGE_EXTENSIONS) part.url else null
                     else -> null
                 } ?: return@mapIndexedNotNull null
                 val identity = "$conversationId\n${message.id}\n$index\n$uri"
@@ -72,7 +85,7 @@ class PluginChatImages(private val context: Context) {
                         val uri = when (part) {
                             is UIMessagePart.Image -> part.url
                             is UIMessagePart.Document -> if (part.mime.startsWith("image/") ||
-                                part.fileName.substringAfterLast('.', "").lowercase() in listOf("png", "jpg", "jpeg", "webp")) part.url else null
+                                part.fileName.substringAfterLast('.', "").lowercase() in GENERATED_IMAGE_EXTENSIONS) part.url else null
                             else -> null
                         }
                         if (uri != null && isAppAttachmentFile(uri)) {
@@ -115,11 +128,7 @@ class PluginChatImages(private val context: Context) {
                         val source = available.singleOrNull { it.id == p["attachment_id"]?.jsonPrimitive?.content }
                             ?: error("Attachment is not in this conversation branch. List images first.")
                         val bytes = readAttachment(source)
-                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                        require(bounds.outWidth in 1..8192 && bounds.outHeight in 1..8192 &&
-                            bounds.outWidth.toLong() * bounds.outHeight <= 16777216) { "Unsupported image dimensions" }
-                        require(bounds.outMimeType in listOf("image/png", "image/jpeg", "image/webp")) { "Unsupported image format" }
+                        val bounds = attachmentBounds(bytes)
                         val encoded = if (bounds.outMimeType == "image/png") {
                             Base64.encodeToString(bytes, Base64.NO_WRAP)
                         } else {
@@ -320,13 +329,9 @@ class PluginChatImages(private val context: Context) {
                 ?: error("Attachment is not in this conversation branch. List images first.")
             val bytes = readAttachment(source)
             val originalSha256 = sha256(bytes)
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-            require(bounds.outWidth in 1..8192 && bounds.outHeight in 1..8192 &&
-                bounds.outWidth.toLong() * bounds.outHeight <= 16777216) { "Unsupported image dimensions" }
-            require(bounds.outMimeType in listOf("image/png", "image/jpeg", "image/webp")) { "Unsupported image format" }
+            val bounds = attachmentBounds(bytes)
             val longest = maxOf(bounds.outWidth, bounds.outHeight)
-            if (longest <= 1600 && bytes.size < 700_000 && bounds.outMimeType != "image/webp") {
+            if (longest <= 1600 && bytes.size < 700_000 && bounds.outMimeType in listOf("image/png", "image/jpeg")) {
                 return@withContext GalleryUpload(Base64.encodeToString(bytes, Base64.NO_WRAP), bounds.outMimeType,
                     bounds.outWidth, bounds.outHeight, source, originalSha256, originalSha256)
             }
@@ -344,7 +349,7 @@ class PluginChatImages(private val context: Context) {
                 if (decoded.width != width || decoded.height != height) {
                     scaled = Bitmap.createScaledBitmap(decoded, width, height, true)
                 }
-                val keepPng = bounds.outMimeType == "image/png" && scaled.hasAlpha()
+                val keepPng = bounds.outMimeType == "image/gif" || (bounds.outMimeType == "image/png" && scaled.hasAlpha())
                 val out = ByteArrayOutputStream()
                 check(scaled.compress(if (keepPng) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG,
                     if (keepPng) 100 else 85, out))
@@ -420,11 +425,7 @@ class PluginChatImages(private val context: Context) {
                         val source = resolveSourceById(id.content, scope, available)
                             ?: error("Attachment is not in this conversation branch. List images first.")
                         val bytes = readAttachment(source)
-                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                        require(bounds.outWidth in 1..8192 && bounds.outHeight in 1..8192 &&
-                            bounds.outWidth.toLong() * bounds.outHeight <= 16777216) { "Unsupported image dimensions" }
-                        require(bounds.outMimeType in listOf("image/png", "image/jpeg", "image/webp")) { "Unsupported image format" }
+                        val bounds = attachmentBounds(bytes)
                         val longest = maxOf(bounds.outWidth, bounds.outHeight)
                         val scale = minOf(1f, 640f / longest)
                         val width = (bounds.outWidth * scale).toInt().coerceAtLeast(1)

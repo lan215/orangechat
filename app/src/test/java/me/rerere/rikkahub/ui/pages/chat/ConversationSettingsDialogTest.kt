@@ -9,6 +9,7 @@ import me.rerere.rikkahub.ui.pages.assistant.GroupPromptDialog
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -36,7 +37,15 @@ class ConversationSettingsDialogTest {
     @Test fun continuePillKeepsATappableAreaAndDispatchesOneClick() {
         var calls = 0
         compose.setContent { MaterialTheme { GroupContinuePill { calls++ } } }
-        compose.onNodeWithText("让他们聊").assertHeightIsEqualTo(48.dp).performClick()
+        assertEquals(226, groupPillLeft(400, 100))
+        assertEquals(20, groupPillLeft(140, 120))
+        assertEquals(0, groupPillLeft(95, 95))
+        val node = compose.onNodeWithText("让他们聊").assertHeightIsEqualTo(48.dp)
+        val pill = node.fetchSemanticsNode().boundsInRoot
+        val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        val expected = groupPillLeft(root.width.toInt(), pill.width.toInt())
+        assertEquals(expected.toFloat(), pill.left, 1.5f)
+        node.performClick()
         compose.runOnIdle { assertEquals(1, calls) }
     }
 

@@ -280,11 +280,11 @@ fun ChatExportSheet(
                                     }
                                     val count = pages.size
                                     val message = if (alsoShare) {
-                                        if (count > 1) "已保存共 $count 张图片到相册并打开分享（Pictures/WatermelonChat）"
-                                        else "已保存到相册并打开分享（Pictures/WatermelonChat）"
+                                        if (count > 1) "已保存共 $count 张图片到相册并打开分享（Pictures/西瓜瓣）"
+                                        else "已保存到相册并打开分享（Pictures/西瓜瓣）"
                                     } else {
-                                        if (count > 1) "已保存共 $count 张图片到相册（Pictures/WatermelonChat）"
-                                        else "已保存到相册（Pictures/WatermelonChat）"
+                                        if (count > 1) "已保存共 $count 张图片到相册（Pictures/西瓜瓣）"
+                                        else "已保存到相册（Pictures/西瓜瓣）"
                                     }
                                     toaster.show(message, type = ToastType.Success)
                                     onDismissRequest()

@@ -44,13 +44,19 @@ jobs:
           test "${#input[@]}" = 1 && test -f "${input[0]}" || exit 1
           "$sdk/aapt" dump badging "${input[0]}" > "$RUNNER_TEMP/lab-badging.txt"
           grep -F "package: name='me.rerere.orangechat.lan215fixed' versionCode='$((10000+GITHUB_RUN_NUMBER))'" "$RUNNER_TEMP/lab-badging.txt"
-          grep -F "application-label:'西瓜瓣（更新版）'" "$RUNNER_TEMP/lab-badging.txt"
+          grep -F "application-label:'西瓜瓣'" "$RUNNER_TEMP/lab-badging.txt"
+          version=$(awk -F'"' '/^val xgbVersion = / {print $2}' app/build.gradle.kts)
+          [[ "$version" =~ ^[0-9]+[.][0-9]+[.][0-9]+(-beta[.][1-9][0-9]*)?$ ]]
+          grep -F "versionName='$version'" "$RUNNER_TEMP/lab-badging.txt"
           cp "${input[0]}" lab-unsigned.apk
           sha256sum lab-unsigned.apk
       - name: Check group turns, media, reports, chat UI and navigation
         run: >-
           bash gradlew -I .github/gradle/robolectric-ci.gradle :app:testDebugUnitTest
           --tests '*ConversationMetadataDaoTest' --tests '*DrawerSelectionUiTest'
+          --tests '*ProactivePolicyTest' --tests '*Migration44To45Test' --tests '*ToolLoadSessionTest'
+          --tests '*StickerAndGifBehaviorTest' --tests '*XgbUpdatesTest' --tests '*ProjectLinksTest' --tests '*UpdateDownloadRoutesTest'
+          --tests '*UpdateCheckerTest' --tests '*UpdateDownloadRecoveryTest'
           --tests '*GroupTurnTest' --tests '*AssistantConversationSwitchTest'
           --tests '*UsageRecorderTest.groupReportsOncePerRequestAcrossStreamAndToolContinuation'
           --tests '*VoiceAudioPayloadTest.sameRoomRecordingAdaptsWhenMembersUseDifferentAudioModes'

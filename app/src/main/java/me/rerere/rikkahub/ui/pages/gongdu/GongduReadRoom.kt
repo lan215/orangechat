@@ -309,12 +309,13 @@ private fun ReadRoom(conversationId: String, onNavigateBack: () -> Unit, onShare
             if (value == DrawerValue.Closed && panel == "contents") panel = null
         }
     }
-    BackHandler(book != null || panel == "shelf-menu") {
+    BackHandler(book != null || panel == "shelf-menu" || managing) {
         when {
             inlineSelection != null -> inlineSelection = null
             panel != null -> panel = null
             controlsVisible -> controlsVisible = false
-            else -> leaveBook()
+            book != null -> leaveBook()
+            managing -> managing = false
         }
     }
     val foreground by rememberUpdatedState(book != null && panel == null && inlineSelection == null && selection == null && deleting == null)
@@ -362,7 +363,9 @@ private fun ReadRoom(conversationId: String, onNavigateBack: () -> Unit, onShare
             topBar = {
                 if (book == null) Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 0.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    ReadRoundButton(HugeIcons.ArrowLeft01, "返回共度", onNavigateBack)
+                    ReadRoundButton(HugeIcons.ArrowLeft01, if (managing) "退出管理" else "返回共度", {
+                        if (managing) managing = false else onNavigateBack()
+                    })
                     Text("共读室", Modifier.weight(1f), fontSize = 19.sp, fontWeight = FontWeight.Medium, fontFamily = GongduSans)
                     ReadRoundButton(HugeIcons.Add01, "书架菜单", {
                         panel = if (panel == "shelf-menu") null else "shelf-menu"
@@ -441,9 +444,10 @@ private fun ReadRoom(conversationId: String, onNavigateBack: () -> Unit, onShare
                             },
                             onInlineRemoveHighlight = { _, matched ->
                                 launchAction {
-                                    repo.deleteAnnotations(matched.mapTo(mutableSetOf()) { it.id }, conversationId)
+                                    val id = checkNotNull(assistantId) { "当前助手尚未载入，请稍后再试" }
+                                    val removed = repo.removeHighlights(matched, conversationId, id)
                                     inlineSelection = null
-                                    showFeedback("已取消划线")
+                                    showFeedback(if (removed > 0) "已取消划线" else "划线已变更，请重新选择")
                                 }
                             },
                             onInlineAnnotate = { sel ->

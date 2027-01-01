@@ -37,10 +37,22 @@ val pluginModule = module {
     // Loader - 需要 OkHttpClient 和 SettingsStore
     single { PluginLoader(androidContext(), get<OkHttpClient>(), get<SettingsStore>()) }
 
-    // ImageHub 持久共享图片核心服务
+    // ImageHub 持久共享图片核心服务 + 后台自动识图起名
     single { ImageHubGrantStore(androidContext()) }
     single { ImageHubThumbnailCache(androidContext()) }
     single { ImageHubService(androidContext(), get(), get(), get(), get()) }
+    single {
+        val service = get<ImageHubService>()
+        me.rerere.rikkahub.plugin.imagehub.ImageHubAutoNamer(
+            imageHubService = service,
+            settingsStore = get(),
+            providerManager = get(),
+            usageRecorder = get(),
+            appScope = get<me.rerere.rikkahub.AppScope>(),
+        ).also { namer ->
+            service.setOnItemPublishedListener { item -> namer.enqueueIfNeeded(item) }
+        }
+    }
 
     // Manager
     single {

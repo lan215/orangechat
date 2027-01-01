@@ -137,7 +137,7 @@ class AutoBackupWorker(context: Context, params: WorkerParameters) : CoroutineWo
     private suspend fun writeLocalBackup(tree: Uri, zip: File) = withContext(Dispatchers.IO) {
         val resolver = applicationContext.contentResolver
         val root = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
-        val name = "orangechat_auto_${System.currentTimeMillis()}_${java.util.UUID.randomUUID()}.zip"
+        val name = "西瓜瓣_auto_${System.currentTimeMillis()}_${java.util.UUID.randomUUID()}.zip"
         val partial = checkNotNull(DocumentsContract.createDocument(resolver, root, "application/zip", "$name.partial"))
         var completed = false
         try {
@@ -161,12 +161,12 @@ class AutoBackupWorker(context: Context, params: WorkerParameters) : CoroutineWo
             resolver.query(children, columns, null, null, null)?.use { cursor ->
                 while (cursor.moveToNext()) {
                     val childName = cursor.getString(1)
-                    if (childName.matches(Regex("orangechat_auto_[0-9]+_[0-9a-f-]+\\.zip"))) {
+                    if (childName.matches(Regex("(?:orangechat|西瓜瓣)_auto_[0-9]+_[0-9a-f-]+\\.zip"))) {
                         backups += cursor.getString(0) to childName
                     }
                 }
             }
-            backups.sortedByDescending { it.second }.drop(7).forEach { (id, _) ->
+            backups.sortedByDescending { it.second.substringAfter("_auto_").substringBefore('_').toLongOrNull() ?: 0L }.drop(7).forEach { (id, _) ->
                 DocumentsContract.deleteDocument(resolver, DocumentsContract.buildDocumentUriUsingTree(tree, id))
             }
         }

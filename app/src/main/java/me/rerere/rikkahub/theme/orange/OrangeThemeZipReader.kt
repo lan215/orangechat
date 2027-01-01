@@ -228,7 +228,7 @@ class OrangeThemeZipReader(
         }
 
         val format = required("format", 64)
-        if (format != FORMAT_NAME && format != LEGACY_FORMAT_NAME) throw OrangeThemeFormatException("不是 WatermelonChat v2 主题包：format 应为 $FORMAT_NAME（实际 $format）")
+        if (format != FORMAT_NAME && format != LEGACY_FORMAT_NAME) throw OrangeThemeFormatException("不是西瓜瓣 v2 主题包：format 应为 $FORMAT_NAME（实际 $format）")
         val schema = (root["schemaVersion"] as? JsonPrimitive)?.intOrNull
             ?: throw OrangeThemeFormatException("manifest.json 缺少 schemaVersion")
         if (schema != SCHEMA_VERSION) {

@@ -16,6 +16,14 @@ import org.junit.Test
 
 class ModelRegistryTest {
     @Test
+    fun explicitThinkingSurvivesOuterRelaySuffixes() {
+        val abilities = ModelRegistry.MODEL_ABILITIES
+        assertFalse(ModelAbility.REASONING in abilities.getData("[中转]claude-opus-4-6-nothinking:free"))
+        assertTrue(ModelAbility.REASONING in abilities.getData("deepseek-chat-thinking-search:free"))
+        assertFalse(ModelAbility.REASONING in abilities.getData("claude-opus-4-6-no-thinking-high:free"))
+    }
+
+    @Test
     fun audioFamiliesDoNotInheritOrdinaryGpt4oVision() {
         listOf("gpt-4o-audio-preview", "gpt-4o-mini-audio-preview-2024-12-17",
             "gpt-4o-audio-preview-2024-12-17", "openai/gpt-4o-audio-preview", "gpt-audio", "gpt-audio-mini").forEach { id ->
@@ -139,5 +147,123 @@ class ModelRegistryTest {
             reasonerAbilities,
             ModelRegistry.MODEL_ABILITIES.getData("deepseek-v4-pro")
         )
+    }
+
+    @Test
+    fun testRelayWrappedModelNames() {
+        val kiroClaude = "[kiro自营-个人号-量c]claude-opus-4-6-thinking"
+        assertEquals(
+            listOf(Modality.TEXT, Modality.IMAGE),
+            ModelRegistry.MODEL_INPUT_MODALITIES.getData(kiroClaude)
+        )
+        assertEquals(
+            listOf(ModelAbility.TOOL, ModelAbility.REASONING),
+            ModelRegistry.MODEL_ABILITIES.getData(kiroClaude)
+        )
+
+        // CJK prefix glued directly to ASCII model name must still tokenize cleanly.
+        val glued = "自营claude-opus-4-6"
+        assertEquals(
+            listOf(Modality.TEXT, Modality.IMAGE),
+            ModelRegistry.MODEL_INPUT_MODALITIES.getData(glued)
+        )
+        assertEquals(
+            listOf(ModelAbility.TOOL, ModelAbility.REASONING),
+            ModelRegistry.MODEL_ABILITIES.getData(glued)
+        )
+
+        // Relay tag containing o1 must not misclassify a text-only DeepSeek chat model as OpenAI o1.
+        val bracketNoise = "[o1线路-4号]deepseek-chat"
+        assertEquals(
+            listOf(Modality.TEXT),
+            ModelRegistry.MODEL_INPUT_MODALITIES.getData(bracketNoise)
+        )
+        assertEquals(
+            listOf(ModelAbility.TOOL),
+            ModelRegistry.MODEL_ABILITIES.getData(bracketNoise)
+        )
+
+        // Explicit -thinking / -nothinking suffixes adjust reasoning ability.
+        assertTrue(ModelAbility.REASONING in ModelRegistry.MODEL_ABILITIES.getData("[中转]deepseek-chat-thinking"))
+        assertFalse(ModelAbility.REASONING in ModelRegistry.MODEL_ABILITIES.getData("[中转]claude-opus-4-6-nothinking"))
+
+        // Every supported bracket wrapper style strips cleanly without ICU-incompatible regexes.
+        listOf(
+            "[tag]claude-opus-4-6",
+            "(tag)claude-opus-4-6",
+            "{tag}claude-opus-4-6",
+            "【官转】claude-opus-4-6",
+            "（渠道A）claude-opus-4-6",
+            "「特惠」claude-opus-4-6",
+            "『满血』claude-opus-4-6",
+            "claude-opus-4-6（稳定版）",
+            "[线路1]【官转】claude-opus-4-6-满血版",
+        ).forEach { wrapped ->
+            assertEquals(wrapped, "claude-opus-4-6", me.rerere.ai.registry.ModelIdNormalizer.stripRelayWrappers(wrapped))
+        }
+    }
+
+    @Test
+    fun testModelIdNormalizerRegexesAreAndroidIcuSafe() {
+        // Android ART uses ICU regex, which rejects unescaped literal '}' or ']' outside character classes.
+        val regexFields = me.rerere.ai.registry.ModelIdNormalizer::class.java.declaredFields
+            .filter { it.type == Regex::class.java }
+        regexFields.forEach { field ->
+            field.isAccessible = true
+            val pattern = (field.get(me.rerere.ai.registry.ModelIdNormalizer) as Regex).pattern
+            assertFalse(
+                "Regex ${field.name} contains unescaped '}' outside quantifier: $pattern",
+                hasUnescapedClosingBraceOutsideQuantifier(pattern),
+            )
+            assertFalse(
+                "Regex ${field.name} contains unescaped ']' outside character class: $pattern",
+                hasUnescapedClosingBracketOutsideCharClass(pattern),
+            )
+        }
+    }
+
+    private fun hasUnescapedClosingBraceOutsideQuantifier(pattern: String): Boolean {
+        var inCharClass = false
+        var inQuantifier = false
+        var i = 0
+        while (i < pattern.length) {
+            val ch = pattern[i]
+            if (ch == '\\') {
+                i += 2
+                continue
+            }
+            if (!inCharClass && ch == '[') {
+                inCharClass = true
+            } else if (inCharClass && ch == ']') {
+                inCharClass = false
+            } else if (!inCharClass && ch == '{') {
+                inQuantifier = true
+            } else if (!inCharClass && ch == '}') {
+                if (!inQuantifier) return true
+                inQuantifier = false
+            }
+            i++
+        }
+        return false
+    }
+
+    private fun hasUnescapedClosingBracketOutsideCharClass(pattern: String): Boolean {
+        var inCharClass = false
+        var i = 0
+        while (i < pattern.length) {
+            val ch = pattern[i]
+            if (ch == '\\') {
+                i += 2
+                continue
+            }
+            if (!inCharClass && ch == '[') {
+                inCharClass = true
+            } else if (ch == ']') {
+                if (!inCharClass) return true
+                inCharClass = false
+            }
+            i++
+        }
+        return false
     }
 }

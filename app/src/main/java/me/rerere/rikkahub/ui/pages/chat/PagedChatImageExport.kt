@@ -22,6 +22,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.ui.components.ai.collapseOriginalStickers
 import me.rerere.rikkahub.ui.components.message.displayedChart
 import java.io.File
 import java.util.UUID
@@ -41,9 +42,11 @@ internal data class ExportTextBlock(val label: String, val text: String, val ima
 internal fun flattenExportMessages(messages: List<UIMessage>, includeReasoning: Boolean): Sequence<ExportTextBlock> = sequence {
     for ((index, message) in messages.withIndex()) {
         yield(ExportTextBlock("", "${message.role.name} ${index + 1}"))
-        for (part in message.parts) {
+        for (part in message.parts.collapseOriginalStickers(message.role)) {
             when (part) {
-                is UIMessagePart.Text -> yield(ExportTextBlock("", part.text))
+                is UIMessagePart.Text -> {
+                    if (part.text.isNotBlank()) yield(ExportTextBlock("", part.text))
+                }
                 is UIMessagePart.Image -> yield(ExportTextBlock("图片（按页尺寸采样）", "", part.url))
                 is UIMessagePart.Reasoning -> {
                     if (includeReasoning) yield(ExportTextBlock("思考", part.reasoning))

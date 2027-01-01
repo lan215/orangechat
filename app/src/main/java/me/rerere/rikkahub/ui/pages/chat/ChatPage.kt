@@ -543,10 +543,7 @@ private fun ChatPageContent(
                                     }
                                     inputState.clearInput()
                                 },
-                                onStickerSend = { imageUri ->
-                                    val sticker = UIMessagePart.Image(imageUri, metadata = if (group == null) null else
-                                        kotlinx.serialization.json.JsonObject(mapOf("group_sticker" to kotlinx.serialization.json.JsonPrimitive(true))))
-                                    val parts = listOf(sticker)
+                                onStickerSend = { parts ->
                                     if (!canSendGroup(parts, needsReply = true)) return@ChatInput
                                     if (group == null && currentChatModel == null) {
                                         toaster.show("请先选择模型", type = ToastType.Error)
@@ -649,7 +646,7 @@ private fun ChatPageContent(
                         onRegenerate = { vm.regenerateAtMessage(it) },
                         onEdit = {
                             inputState.editingMessage = it.id
-                            inputState.setContents(it.parts)
+                            inputState.setContents(it.parts, it.role)
                         },
                         onForkMessage = {
                             scope.launch {

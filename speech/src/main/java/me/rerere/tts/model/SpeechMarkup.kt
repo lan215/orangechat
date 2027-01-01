@@ -27,9 +27,18 @@ object SpeechMarkup {
         "gasps", "sniffs", "sighs", "snorts", "burps", "lip-smacking", "humming", "hissing", "emm", "sneezes",
     )
     private val interjection = Regex("\\((?:${interjections.joinToString("|")})\\)", RegexOption.IGNORE_CASE)
+    // Only recognized delivery tags. Leave ordinary bracketed prose and Markdown links intact.
+    private val elevenLabsTags = listOf(
+        "whispers", "whispering", "laughs", "laughing", "sighs", "excited", "sad",
+        "short pause", "pause", "long pause", "rushed", "slow",
+    )
     private val elevenLabsTag = Regex(
-        "\\[(?:whispers|whispering|laughs|laughing|sighs|excited|sad|short pause|pause|long pause|rushed|slow)]",
-        RegexOption.IGNORE_CASE,
+        "\\[(?:${elevenLabsTags.joinToString("|")})](?!\\()", RegexOption.IGNORE_CASE,
+    )
+    private val longestElevenTag = 1 + elevenLabsTags.maxOf { it.length }
+    private val longestInterjection = 1 + interjections.maxOf { it.length }
+    private val protectedControls = Regex(
+        "<#.*?#>|${interjection.pattern}|${elevenLabsTag.pattern}", RegexOption.IGNORE_CASE,
     )
 
     fun withoutElevenLabsTags(text: String): String = text.replace(elevenLabsTag, "")
@@ -66,19 +75,39 @@ object SpeechMarkup {
         text.substring(position).takeIf(String::isNotBlank)?.let { add(SpeechSegment(it)) }
     }
 
-    /** Keep the words, hide synthesis controls (including an unfinished streaming header). */
-    fun transcript(text: String): String = removeUnfinishedControls(text).replace(wrapper, "")
+    /** Remove MiniMax syntax only. ElevenLabs still needs its own tags at synthesis time. */
+    fun plainText(text: String): String = removeUnfinishedControls(text).replace(wrapper, "")
         .replace(pause, "")
         .replace(interjection, "")
 
-    fun hasControls(text: String): Boolean = text.contains("[[voice") || text.contains("[[/voice]]") ||
-        pause.containsMatchIn(text) || interjection.containsMatchIn(text)
+    /** Display text only. Never use this as the input to a speech provider. */
+    fun transcript(text: String, streaming: Boolean = false): String {
+        val words = withoutElevenLabsTags(plainText(text))
+        if (!streaming) return words
+        val start = words.lastIndexOf('[')
+        if (start >= 0 && words.length - start <= longestElevenTag) {
+            val tail = words.substring(start + 1)
+            if (elevenLabsTags.any { it.startsWith(tail, ignoreCase = true) }) {
+                return words.take(start)
+            }
+        }
+        if (words.endsWith('<')) return words.dropLast(1)
+        val open = words.lastIndexOf('(')
+        if (open >= 0 && words.length - open <= longestInterjection) {
+            val tail = words.substring(open + 1)
+            if (interjections.any { it.startsWith(tail, ignoreCase = true) }) return words.take(open)
+        }
+        return words
+    }
+
+    fun hasControls(text: String): Boolean =
+        ('[' in text || "<#" in text || '(' in text) && transcript(text) != text
 
     /** Preserve control tokens across Markdown/HTML stripping without exposing them to that parser. */
     fun prepare(text: String, plainTextTransform: (String) -> String): String = parse(text).joinToString("\n") { segment ->
         val tokens = mutableListOf<String>()
         val nonce = java.util.UUID.randomUUID().toString().replace("-", "")
-        val protected = segment.text.replace(Regex("<#.*?#>|${interjection.pattern}")) {
+        val protected = segment.text.replace(protectedControls) {
             tokens.add(it.value)
             "SPEECH${nonce}TOKEN${tokens.lastIndex}END"
         }
@@ -93,9 +122,6 @@ object SpeechMarkup {
             append("]]$words[[/voice]]")
         }
     }
-
-    /** Strip MiniMax-only text syntax before switching to an unverified model/provider. */
-    fun plainText(text: String): String = transcript(text)
 
     fun miniMaxText(text: String, allowInterjections: Boolean): String {
         val withoutWrappers = removeUnfinishedControls(text).replace(wrapper, "")
@@ -169,7 +195,9 @@ object SpeechMarkup {
         var i = result
         while (i < text.length) {
             if (text[i] in "，,、；;：:" && !insideMarkup(text, i)) {
-                if (text.substring(result, i).trim().length >= softMin) result = i + 1
+                // Measure the words without ElevenLabs tags, but enqueue a slice of the raw text.
+                val clause = text.substring(result, i)
+                if (withoutElevenLabsTags(clause).trim().length >= softMin) result = i + 1
             }
             i++
         }

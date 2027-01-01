@@ -207,8 +207,8 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                     item(
                         onClick = { navController.navigate(Screen.SettingSecurity) },
                         leadingContent = { Icon(HugeIcons.Shield02, null) },
-                        supportingContent = { Text("工具确认、自动批准与拦截策略") },
-                        headlineContent = { Text("安全设置") },
+                        supportingContent = { Text("工具加载策略、调用确认与拦截") },
+                        headlineContent = { Text("工具设置") },
                     )
                 }
             }
@@ -341,7 +341,7 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
 
             item("aboutSettings") {
                 val context = LocalContext.current
-                val shareText = stringResource(R.string.setting_page_share_text, ProjectLinks.HOME)
+                val shareText = stringResource(R.string.setting_page_share_text, me.rerere.rikkahub.utils.XgbUpdates.home)
                 val share = stringResource(R.string.setting_page_share)
                 val noShareApp = stringResource(R.string.setting_page_no_share_app)
                 CardGroup(

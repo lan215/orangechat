@@ -2,9 +2,11 @@ package me.rerere.rikkahub.data.listen
 
 import android.app.Application
 import android.content.Context
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
@@ -42,6 +44,97 @@ class ListenCoreTest {
         assertNull(restored.error)
     }
 
+    @Test fun lateSearchCannotRepopulateAClosedTurnAndConcurrentSnapshotsStayBounded() = runBlocking {
+        val catalog = ListenTurnCatalog("a", "one")
+        catalog.bind("grant")
+        val late = song.copy(id = "9999")
+        catalog.close()
+        assertTrue(runCatching { catalog.remember(listOf(late), "grant") }.isFailure)
+        assertNull(catalog.find(late.id))
+        assertNull(catalog.checkpoint())
+
+        val active = ListenTurnCatalog("a", "two")
+        active.bind("second")
+        val jobs = List(4) { worker ->
+            async(Dispatchers.Default) {
+                repeat(300) { index ->
+                    active.remember(listOf(song.copy(id = (worker * 300 + index).toString())), "second")
+                    val snapshot = requireNotNull(active.checkpoint())
+                    assertEquals("second", snapshot.grantVersion)
+                    assertTrue(snapshot.songIds.size in 1..100)
+                    assertEquals(snapshot.songIds.size, snapshot.songIds.toSet().size)
+                }
+            }
+        }
+        jobs.awaitAll()
+        assertEquals(100, active.checkpoint()?.songIds?.size)
+        active.bind("third")
+        assertTrue(runCatching { active.remember(listOf(late), "second") }.isFailure)
+        assertNull(active.checkpoint())
+        active.close()
+    }
+
+    @Test fun revokeAndServiceSwitchInvalidatePersistedVersionsAcrossRepositoryReloads() = fixture { repo ->
+        val context = RuntimeEnvironment.getApplication() as Context
+        val prefs = context.getSharedPreferences("gongdu_listen", Context.MODE_PRIVATE)
+        fun reload(): String? {
+            val reloaded = ListenRepository(context, OkHttpClient())
+            return try { reloaded.searchGrantVersion("chat", "a") } finally { reloaded.close() }
+        }
+        repo.saveConfiguration("https://music.example.test", "first")
+        repo.authorize("chat", "a", true)
+        val original = requireNotNull(repo.searchGrantVersion("chat", "a"))
+        assertEquals(original, reload())
+        repo.authorize("chat", "a", false)
+        assertNull(reload())
+        assertFalse(prefs.contains("search_grant_a"))
+        repo.authorize("chat", "a", true)
+        assertNotEquals(original, reload())
+        val second = requireNotNull(repo.searchGrantVersion("chat", "a"))
+        prefs.edit().putString("search_grant_stale", "previous-service").commit()
+        repo.saveConfiguration("https://other.example.test", "second")
+        assertNull(reload())
+        assertTrue(prefs.all.keys.none { it.startsWith("search_grant_") })
+        repo.authorize("chat", "a", true)
+        assertNotEquals(second, reload())
+        assertTrue(runCatching {
+            repo.enqueueForAssistant(song, "chat", "a", expectedGrantVersion = second)
+        }.isFailure)
+    }
+
+    @Test fun rapidAuthorizationEditsRemainOrderedAndLogoutClearsAllRevisions() {
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            assertEquals("/api/listen/login/logout", chain.request().url.encodedPath)
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body("""{"ok":true}""".toResponseBody()).build()
+        }.build()
+        fixture(client) { repo ->
+            val context = RuntimeEnvironment.getApplication() as Context
+            val prefs = context.getSharedPreferences("gongdu_listen", Context.MODE_PRIVATE)
+            repo.saveConfiguration("https://music.example.test", "first")
+            repo.authorize("chat", "a", true)
+            val original = requireNotNull(repo.searchGrantVersion("chat", "a"))
+            coroutineScope {
+                listOf(false, true, false, true).map { enabled ->
+                    async(start = CoroutineStart.UNDISPATCHED) { repo.authorize("chat", "a", enabled) }
+                }.awaitAll()
+            }
+            val active = requireNotNull(repo.searchGrantVersion("chat", "a"))
+            assertNotEquals(original, active)
+            assertEquals(active, prefs.getString("search_grant_a", null))
+            repo.authorize("chat", "b", true)
+            assertEquals(active, repo.searchGrantVersion("chat", "a"))
+            repo.logout()
+            assertTrue(prefs.all.keys.none { it.startsWith("search_grant_") })
+            assertTrue(repo.config.value.authorizedAssistantIds.isEmpty())
+            val reloaded = ListenRepository(context, client)
+            try {
+                assertNull(reloaded.searchGrantVersion("chat", "a"))
+                assertNull(reloaded.searchGrantVersion("chat", "b"))
+            } finally { reloaded.close() }
+        }
+    }
+
     @Test fun repeatOnlyAffectsNaturalEndAndShuffleDoesNotRepeatCurrent() {
         val queue = (0..2).map { ListenQueueItem("$it", song) }
         val state = ListenState(queue = queue, currentIndex = 1, mode = "repeat")
@@ -76,6 +169,24 @@ class ListenCoreTest {
         repo.authorize("chat-a", "assistant-a", false)
         assertTrue(runCatching { repo.playForAssistant(song, "chat-a", "assistant-a") }.isFailure)
         assertTrue(repo.state.value.queue.size >= 1)
+    }
+
+    @Test fun authorizedAssistantCannotReplaceAnotherAssistantsQueue() = fixture { repo ->
+        repo.saveConfiguration("https://music.example.test", "test-token")
+        repo.authorize("one", "a", true)
+        repo.playForAssistant(song, "one", "a")
+        repo.authorize("two", "b", true)
+        val before = repo.state.value
+        val other = song.copy(id = "456")
+        for (next in listOf(false, true)) {
+            assertTrue(runCatching { repo.enqueueForAssistant(other, "two", "b", next) }.isFailure)
+            assertEquals(before, repo.state.value)
+        }
+        assertTrue(runCatching { repo.playForAssistant(other, "two", "b") }.isFailure)
+        assertEquals(before, repo.state.value)
+        repo.enqueueForAssistant(other, "three", "a")
+        assertEquals(listOf("123", "456"), repo.state.value.queue.map { it.song.id })
+        assertEquals(before.current, repo.state.value.current)
     }
 
     @Test fun explicitUserSwitchKeepsAssistantAuthorizationAcrossChats() = fixture { repo ->
@@ -166,6 +277,36 @@ class ListenCoreTest {
                     repo.clear(); assertNull(repo.captureTurn("a", "assistant", user.id))
                 } finally { release.countDown() }
                 previous.await()
+            }
+        }
+    }
+
+    @Test fun revokingAnotherAssistantPreservesLoadingAndCurrentTurn() {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        fixture(delayedSourceClient(started, release)) { repo ->
+            repo.saveConfiguration("https://music.example.test", "test-token")
+            repo.authorize("one", "a", true)
+            repo.authorize("two", "b", true)
+            repo.playForAssistant(song, "one", "a")
+            coroutineScope {
+                val playback = async(Dispatchers.Default) { repo.toggle() }
+                try {
+                    assertTrue(started.await(5, TimeUnit.SECONDS))
+                    val user = me.rerere.ai.ui.UIMessage.user("正在听什么")
+                    val history = listOf(user)
+                    val turn = requireNotNull(repo.captureTurn("three", "a", user.id))
+                    repo.authorize("two", "b", false)
+                    assertTrue(repo.state.value.loading)
+                    assertNotEquals(history, turn.attach(history))
+                    repo.authorize("one", "a", false)
+                    assertFalse(repo.state.value.loading)
+                    assertSame(history, turn.attach(history))
+                } finally {
+                    repo.clear()
+                    release.countDown()
+                }
+                playback.await()
             }
         }
     }

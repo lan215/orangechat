@@ -4,6 +4,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class VoiceCallTranscriptTest {
+    @Test fun interruptedAssistantDoesNotLeavePartialDirectionsInTheCallLog() {
+        val log = VoiceCallTranscript()
+        log.record("u", "user", "我", "示例[s")
+        log.record("a", "assistant", "对方", "晚安[s", streaming = true)
+        log.record("b", "assistant", "对方", "再见(la", streaming = true)
+        assertEquals(listOf("示例[s", "晚安", "再见"), log.snapshot().map { it.text })
+        log.record("b", "assistant", "对方", "再见(la", streaming = false)
+        assertEquals("再见(la", log.snapshot().last().text)
+    }
+
     @Test fun streamingRevisionsKeepOneLineWithOriginalTimeAndName() {
         val log = VoiceCallTranscript()
         log.record("u1", "user", "严槿", "你好", 100)

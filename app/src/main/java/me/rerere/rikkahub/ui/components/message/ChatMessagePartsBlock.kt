@@ -74,6 +74,8 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.ChatDisplayMode
 import me.rerere.rikkahub.data.interaction.MessageReaction
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.ui.components.ai.collapseOriginalStickers
+import me.rerere.rikkahub.ui.components.ai.stickerName
 import me.rerere.rikkahub.ui.components.charts.ChatChartCard
 import me.rerere.rikkahub.ui.components.richtext.ZoomableAsyncImage
 import me.rerere.rikkahub.ui.components.ui.ChainOfThought
@@ -153,7 +155,7 @@ internal fun MessagePartsBlock(
     }
 
     // Render parts in original order (group thinking/tool as chain-of-thought)
-    val groupedParts = remember(parts) { parts.groupMessageParts() }
+    val groupedParts = remember(parts, role) { parts.collapseOriginalStickers(role).groupMessageParts() }
     val xhsGroupedImagesByTextIndex = remember(groupedParts) {
         val map = mutableMapOf<Int, List<String>>()
         val consumedIndices = mutableSetOf<Int>()
@@ -168,7 +170,9 @@ internal fun MessagePartsBlock(
                 var next = idx + 1
                 while (next < groupedParts.size) {
                     val nb = groupedParts[next]
-                    if (nb is MessagePartBlock.ContentBlock && nb.part is UIMessagePart.Image) {
+                    if (nb is MessagePartBlock.ContentBlock && nb.part is UIMessagePart.Image &&
+                        nb.part.stickerName() == null
+                    ) {
                         imgs += nb.part.url
                         consumedIndices += nb.index
                         next++
@@ -240,18 +244,16 @@ internal fun MessagePartsBlock(
                     onDoubleClick = onBubbleDoubleClick,
                     timestamp = timestamp,
                 ) {
-                    ZoomableAsyncImage(
+                    me.rerere.rikkahub.ui.components.richtext.FittedRoundedZoomableAsyncImage(
                         model = block.image.url,
                         contentDescription = null,
-                        alignment = Alignment.CenterStart,
-                        contentScale = ContentScale.Fit,
+                        shape = RoundedCornerShape(12.dp),
+                        minLongestEdge = 156.dp,
+                        maxWidth = 300.dp,
+                        maxHeight = 420.dp,
                         onLongClick = if (everyday) onBubbleLongClick else null,
                         onDoubleClick = if (everyday) onBubbleDoubleClick else null,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .widthIn(min = 160.dp, max = 300.dp)
-                            .heightIn(min = 120.dp, max = 420.dp)
-                            .testTag("single_tool_image_${block.index}"),
+                        modifier = Modifier.testTag("single_tool_image_${block.index}"),
                     )
                 }
             }
@@ -274,27 +276,28 @@ internal fun MessagePartsBlock(
                                 readOnly = listenReadOnly,
                                 attachedImages = xhsAttachedImages[block.index].orEmpty(),
                             ) { plainText ->
-                                // Filter internal archive markers only from ordinary text. A card's
-                                // excerpt or note may legitimately contain the same literal text.
+                                // Filter internal archive markers from ordinary text.
                                 val displayText = remember(plainText) {
                                     plainText.replace(Regex("\\[zip:[^\\]]+\\]", RegexOption.IGNORE_CASE), "")
                                 }
-                                ChatMessageTextBubbles(
-                                    text = displayText,
-                                    role = role,
-                                    assistant = assistant,
-                                    reactions = reactions,
-                                    reactionPresets = reactionPresets,
-                                    onReact = onReact,
-                                    onUserMessageClick = onUserMessageClick,
-                                    onClickCitation = handleClickCitation,
-                                    avatar = bubbleAvatar,
-                                    onLongClick = onBubbleLongClick,
-                                    onDoubleClick = onBubbleDoubleClick,
-                                    onQuote = onBubbleQuote,
-                                    onSegmentLongClick = onBubbleSegmentLongClick,
-                                    timestamp = timestamp,
-                                )
+                                if (displayText.isNotBlank() || plainText.isBlank()) {
+                                    ChatMessageTextBubbles(
+                                        text = displayText,
+                                        role = role,
+                                        assistant = assistant,
+                                        reactions = reactions,
+                                        reactionPresets = reactionPresets,
+                                        onReact = onReact,
+                                        onUserMessageClick = onUserMessageClick,
+                                        onClickCitation = handleClickCitation,
+                                        avatar = bubbleAvatar,
+                                        onLongClick = onBubbleLongClick,
+                                        onDoubleClick = onBubbleDoubleClick,
+                                        onQuote = onBubbleQuote,
+                                        onSegmentLongClick = onBubbleSegmentLongClick,
+                                        timestamp = timestamp,
+                                    )
+                                }
                             }
                         }
 

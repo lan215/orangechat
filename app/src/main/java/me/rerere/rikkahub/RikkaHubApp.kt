@@ -142,12 +142,16 @@ class RikkaHubApp : Application() {
 
     private fun initializeAfterRecovery() {
         this.createNotificationChannel()
+        runCatching { me.rerere.rikkahub.utils.XgbUpdateWorker.schedule(this) }
+            .onFailure { Log.w(TAG, "无法安排更新检查", it) }
 
         // delete temp files
         deleteTempFiles()
 
         // sync upload files to DB
         syncManagedFiles()
+        // Ensure ImageHub background auto-namer listener is attached before any shared publish.
+        get<me.rerere.rikkahub.plugin.imagehub.ImageHubAutoNamer>()
         get<me.rerere.rikkahub.data.model.ModelCapabilitySync>().start(get<AppScope>())
         get<AppScope>().launch {
             startupRecovery?.awaitReady()

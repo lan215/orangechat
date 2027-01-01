@@ -8,7 +8,7 @@ import java.time.ZoneId
 
 class ProactivePolicyTest {
     private val zone = ZoneId.of("Asia/Shanghai")
-    private val setting = ProactiveMessageSetting()
+    private val setting = ProactiveMessageSetting(toolsOnEveryWakeup = false)
     private fun time(value: String) = Instant.parse(value).toEpochMilli()
 
     @Test fun `overnight active range includes midnight but excludes end`() {
@@ -47,17 +47,48 @@ class ProactivePolicyTest {
         assertTrue(useFullProactiveTools(setting.copy(fullToolChancePercent = 100), 99))
     }
 
-    @Test fun `default migration does not enable timeline access`() {
-        val old = kotlinx.serialization.json.Json.decodeFromString<ProactiveMessageSetting>("{\"enabled\":true}")
-        assertFalse(old.includeAppTimeline)
-        assertFalse(old.allowProactiveAppUsage)
-        assertEquals(20, old.fullToolChancePercent)
+    @Test fun `default settings preserve tool frequency and keep timeline opt-in`() {
+        val decoded = kotlinx.serialization.json.Json.decodeFromString<ProactiveMessageSetting>("{\"enabled\":true}")
+        assertFalse(decoded.includeAppTimeline)
+        assertFalse(decoded.allowProactiveAppUsage)
+        assertEquals(20, decoded.fullToolChancePercent)
+        assertFalse(decoded.toolsOnEveryWakeup)
+        assertFalse(decoded.allowSilentActivity)
+        assertTrue(useFullProactiveTools(decoded.copy(toolsOnEveryWakeup = true), 99))
+        assertFalse(useFullProactiveTools(decoded.copy(toolsOnEveryWakeup = false), 99))
+        assertEquals(40, decoded.globalPolicy.dailyModelTurnLimit)
+        assertNull(decoded.backgroundMcpServerId)
     }
 
-    @Test fun `background execution cannot bypass configured approval`() {
-        assertFalse(canExecuteProactiveTool(needsApproval = true, forceConfirm = false, autoApprove = false))
-        assertFalse(canExecuteProactiveTool(needsApproval = false, forceConfirm = true, autoApprove = false))
-        assertTrue(canExecuteProactiveTool(needsApproval = false, forceConfirm = false, autoApprove = false))
-        assertTrue(canExecuteProactiveTool(needsApproval = true, forceConfirm = true, autoApprove = true))
+    @Test fun `legacy settings preserve budget and frequency`() {
+        val legacyJson = """{"enabled":true,"toolsOnEveryWakeup":false,"globalPolicy":{"dailyModelTurnLimit":40}}"""
+        val decoded = kotlinx.serialization.json.Json.decodeFromString<ProactiveMessageSetting>(legacyJson)
+        val migrated = me.rerere.rikkahub.data.datastore.migrateLegacyProactiveMessageSetting(legacyJson, decoded)
+        assertFalse(migrated.toolsOnEveryWakeup)
+        assertEquals(40, migrated.globalPolicy.dailyModelTurnLimit)
+        assertEquals(2, migrated.toolPolicyVersion)
+
+        // Once migrated to toolPolicyVersion=2, an explicit user opt-out stays respected.
+        val v2Json = """{"enabled":true,"toolsOnEveryWakeup":false,"toolPolicyVersion":2,"globalPolicy":{"dailyModelTurnLimit":40}}"""
+        val v2Decoded = kotlinx.serialization.json.Json.decodeFromString<ProactiveMessageSetting>(v2Json)
+        val v2Result = me.rerere.rikkahub.data.datastore.migrateLegacyProactiveMessageSetting(v2Json, v2Decoded)
+        assertFalse(v2Result.toolsOnEveryWakeup)
+        assertEquals(40, v2Result.globalPolicy.dailyModelTurnLimit)
+    }
+
+    @Test fun `background tools preserve approval and foreground boundaries`() {
+        for (blocked in listOf("ask_user", "request_voice_call", "verify_fingerprint", "tap", "take_screenshot",
+            "ssh_exec", "app_lock", "read_sms", "set_torch", "camera_capture", "share")) {
+            assertFalse(blocked, canExecuteProactiveTool(blocked))
+        }
+        for (blocked in listOf("generate_image", "text_to_speech", "mcp_0123456789abcdef_share", "plg_0123456789abcdef_tap")) {
+            assertFalse(blocked, canExecuteProactiveTool(blocked))
+        }
+        assertFalse(backgroundApprovalAllows(true, false, false))
+        assertFalse(backgroundApprovalAllows(false, true, false))
+        assertTrue(backgroundApprovalAllows(false, false, false))
+        for (allowed in listOf("get_app_usage", "memory_tool", "local_moments_list", "schedule_proactive_wakeup", "activity_history")) {
+            assertTrue(allowed, canExecuteProactiveTool(allowed))
+        }
     }
 }

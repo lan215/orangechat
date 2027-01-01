@@ -34,7 +34,9 @@ import me.rerere.ai.provider.ImageGenerationParams
 import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.ui.ImageAspectRatio
 import me.rerere.ai.ui.ImageGenerationQuality
+import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.plugin.provider.BranchHubChatImageResolver
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.event.AppEvent
 import me.rerere.rikkahub.data.event.AppEventBus
@@ -49,11 +51,14 @@ import java.security.MessageDigest
 import me.rerere.rikkahub.service.VoiceCallService
 import me.rerere.rikkahub.utils.readClipboardText
 import me.rerere.rikkahub.utils.writeClipboardText
+import me.rerere.rikkahub.data.datastore.getEnabledAiSwitchVoices
 import me.rerere.rikkahub.data.datastore.getSelectedTTSProvider
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.FilesManager
+import me.rerere.rikkahub.data.files.GENERATED_IMAGE_EXTENSIONS
+import me.rerere.ai.util.GifContactSheet
 import me.rerere.rikkahub.data.files.SafeFileResolver
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -285,6 +290,17 @@ internal fun parseToolStringListArg(element: JsonElement?): List<String> = when 
     else -> emptyList()
 }
 
+internal fun requireUsableImageReferences(
+    resolved: Collection<*>,
+    attachments: Collection<String>,
+    hubIds: Collection<String>,
+    roles: Collection<String>,
+) {
+    require(resolved.isNotEmpty() || (attachments.isEmpty() && hubIds.isEmpty() && roles.isEmpty())) {
+        "指定的参考图均不可用，未发起生图请求。请重新选择有效的参考图。"
+    }
+}
+
 class LocalTools(
     private val context: Context,
     private val eventBus: AppEventBus,
@@ -297,7 +313,19 @@ class LocalTools(
     private val pluginManager: me.rerere.rikkahub.plugin.manager.PluginManager,
     private val imageHubService: ImageHubService? = null,
 ) {
-    fun imageHubBrowserTool(): Tool? = imageHubService?.let { PluginHubImages(it).hostBrowserTool() }
+    fun imageHubBrowserTool(
+        conversationId: String? = null,
+        recentMessages: List<UIMessage> = emptyList(),
+        turnImageScope: TurnImageScope? = null,
+    ): Tool? = imageHubService?.let { service ->
+        val resolver = BranchHubChatImageResolver(
+            chatImages = PluginChatImages(context),
+            conversationId = conversationId,
+            messages = recentMessages,
+            turnImageScope = turnImageScope,
+        )
+        PluginHubImages(service).hostBrowserTool(chatImageResolver = resolver)
+    }
     /**
      * Host-side plugin manager for native tool factories assembled by ChatService itself
      * (for example `moments_chat_draft`). Reusing this instance keeps one plugin registry and
@@ -365,7 +393,7 @@ class LocalTools(
                 if (prompt.isBlank()) {
                     listOf(UIMessagePart.Text("Image prompt is empty"))
                 } else {
-                    val tempHubFiles = mutableListOf<File>()
+                    val temporaryRefs = mutableListOf<File>()
                     try {
                         runCatching {
                     val settings = settingsStore.settingsFlow.first()
@@ -398,6 +426,7 @@ class LocalTools(
                         conversationId = conversationId,
                         conversation = conversation,
                         turnImageScope = turnImageScope,
+                        tempFilesOut = temporaryRefs,
                     )
 
                     val requestedHubIds = parseToolStringListArg(
@@ -405,12 +434,13 @@ class LocalTools(
                     ).take(4)
                     val (hubRefFiles, unresolvedHubIds) = resolveHubReferenceImageFiles(
                         requestedIds = requestedHubIds,
-                        tempFilesOut = tempHubFiles,
+                        tempFilesOut = temporaryRefs,
                     )
 
                     val combinedRefFiles = (faceLock.allImageFiles + chatRefFiles + hubRefFiles)
                         .distinctBy { runCatching { it.canonicalPath }.getOrDefault(it.absolutePath) }
                         .take(8)
+                    requireUsableImageReferences(combinedRefFiles, requestedAttachmentIds, requestedHubIds, requestedFaceLockRoles)
                     val extraRefCount = (combinedRefFiles.size - faceLock.allImageFiles.size).coerceAtLeast(0)
                     val effectivePrompt = ImageFaceLockPrompt.buildFaceLockPrompt(
                         userPrompt = prompt,
@@ -525,7 +555,7 @@ class LocalTools(
                     )
                         }
                     } finally {
-                        tempHubFiles.forEach { file -> runCatching { file.delete() } }
+                        temporaryRefs.forEach { file -> runCatching { file.delete() } }
                     }
                 }
             },
@@ -538,12 +568,12 @@ class LocalTools(
     ): Pair<List<File>, List<String>> {
         if (requestedIds.isEmpty()) return emptyList<File>() to emptyList()
         val service = imageHubService ?: return emptyList<File>() to requestedIds
-        val dir = File(context.cacheDir, "imggen_hub_refs").apply { mkdirs() }
         val resolved = mutableListOf<File>()
         val unresolved = mutableListOf<String>()
         for (id in requestedIds) {
             val item = runCatching {
-                service.resolveOriginal(hubImageId = id, callerPluginId = null)
+                val resolvedId = service.resolveSharedByIdOrCode(id)?.id ?: id
+                service.resolveOriginal(hubImageId = resolvedId, callerPluginId = null)
             }.onFailure { err ->
                 if (err is CancellationException) throw err
             }.getOrNull()
@@ -551,25 +581,34 @@ class LocalTools(
                 unresolved.add(id)
                 continue
             }
-            val ext = when (item.mimeType.lowercase()) {
-                "image/jpeg", "image/jpg" -> "jpg"
-                "image/webp" -> "webp"
-                else -> "png"
-            }
-            val tempFile = File(dir, "hub_ref_${Uuid.random()}.$ext")
-            val wrote = runCatching {
-                tempFile.writeBytes(item.bytes)
-                tempFile.isFile && tempFile.length() > 0L
-            }.getOrDefault(false)
-            if (wrote) {
-                tempFilesOut.add(tempFile)
-                resolved.add(tempFile)
-            } else {
-                runCatching { tempFile.delete() }
-                unresolved.add(id)
-            }
+            val file = writeImageReference(item.mimeType, tempFilesOut) { item.bytes }
+            if (file != null) resolved.add(file) else unresolved.add(id)
         }
         return resolved to unresolved
+    }
+
+    // Editing accepts still images. Use the same PNG for GIFs from the hub and the current chat.
+    private fun writeImageReference(mime: String, temporary: MutableList<File>, read: () -> ByteArray): File? {
+        val ext = when (mime.lowercase()) {
+            "image/jpeg", "image/jpg" -> "jpg"
+            "image/webp" -> "webp"
+            "image/gif", "image/png" -> "png"
+            else -> return null
+        }
+        return try {
+            val bytes = read()
+            val content = if (mime.equals("image/gif", true)) GifContactSheet.render(bytes).png else bytes
+            if (content.isEmpty()) return null
+            val dir = File(context.cacheDir, "imggen_hub_refs").apply { mkdirs() }
+            val file = File.createTempFile("ref_", ".$ext", dir)
+            temporary.add(file)
+            file.writeBytes(content)
+            file
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun resolveChatReferenceImageFiles(
@@ -577,12 +616,12 @@ class LocalTools(
         conversationId: Uuid?,
         conversation: Conversation?,
         turnImageScope: TurnImageScope?,
+        tempFilesOut: MutableList<File>,
     ): Pair<List<File>, List<String>> {
         if (requestedIds.isEmpty()) return emptyList<File>() to emptyList()
         val allowedRoots = listOf("images", "upload").mapNotNull {
             runCatching { File(context.filesDir, it).canonicalFile }.getOrNull()
         }
-        val supportedExtensions = setOf("png", "jpg", "jpeg", "webp")
         val galleryById = if (conversationId != null && conversation != null) {
             PluginChatImages(context)
                 .gallerySources(conversation.currentMessages, conversationId.toString())
@@ -599,13 +638,15 @@ class LocalTools(
             val valid = canonical != null &&
                 canonical.isFile &&
                 canonical.length() > 0L &&
-                canonical.extension.lowercase() in supportedExtensions &&
+                canonical.extension.lowercase() in GENERATED_IMAGE_EXTENSIONS &&
                 allowedRoots.any { root -> canonical.path.startsWith(root.path + File.separator) }
-            if (valid) {
-                resolved.add(requireNotNull(canonical))
-            } else {
-                unresolved.add(id)
+            val reference = when {
+                !valid -> null
+                !canonical.extension.equals("gif", true) -> canonical
+                canonical.length() > GifContactSheet.MAX_INPUT_BYTES -> null
+                else -> writeImageReference("image/gif", tempFilesOut) { canonical.readBytes() }
             }
+            if (reference != null) resolved.add(reference) else unresolved.add(id)
         }
         return resolved to unresolved
     }
@@ -803,6 +844,7 @@ class LocalTools(
         get() = speechMessageTool(
             selectedProvider = { settingsStore.settingsFlow.value.getSelectedTTSProvider() },
             generate = savedSpeechGenerator::generate,
+            switchableVoices = { settingsStore.settingsFlow.value.getEnabledAiSwitchVoices() },
         )
 
     val askUserTool by lazy {

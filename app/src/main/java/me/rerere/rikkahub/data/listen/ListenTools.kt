@@ -1,30 +1,116 @@
 package me.rerere.rikkahub.data.listen
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 import me.rerere.ai.core.InputSchema
+import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.Tool
+import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.ai.executionCheckpointState
+import me.rerere.rikkahub.data.ai.normalizedGenerationToolInput
 import me.rerere.rikkahub.data.ai.tools.ToolInvocationContext
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import org.koin.core.context.GlobalContext
 import kotlin.uuid.Uuid
 
-fun listenTools(context: ToolInvocationContext): List<Tool> {
+/** Only references to successful search receipts are needed across an approval pause. */
+@Serializable
+data class ListenSearchCheckpoint(val grantVersion: String, val songIds: List<String>)
+
+private val receiptJson = Json { ignoreUnknownKeys = true }
+private val songIdPattern = Regex("[0-9]{1,32}")
+
+/** Owned by one foreground reply or one proactive run, including freshly rebuilt tool closures. */
+class ListenTurnCatalog(internal val assistantId: String, internal val conversationId: String) : AutoCloseable {
+    private val lock = Any()
+    private val songs = linkedMapOf<String, ListenSong>()
+    private var revision: String? = null
+    private var closed = false
+
+    // Diagnostic logs may outlive the generation and retain old tool closures.
+    override fun close() = synchronized(lock) {
+        songs.clear()
+        revision = null
+        closed = true
+    }
+
+    internal fun bind(grantVersion: String?) = synchronized(lock) {
+        check(!closed) { "本轮一起听已结束" }
+        if (revision != grantVersion) songs.clear()
+        revision = grantVersion
+    }
+
+    internal fun remember(results: List<ListenSong>, grantVersion: String) = synchronized(lock) {
+        check(!closed && revision == grantVersion) { "本轮一起听已结束或授权已改变" }
+        results.forEach { songs[it.id] = it }
+        while (songs.size > 100) songs.remove(songs.keys.first())
+    }
+
+    // Repository first, then catalog. Only short in-memory operations run under either lock.
+    internal fun refreshGrant(
+        repository: ListenRepository, expected: String? = null, results: List<ListenSong> = emptyList(),
+    ): String? = synchronized(repository) {
+        val current = repository.searchGrantVersion(conversationId, assistantId)
+        bind(current)
+        if (current != null && expected == current && results.isNotEmpty()) remember(results, current)
+        current
+    }
+
+    internal fun find(id: String): ListenSong? = synchronized(lock) { songs[id] }
+
+    internal fun checkpoint(): ListenSearchCheckpoint? = synchronized(lock) {
+        revision?.takeIf { songs.isNotEmpty() }?.let { ListenSearchCheckpoint(it, songs.keys.toList()) }
+    }
+
+    internal fun restore(checkpoint: ListenSearchCheckpoint, messages: List<UIMessage>) {
+        // Never hold the catalog lock while consulting the repository or decoding a receipt.
+        val repository = GlobalContext.getOrNull()?.getOrNull<ListenRepository>() ?: return
+        val grant = refreshGrant(repository) ?: return
+        if (grant != checkpoint.grantVersion) return
+        val ids = checkpoint.songIds.takeLast(100).toSet()
+        val restored = linkedMapOf<String, ListenSong>()
+        // Recover metadata only from actual completed music searches since the last user message.
+        val receipts = messages.takeLastWhile { it.role != MessageRole.USER }
+        for (message in receipts) {
+            if (message.role != MessageRole.ASSISTANT) continue
+            for (tool in message.getTools()) {
+                if (tool.toolName != "music_tool" || tool.executionCheckpointState != "completed") continue
+                val results = runCatching {
+                    val input = receiptJson.parseToJsonElement(tool.input.normalizedGenerationToolInput())
+                    val action = input.jsonObject["action"]?.jsonPrimitive?.content
+                    if (action != "search") return@runCatching emptyList<ListenSong>()
+                    val text = (tool.output.single() as UIMessagePart.Text).text
+                    receiptJson.decodeFromJsonElement<List<ListenSong>>(receiptJson.parseToJsonElement(text).jsonObject.getValue("songs"))
+                }.getOrNull() ?: continue
+                results.filter { it.id in ids && it.id.matches(songIdPattern) && it.title.isNotBlank() }
+                    .associateByTo(restored) { it.id }
+            }
+        }
+        refreshGrant(repository, grant, restored.values.toList())
+    }
+}
+
+fun listenTools(context: ToolInvocationContext, turnCatalog: ListenTurnCatalog? = null): List<Tool> {
     if (context.isHeadless) return emptyList()
     val conversationId = context.callerConversationId ?: return emptyList()
     val assistantId = context.callerAssistantId ?: return emptyList()
     val repository = GlobalContext.getOrNull()?.getOrNull<ListenRepository>() ?: return emptyList()
-    if (!repository.isAuthorized(conversationId, assistantId)) return emptyList()
-    // Only songs actually returned by this tool or present in the real queue may be played.
-    val catalog = linkedMapOf<String, ListenSong>()
-    suspend fun checkAccess() {
-        check(repository.isAuthorized(conversationId, assistantId)) { "当前聊天的陪听授权已关闭" }
+    val catalog = turnCatalog ?: ListenTurnCatalog(assistantId, conversationId)
+    if (catalog.conversationId != conversationId || catalog.assistantId != assistantId) return emptyList()
+    val grant = catalog.refreshGrant(repository) ?: return emptyList()
+    fun checkGrant(results: List<ListenSong> = emptyList()) {
+        val current = catalog.refreshGrant(repository, grant, results)
+        check(current == grant) { "当前聊天的陪听授权已关闭或改变" }
+    }
+    suspend fun checkAccess(results: List<ListenSong> = emptyList()) {
+        checkGrant()
         val conversation = GlobalContext.get().get<ConversationRepository>()
             .getConversationById(Uuid.parse(conversationId))
         check(conversation?.assistantId?.toString() == assistantId) { "当前聊天或助手已改变" }
         // Reading the conversation suspends; revocation can happen while Room is responding.
-        check(repository.isAuthorized(conversationId, assistantId)) { "当前聊天的陪听授权已关闭" }
+        checkGrant(results)
     }
     return listOf(Tool(
         name = "music_tool",
@@ -63,9 +149,7 @@ fun listenTools(context: ToolInvocationContext): List<Tool> {
                         val query = string("query").trim()
                         require(query.length in 1..200) { "query须为1至200字" }
                         val songs = repository.search(query).take(10)
-                        checkAccess()
-                        catalog.putAll(songs.associateBy { it.id })
-                        while (catalog.size > 100) catalog.remove(catalog.keys.first())
+                        checkAccess(songs)
                         buildJsonObject { put("songs", buildJsonArray { songs.forEach { add(songJson(it)) } }) }.toString()
                     }
                     "queue" -> buildJsonObject {
@@ -97,7 +181,7 @@ fun listenTools(context: ToolInvocationContext): List<Tool> {
                     }
                     "share", "play_now", "play_next", "queue_add" -> {
                         val id = string("song_id")
-                        val song = catalog[id] ?: repository.state.value.takeIf {
+                        val song = catalog.find(id) ?: repository.state.value.takeIf {
                             it.conversationId == conversationId || it.ownerAssistantId == assistantId
                         }?.queue?.firstOrNull { it.song.id == id }?.song
                             ?: error("请先搜索歌曲并使用真实返回的ID")
@@ -109,9 +193,11 @@ fun listenTools(context: ToolInvocationContext): List<Tool> {
                         }
                         checkAccess()
                         when (action) {
-                            "play_now" -> repository.playForAssistant(song, conversationId, assistantId, message)
-                            "play_next" -> repository.enqueueForAssistant(song, conversationId, assistantId, next = true, message = message)
-                            "queue_add" -> repository.enqueueForAssistant(song, conversationId, assistantId, message = message)
+                            "play_now" -> repository.playForAssistant(song, conversationId, assistantId, message, expectedGrantVersion = grant)
+                            "play_next", "queue_add" -> repository.enqueueForAssistant(
+                                song, conversationId, assistantId, next = action == "play_next", message = message,
+                                expectedGrantVersion = grant,
+                            )
                         }
                         checkAccess()
                         if (action == "share" || action == "play_now") {

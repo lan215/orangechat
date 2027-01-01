@@ -89,17 +89,7 @@ internal fun buildPagedReadSelection(
 ): ReadParagraphSelection {
     val tappedSource = chapter.paragraphs[tappedFragment.paragraph]
     val textFragments = visibleFragments.filterNot { it.image }
-    if (textFragments.size <= 1) {
-        return ReadParagraphSelection(
-            bookId = bookId,
-            chapter = chapterIndex,
-            paragraph = tappedFragment.paragraph,
-            chapterTitle = chapter.title,
-            text = tappedSource,
-            start = from,
-            end = to,
-        )
-    }
+    // Even a single fragment may start in the middle of a paragraph.
     val combined = StringBuilder()
     val segments = mutableListOf<ReadSelectionSegment>()
     var initialStart = 0

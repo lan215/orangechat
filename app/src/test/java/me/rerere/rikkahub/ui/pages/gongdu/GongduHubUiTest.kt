@@ -403,9 +403,15 @@ class GongduHubUiTest {
         compose.onNodeWithText("好喜欢这篇").assertIsDisplayed()
         compose.onNodeWithText("小雨 赞了你").assertDoesNotExist()
         compose.onNodeWithText("阿木").assertIsDisplayed()
+        // This fixture stacks the feed, inbox and settings in one phone viewport.
+        val settings = compose.onNode(hasScrollToIndexAction())
+        settings.performScrollToNode(hasText("高级设置"))
         compose.onNodeWithText("高级设置").assertIsDisplayed()
         // Configured services keep address/token folded away.
         compose.onNodeWithText("服务地址").assertDoesNotExist()
         snapshot(if (dark) "room-dark" else "room-light")
+        compose.onNodeWithText("高级设置").performClick()
+        settings.performScrollToNode(hasText("服务地址"))
+        compose.onNodeWithText("服务地址").assertIsDisplayed()
     }
 }

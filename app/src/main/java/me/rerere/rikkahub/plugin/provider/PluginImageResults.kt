@@ -90,40 +90,23 @@ class PluginImageResults internal constructor(
                     return chunk.toByteArray(Charsets.ISO_8859_1).inputStream()
                 }
             }
-            var bytes = android.util.Base64InputStream(java.io.SequenceInputStream(chunks), Base64.DEFAULT)
+            val bytes = android.util.Base64InputStream(java.io.SequenceInputStream(chunks), Base64.DEFAULT)
                 .use { it.readBytes() }
             require(bytes.isNotEmpty() && bytes.size <= 12000000)
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
             require(bounds.outWidth in 1..8192 && bounds.outHeight in 1..8192)
             require(bounds.outWidth.toLong() * bounds.outHeight <= 16777216)
-            var finalMime = bounds.outMimeType
-            var finalWidth = bounds.outWidth
-            var finalHeight = bounds.outHeight
-            val extension = when (bounds.outMimeType) {
+            val mime = requireNotNull(bounds.outMimeType)
+            val extension = when (mime) {
                 "image/png" -> "png"
                 "image/jpeg" -> "jpg"
                 "image/webp" -> "webp"
                 "image/gif" -> {
-                    // Models only see one still; send sampled frames as a single PNG sheet.
-                    val sheet = GifContactSheet.render(bytes)
-                    bytes = sheet.png
-                    val sheetBounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, sheetBounds)
-                    finalMime = "image/png"
-                    if (sheetBounds.outWidth > 0 && sheetBounds.outHeight > 0) {
-                        finalWidth = sheetBounds.outWidth
-                        finalHeight = sheetBounds.outHeight
-                    }
-                    clean["image_frames_note"] = JsonPrimitive(
-                        if (sheet.frames > 1) {
-                            "Animated GIF (${sheet.durationMs} ms). The attached image shows ${sheet.frames} " +
-                                "frames sampled evenly in time order, left to right, top to bottom."
-                        } else {
-                            "Single-frame GIF, converted to a still image."
-                        }
-                    )
-                    "png"
+                    GifContactSheet.validateHeader(bytes)
+                    // Preserve the original animated GIF on disk so chat UI plays live animation;
+                    // FileEncoder handles direct GIF pass-through vs contact-sheet encoding per model.
+                    "gif"
                 }
                 else -> error("Unsupported image format")
             }
@@ -139,9 +122,9 @@ class PluginImageResults internal constructor(
                 assetKey = key,
                 file = file,
                 uri = uri,
-                mime = finalMime ?: "image/png",
-                width = finalWidth,
-                height = finalHeight,
+                mime = mime,
+                width = bounds.outWidth,
+                height = bounds.outHeight,
                 byteSize = bytes.size.toLong(),
                 sha256 = sha256,
                 toolName = toolName,
@@ -167,7 +150,9 @@ class PluginImageResults internal constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                // Keep paid generation result intact when optional provenance tracking fails.
+                clean["image_archive_error"] = JsonPrimitive(
+                    "Image attached, but registration in the image library failed. Do not generate again."
+                )
             }
         }
         ConversionOutcome(

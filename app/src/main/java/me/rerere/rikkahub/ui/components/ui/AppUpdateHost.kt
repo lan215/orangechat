@@ -20,7 +20,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
-import me.rerere.rikkahub.utils.ProjectLinks
+import me.rerere.rikkahub.utils.XgbUpdates
+import me.rerere.rikkahub.utils.XgbUpdateWorker
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import me.rerere.rikkahub.utils.UpdateChecker
 import me.rerere.rikkahub.utils.UpdateDownloadState
 import me.rerere.rikkahub.utils.openUrl
@@ -33,15 +37,27 @@ fun AppUpdateHost(checker: UpdateChecker = koinInject()) {
     val context = LocalContext.current
     val info by checker.prompt.collectAsStateWithLifecycle()
     val download by checker.downloadState.collectAsStateWithLifecycle()
-    LaunchedEffect(checker) { checker.checkUpdate().collect {} }
+    val owner = LocalLifecycleOwner.current
+    LaunchedEffect(checker, owner) {
+        if (XgbUpdates.enabled) {
+            owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { checker.checkUpdate().collect {} }
+        } else checker.checkUpdate().collect {}
+    }
     val current = info ?: return
+    LaunchedEffect(current.xgbCode, owner) {
+        current.xgbCode?.let { code ->
+            owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { XgbUpdateWorker.markSeen(context, code) }
+        }
+    }
     val currentDownload = updateDownloadForPrompt(current, download)
     AlertDialog(
         onDismissRequest = checker::dismissPrompt,
         title = { Text("发现新版本 ${current.version}") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                MarkdownBlock(
+                if (XgbUpdates.enabled) {
+                    Text(current.changelog, modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp).verticalScroll(rememberScrollState()), style = MaterialTheme.typography.bodyMedium)
+                } else MarkdownBlock(
                     content = current.changelog,
                     modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp).verticalScroll(rememberScrollState()),
                     style = MaterialTheme.typography.bodyMedium,
@@ -74,12 +90,12 @@ fun AppUpdateHost(checker: UpdateChecker = koinInject()) {
                         Button(
                             onClick = { checker.downloadUpdate(context, item) },
                             modifier = Modifier.fillMaxWidth(),
-                        ) { Text("加速下载更新 · ${item.size}") }
-                        TextButton(onClick = { checker.downloadUpdate(context, item, preferDirect = true) }) {
+                        ) { Text(if (XgbUpdates.enabled) "下载更新 · ${item.size}" else "加速下载更新 · ${item.size}") }
+                        if (!XgbUpdates.enabled) TextButton(onClick = { checker.downloadUpdate(context, item, preferDirect = true) }) {
                             Text("改用 GitHub 直连")
                         }
                     }
-                    Text("加速下载经过第三方镜像，安装包仍会校验摘要和原签名。",
+                    Text(if (XgbUpdates.enabled) "下载后会核对文件、版本和签名。" else "加速下载经过第三方镜像，安装包仍会校验摘要和原签名。",
                         style = MaterialTheme.typography.bodySmall)
                 }
             }
@@ -89,7 +105,7 @@ fun AppUpdateHost(checker: UpdateChecker = koinInject()) {
             if (ready != null) {
                 TextButton(onClick = { checker.installDownloadedUpdate(context, ready) }) { Text("安装更新") }
             } else {
-                TextButton(onClick = { context.openUrl(ProjectLinks.RELEASES) }) { Text("版本发布页") }
+                TextButton(onClick = { context.openUrl(XgbUpdates.releases) }) { Text("版本发布页") }
             }
         },
         dismissButton = { TextButton(onClick = checker::dismissPrompt) { Text("稍后") } },

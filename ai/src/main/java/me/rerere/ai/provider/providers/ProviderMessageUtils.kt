@@ -6,7 +6,31 @@
 
 package me.rerere.ai.provider.providers
 
+import me.rerere.ai.core.MessageRole
+import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+
+/**
+ * 合并连续相邻的 ASSISTANT 消息（例如正常回复后紧跟一条带工具卡片的主动消息）。
+ * 这样在 Gemini / Claude 等严格要求角色交替的协议中，后续的 tool_use / functionCall
+ * 仍紧跟在前一条 user 或 tool_result 之后，不会因连续两轮 assistant 触发 400。
+ */
+internal fun mergeConsecutiveAssistantMessages(messages: List<UIMessage>): List<UIMessage> {
+    if (messages.size < 2) return messages
+    val result = mutableListOf<UIMessage>()
+    for (message in messages) {
+        val prev = result.lastOrNull()
+        if (prev != null && prev.role == MessageRole.ASSISTANT && message.role == MessageRole.ASSISTANT) {
+            result[result.lastIndex] = prev.copy(
+                parts = prev.parts + message.parts,
+                annotations = (prev.annotations + message.annotations).distinct(),
+            )
+        } else {
+            result.add(message)
+        }
+    }
+    return result
+}
 
 /**
  * 消息 parts 按工具边界分组的结果

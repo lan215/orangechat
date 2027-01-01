@@ -85,7 +85,7 @@ internal suspend fun generateSavedSpeech(
         )
         val response = synthesize(chunk.copy(style = merged))
         check(response.audioData.isNotEmpty()) { "语音服务返回了空音频" }
-        result += persist(response, SpeechMarkup.withoutElevenLabsTags(SpeechMarkup.transcript(chunk.text)))
+        result += persist(response, SpeechMarkup.transcript(chunk.text))
     } } catch (e: CancellationException) { throw e }
     catch (e: Exception) { throw SavedSpeechFailure(result.toList(), e) }
     return result

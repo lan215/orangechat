@@ -50,6 +50,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.jsonObject
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.DisplayMaterialMode
 import me.rerere.rikkahub.data.datastore.DisplaySetting
@@ -71,10 +74,66 @@ import me.rerere.rikkahub.ui.theme.PresetThemes
 import me.rerere.rikkahub.utils.plus
 import org.koin.androidx.compose.koinViewModel
 import kotlin.math.roundToInt
+import kotlin.uuid.Uuid
 
 private val customThemeJson = Json {
-    ignoreUnknownKeys = true
     prettyPrint = true
+}
+
+private fun importCustomPalette(text: String): CustomTheme? = try {
+    val fields = customThemeJson.parseToJsonElement(text).jsonObject
+    require(fields.keys.any { it != "packageTokens" })
+    require(fields["packageTokens"] == null || fields["packageTokens"] == JsonNull)
+    customThemeJson.decodeFromJsonElement<CustomTheme>(fields).copy(id = Uuid.random().toString())
+} catch (_: IllegalArgumentException) {
+    null
+}
+
+@Composable
+internal fun CustomThemeImportButton(onImport: (CustomTheme) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    TextButton(onClick = { open = true }) { Text("导入 JSON") }
+    if (!open) return
+    var json by remember { mutableStateOf("") }
+    var invalid by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = { open = false },
+        title = { Text("导入自定义配色") },
+        text = {
+            OutlinedTextField(
+                value = json,
+                onValueChange = {
+                    json = it
+                    invalid = false
+                },
+                label = { Text("配色 JSON") },
+                minLines = 3,
+                maxLines = 8,
+                isError = invalid,
+                supportingText = {
+                    if (invalid) Text("请粘贴导出的自定义配色 JSON")
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = {
+            TextButton(
+                enabled = json.isNotBlank(),
+                onClick = {
+                    val theme = importCustomPalette(json)
+                    if (theme == null) {
+                        invalid = true
+                    } else {
+                        onImport(theme)
+                        open = false
+                    }
+                },
+            ) { Text("导入") }
+        },
+        dismissButton = {
+            TextButton(onClick = { open = false }) { Text("取消") }
+        },
+    )
 }
 
 @Composable
@@ -213,8 +272,11 @@ fun SettingDisplayThemePage(vm: SettingVM = koinViewModel()) {
                     item(
                         headlineContent = { Text("我的自定义配色") },
                         trailingContent = {
-                            TextButton(onClick = { editingTheme = CustomTheme(name = "新配色") }) {
-                                Text("新建")
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                CustomThemeImportButton(onImport = vm::addCustomTheme)
+                                TextButton(onClick = { editingTheme = CustomTheme(name = "新配色") }) {
+                                    Text("新建")
+                                }
                             }
                         },
                     )

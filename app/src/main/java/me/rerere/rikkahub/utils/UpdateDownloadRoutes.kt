@@ -10,6 +10,7 @@ internal data class UpdateDownloadRoute(
 
 /** Alternate transports never change the release asset or relax its source validation. */
 internal fun updateDownloadRoutes(download: UpdateDownload): List<UpdateDownloadRoute> {
+    if (XgbUpdates.matches(download)) return listOf(UpdateDownloadRoute("direct", "GitHub 直连", download.url))
     if (!isTrustedProjectDownload(download.url, download.name)) return emptyList()
     val direct = UpdateDownloadRoute("direct", "GitHub直连", download.url)
     // A third-party transport is allowed only when official metadata pins the exact file.

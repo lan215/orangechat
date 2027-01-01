@@ -427,6 +427,24 @@ class ReadRepositoryTest {
         assertEquals(3L, repo.assistantListAnnotations(null, "chat", "ai", 0, 10).getValue("total").jsonPrimitive.long)
     }
 
+    @Test fun removingHighlightsPreservesNotesAndRepliesAddedAfterSelection() = fixture { repo, _ ->
+        repo.importParsed(book)
+        repo.openBook(book.id, "chat", "ai")
+        val first = repo.addAnnotation(book.id, "chat", "ai", 0, 0, 0, 2, "")
+        val second = repo.addAnnotation(book.id, "chat", "ai", 0, 0, 3, 5, "")
+        val plain = repo.addAnnotation(book.id, "chat", "ai", 0, 0, 6, 8, "")
+        val other = repo.addAnnotation(book.id, "chat", "other", 0, 0, 6, 8, "")
+        val selection = listOf(first, second, plain, other)
+        val note = repo.addAnnotation(book.id, "chat", "ai", 0, 0, 0, 2, "保留笔记")
+        val thread = repo.addHumanReply(second.id, "保留回复", "chat", "ai")
+
+        assertEquals(1, repo.removeHighlights(selection, "chat", "ai"))
+        assertEquals(listOf(note, thread, other), repo.annotations.value)
+        assertEquals(0, repo.removeHighlights(repo.annotations.value, "chat", "ai"))
+        repo.openBook(book.id, "chat", "ai")
+        assertEquals(listOf(note, thread, other), repo.annotations.value)
+    }
+
     @Test fun duplicateHighlightsAreDeduplicatedMergedAndBatchDeleted() = fixture { repo, _ ->
         repo.importParsed(book)
         repo.openBook(book.id, "chat", "ai")

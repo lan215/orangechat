@@ -97,7 +97,7 @@ internal suspend fun saveChatImagesToGallery(context: Context, pages: List<File>
             context.saveImageFileToGallery(
                 activity = activity,
                 file = file,
-                fileName = "WatermelonChat_${timestamp}${suffix}.png",
+                fileName = "西瓜瓣_${timestamp}${suffix}.png",
             )
         }
     }

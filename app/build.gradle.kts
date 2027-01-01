@@ -11,6 +11,9 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+// Public app version is independent from the upstream engine/theme compatibility version.
+val xgbVersion = "1.0.0-beta.1"
+
 android {
     namespace = "me.rerere.rikkahub"
     compileSdk = 37
@@ -28,6 +31,7 @@ android {
         targetSdk = 37
         versionCode = providers.gradleProperty("labVersionCode").orNull?.toInt() ?: 168
         versionName = "2.3.0"
+        buildConfigField("String", "XGB_VERSION", "\"$xgbVersion\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -122,7 +126,6 @@ android {
             initWith(getByName("release"))
             matchingFallbacks.add("release")
             applicationIdSuffix = ".lan215fixed"
-            versionNameSuffix = "-lab." + android.defaultConfig.versionCode
             signingConfig = null
             isDebuggable = false
             isMinifyEnabled = false
@@ -201,6 +204,12 @@ android {
                 }
             }
         }
+    }
+}
+
+androidComponents {
+    onVariants(selector().withBuildType("lab")) { variant ->
+        variant.outputs.forEach { output -> output.versionName.set(xgbVersion) }
     }
 }
 

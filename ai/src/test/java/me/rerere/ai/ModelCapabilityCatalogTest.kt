@@ -115,4 +115,30 @@ class ModelCapabilityCatalogTest {
     fun `empty or malformed metadata cannot replace the last valid catalog`() {
         ModelCapabilityCatalog.parse("""{"openai":{"models":{"new-model":null}}}""")
     }
+
+    @Test fun `relay wrapped model name resolves through normalized canonical catalog id`() {
+        val data = """{
+            "anthropic":{"api":"https://api.anthropic.com","models":{"claude-opus-4-6":$metadata}},
+            "reseller":{"api":"https://reseller.test/v1","models":{"claude-opus-4-6":{"modalities":{"input":["text","image"],"output":["text"]},"tool_call":true,"reasoning":false}}}
+        }"""
+        val relay = ProviderSetting.OpenAI(
+            baseUrl = "https://kiro-relay.example/v1",
+            models = listOf(auto("[kiro自营-个人号-量c]claude-opus-4-6-thinking")),
+        )
+        val updated = ModelCapabilityCatalog.parse(data).refresh(relay).models.single()
+        assertEquals(listOf(Modality.TEXT, Modality.IMAGE), updated.inputModalities)
+        assertEquals(listOf(ModelAbility.TOOL, ModelAbility.REASONING), updated.abilities)
+        assertEquals("models.dev:anthropic/claude-opus-4-6", updated.capabilitySource)
+    }
+
+    @Test fun `relay wrapped model with no-thinking suffix clears reasoning`() {
+        val data = """{"anthropic":{"models":{"claude-opus-4-6":$metadata}}}"""
+        val relay = ProviderSetting.OpenAI(
+            baseUrl = "https://kiro-relay.example/v1",
+            models = listOf(auto("【特价】claude-4.6-opus-nothinking")),
+        )
+        val updated = ModelCapabilityCatalog.parse(data).refresh(relay).models.single()
+        assertEquals(listOf(Modality.TEXT, Modality.IMAGE), updated.inputModalities)
+        assertEquals(listOf(ModelAbility.TOOL), updated.abilities)
+    }
 }

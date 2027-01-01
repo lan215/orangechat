@@ -13,12 +13,19 @@ data class ProactiveMessageSetting(
     val enabled: Boolean = false,
     // Separate opt-in for AI-created, conversation-scoped appointments.
     val allowAiScheduledWakeup: Boolean = false,
+    // Deprecated compatibility field. Proactive runs now use all enabled MCP servers of the assistant.
+    val backgroundMcpServerId: String? = null,
     val minIntervalMinutes: Int = 30,
     val maxIntervalMinutes: Int = 90,
     val activeHoursEnabled: Boolean = true,
     val activeStartHour: Int = 8,
     val activeEndHour: Int = 1,
     val fullToolChancePercent: Int = 20,
+    // Preserve the user’s previous percentage unless they explicitly opt into every wake.
+    val toolsOnEveryWakeup: Boolean = false,
+    // Internal schema marker for one-time migration of legacy defaults (dailyModelTurnLimit / toolsOnEveryWakeup).
+    val toolPolicyVersion: Int = CURRENT_PROACTIVE_TOOL_POLICY_VERSION,
+    val allowSilentActivity: Boolean = false,
     // Separate opt-in for automatic timeline injection, not just on-demand tool access.
     val includeAppTimeline: Boolean = false,
     // 同一条真实用户消息之后，最多允许几次主动追问；用户一回复即清零。
@@ -83,12 +90,31 @@ val AssistantProactiveConfig.effectivePromptOverride: String?
 val AssistantProactiveConfig.effectiveActiveHoursEnabled: Boolean
     get() = customEnabled && activeHoursEnabled == true
 
+internal const val CURRENT_PROACTIVE_TOOL_POLICY_VERSION = 2
+internal const val DEFAULT_PROACTIVE_DAILY_MODEL_TURN_LIMIT = 40
+internal const val LEGACY_PROACTIVE_DAILY_MODEL_TURN_LIMIT = 40
+
 @Serializable
 data class ProactiveGlobalPolicy(
     val paused: Boolean = false,
     // Includes every initial, tool-continuation and finalizer network turn.
-    val dailyModelTurnLimit: Int = 40,
+    val dailyModelTurnLimit: Int = DEFAULT_PROACTIVE_DAILY_MODEL_TURN_LIMIT,
     // Written once during migration. Empty/invalid zones fail closed in the new scheduler.
     // Travel does not reset the ledger; use this pinned zone's calendar days (including DST).
     val budgetZoneId: String = "",
 )
+
+/**
+ * One-time migration for persisted settings saved before toolPolicyVersion=2:
+ * preserve the existing budget and tool frequency; never opt users into broader background access.
+ */
+internal fun migrateLegacyProactiveMessageSetting(
+    rawJson: String,
+    decoded: ProactiveMessageSetting,
+): ProactiveMessageSetting {
+    val hasVersion = rawJson.contains("\"toolPolicyVersion\"")
+    if (hasVersion && decoded.toolPolicyVersion >= CURRENT_PROACTIVE_TOOL_POLICY_VERSION) {
+        return decoded
+    }
+    return decoded.copy(toolPolicyVersion = CURRENT_PROACTIVE_TOOL_POLICY_VERSION)
+}

@@ -21,6 +21,9 @@ import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.rikkahub.ui.components.ui.ChainOfThought
 import me.rerere.rikkahub.ui.context.LocalSettings
+import me.rerere.rikkahub.ui.context.LocalDisplaySettings
+import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.ui.context.Navigator
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -42,7 +45,10 @@ class ChatMessageToolsUiTest {
         val denied = search.copy(action = "读取邮件", state = "denied", output = emptyList())
         compose.setContent {
             MaterialTheme {
-                CompositionLocalProvider(LocalSettings provides Settings.dummy()) {
+                val settings = Settings.dummy()
+                CompositionLocalProvider(LocalSettings provides settings,
+                    LocalDisplaySettings provides settings.displaySetting,
+                    LocalNavController provides Navigator(mutableListOf())) {
                     androidx.compose.foundation.layout.Column {
                         GroupToolRecords("A", listOf(search, pat, photo, denied)) { images, _ ->
                             images.forEach { Text(it.url) }
@@ -60,15 +66,43 @@ class ChatMessageToolsUiTest {
         summary.performClick()
         compose.onNodeWithText("读取邮件 · 未执行").assertIsDisplayed()
         compose.onNodeWithText("source_message_search · 仅动作可见").assertDoesNotExist()
+        compose.onNodeWithText("ARG").assertDoesNotExist()
+        compose.onNodeWithText("RESULT").assertDoesNotExist()
+        compose.onNodeWithText("hidden").assertDoesNotExist()
         compose.onNodeWithText("搜索历史消息").performClick()
+        compose.onNodeWithText("ARG").assertExists()
         compose.onNodeWithText("source_message_search · 仅动作可见").assertIsDisplayed()
-        compose.onNodeWithText("RESULT").assertIsDisplayed()
-        compose.onNodeWithText("hidden").assertIsDisplayed()
+        compose.onNodeWithText("RESULT").assertExists()
+        compose.onNodeWithText("hidden").assertExists()
+        compose.onNodeWithText("关闭").performClick()
+        compose.onNodeWithText("hidden").assertDoesNotExist()
+        compose.onNodeWithText("RESULT").assertDoesNotExist()
         compose.onNodeWithText("查看照片").performClick()
+        compose.onNodeWithText("查看照片 · 公开").assertExists()
         compose.onAllNodesWithText("shown").assertCountEquals(1)
+        compose.onNodeWithText("关闭").performClick()
+        compose.onNodeWithText("读取邮件 · 未执行").performClick()
+        compose.onNodeWithText("未执行").assertExists()
+        compose.onNodeWithText("关闭").performClick()
         summary.performClick()
         compose.onNodeWithText("hidden").assertDoesNotExist()
         compose.onNodeWithText("shown").assertIsDisplayed()
+    }
+
+    @Test fun groupPreviewDoesNotExposePrivateOrStructuredPayloads() {
+        val record = GroupReceipt("mcp", "public", "查询记忆", "PRIVATE_ARGS",
+            listOf(UIMessagePart.Text("第一行\n第二行")), "done")
+        org.junit.Assert.assertEquals("第一行", record.rowPreview())
+        for (mode in listOf("private", "action", "unknown")) {
+            org.junit.Assert.assertNull(record.copy(visibility = mode).rowPreview())
+        }
+        org.junit.Assert.assertNull(record.copy(state = "started").rowPreview())
+        org.junit.Assert.assertNull(record.copy(state = "denied").rowPreview())
+        org.junit.Assert.assertNull(record.copy(source = GROUP_PAT).rowPreview())
+        org.junit.Assert.assertEquals("一张照片", record.copy(
+            output = listOf(UIMessagePart.Text("""{"title":"一张照片","id":12}"""))).rowPreview())
+        org.junit.Assert.assertEquals("查看返回内容", record.copy(
+            output = listOf(UIMessagePart.Text("""{"key":"value"}"""))).rowPreview())
     }
 
     @Test fun groupLongTextCanExpandAndCollapseWithoutHidingShortText() {
@@ -88,6 +122,14 @@ class ChatMessageToolsUiTest {
         compose.onNodeWithText("收起全文").performClick()
         compose.onNodeWithText(long).assertDoesNotExist()
         compose.onNodeWithText("展开全文").assertIsDisplayed()
+    }
+
+    @Test fun speechPreviewShowsWordsBeforeTruncationWithoutChangingTheCall() {
+        val input = """{"text":"[whispers][short pause]晚安呀[laughs]。"}"""
+        val tool = UIMessagePart.Tool("speech", "text_to_speech", input, approvalState = ToolApprovalState.Pending)
+        renderHistories(listOf(tool))
+        compose.onNodeWithText("语音：晚安呀。").assertIsDisplayed()
+        org.junit.Assert.assertEquals(input, tool.input)
     }
 
     @Test fun failedWorkspaceWritesDoNotShowFileDownloadChips() {

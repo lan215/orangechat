@@ -95,7 +95,7 @@ class ProactiveMessageCommitRecordTest {
     }
 
     @Test
-    fun `next run sanitizes committed proactive messages down to visible text`() {
+    fun `next run sanitizes committed proactive messages by stripping reasoning while retaining tool memory and text`() {
         val taskId = Uuid.random().toString()
         val scope = "sanitize-${Uuid.random()}"
         val generated = listOf(
@@ -107,7 +107,7 @@ class ProactiveMessageCommitRecordTest {
                     input = "{}",
                     output = listOf(UIMessagePart.Text("原始工具输出")),
                 ),
-                UIMessagePart.Text(" 最终正文 "),
+                UIMessagePart.Text("最终正文"),
             ),
             assistantMessage(UIMessagePart.Text("第二句正文")),
         )
@@ -129,14 +129,8 @@ class ProactiveMessageCommitRecordTest {
         val sanitized = sanitizeProactiveHistory(history, nextState.recentProactiveMessageIds)
 
         assertEquals(history.size, sanitized.size)
-        sanitized.forEach { message ->
-            assertTrue(
-                "only visible text may remain: ${message.parts}",
-                message.parts.all { it is UIMessagePart.Text },
-            )
-        }
-        assertEquals(listOf("最终正文", "第二句正文"), sanitized.map { it.toText() })
-        assertFalse(sanitized.any { message -> message.parts.any { it is UIMessagePart.Tool } })
         assertFalse(sanitized.any { message -> message.parts.any { it is UIMessagePart.Reasoning } })
+        assertTrue(sanitized.first().parts.any { it is UIMessagePart.Tool && it.toolCallId == "call-1" })
+        assertEquals(listOf("最终正文", "第二句正文"), sanitized.map { it.toText().trim() })
     }
 }

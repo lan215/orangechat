@@ -57,6 +57,21 @@ internal suspend fun executeGenerationToolBatch(
     definitions: List<Tool>,
     json: Json,
     onCheckpoint: suspend (UIMessagePart.Tool) -> Unit = {},
+): List<UIMessagePart.Tool> = executeGenerationToolBatch(
+    approval = approval,
+    definitions = definitions,
+    json = json,
+    definitionVersionCheck = null,
+    onCheckpoint = onCheckpoint,
+)
+
+/** No call in an approval-paused batch may run until every decision has been received. */
+internal suspend fun executeGenerationToolBatch(
+    approval: GenerationToolApproval,
+    definitions: List<Tool>,
+    json: Json,
+    definitionVersionCheck: ((UIMessagePart.Tool, Tool) -> Boolean)?,
+    onCheckpoint: suspend (UIMessagePart.Tool) -> Unit = {},
 ): List<UIMessagePart.Tool> {
     if (approval.waitingForApproval) return emptyList()
 
@@ -75,7 +90,7 @@ internal suspend fun executeGenerationToolBatch(
             is ToolApprovalState.Answered -> call.copy(output = listOf(UIMessagePart.Text(state.answer)))
                 .withExecutionCheckpoint("answered")
             is ToolApprovalState.Pending -> error("Tool batch still requires approval")
-            else -> executeGenerationTool(call, definitions, json, onCheckpoint)
+            else -> executeGenerationTool(call, definitions, json, onCheckpoint, definitionVersionCheck)
         }
         // A returned result must survive cancellation of the caller or a later tool.
         // Persistence failures propagate and stop the batch; they are never converted into tool errors.
@@ -86,23 +101,39 @@ internal suspend fun executeGenerationToolBatch(
     return results
 }
 
+/** Receipt replay must accept the same argument format as the original tool execution. */
+internal fun String.normalizedGenerationToolInput(): String = trim()
+    .removePrefix("```json")
+    .removePrefix("```JSON")
+    .removePrefix("```")
+    .removeSuffix("```")
+    .trim()
+    .ifBlank { "{}" }
+
 private suspend fun executeGenerationTool(
     call: UIMessagePart.Tool,
     definitions: List<Tool>,
     json: Json,
     onCheckpoint: suspend (UIMessagePart.Tool) -> Unit,
+    definitionVersionCheck: ((UIMessagePart.Tool, Tool) -> Boolean)? = null,
 ): UIMessagePart.Tool {
     val definition = resolveToolName(call.toolName, definitions)
-        ?: return call.copy(output = toolError(json, "Tool ${call.toolName} not found"))
-            .withExecutionCheckpoint("unavailable")
-    val cleanedInput = call.input.trim()
-        .removePrefix("```json")
-        .removePrefix("```JSON")
-        .removePrefix("```")
-        .removeSuffix("```")
-        .trim()
+        ?: return call.copy(
+            output = toolError(
+                json,
+                "Tool ${call.toolName} not found. If this tool is in the catalog, load it first via load_tools and call it on the next step.",
+            ),
+        ).withExecutionCheckpoint("unavailable")
+    if (definitionVersionCheck != null && !definitionVersionCheck(call, definition)) {
+        return call.copy(
+            output = toolError(
+                json,
+                "Tool ${call.toolName} schema changed while waiting for approval; previous arguments were not executed. Inspect the updated definition before calling again.",
+            ),
+        ).withExecutionCheckpoint("stale_schema")
+    }
     val args = try {
-        json.parseToJsonElement(cleanedInput.ifBlank { "{}" })
+        json.parseToJsonElement(call.input.normalizedGenerationToolInput())
     } catch (error: Exception) {
         return call.copy(output = toolError(json, "Invalid tool arguments JSON for ${call.toolName}: ${error.message}"))
             .withExecutionCheckpoint("invalid")

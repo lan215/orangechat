@@ -51,6 +51,15 @@ class UpdateChecker(
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val checkMutex = Mutex()
+    // Do not attach provider interceptors, authentication headers or cookies to the public feed.
+    private val xgbClient by lazy {
+        OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+            .callTimeout(20, java.util.concurrent.TimeUnit.SECONDS).build()
+    }
+    private val channelPrefs = context.getSharedPreferences("xgb_updates", Context.MODE_PRIVATE)
+    private val _includeBeta = MutableStateFlow(XgbUpdates.enabled && channelPrefs.getBoolean("include_beta", false))
+    val includeBeta = _includeBeta.asStateFlow()
+    private var cachedBeta = false
     private var lastCheckAt = 0L
     private var lastResult: UpdateInfo? = null
     @Volatile private var dismissedVersion: String? = null
@@ -74,29 +83,60 @@ class UpdateChecker(
         }
     }
 
-    fun checkUpdate(force: Boolean = false): Flow<UiState<UpdateInfo>> = flow {
+    fun setIncludeBeta(value: Boolean) {
+        if (!XgbUpdates.enabled || value == includeBeta.value) return
+        synchronized(XgbUpdateWorker.Companion) {
+            channelPrefs.edit().putBoolean("include_beta", value).apply()
+            _includeBeta.value = value
+            dismissedVersion = null
+            _prompt.value = null
+            XgbUpdateWorker.cancelNotice(context)
+        }
+    }
+
+    internal fun allowed(info: UpdateInfo): Boolean = !XgbUpdates.enabled ||
+        (info.xgbCode != null && XgbUpdates.newer(info) && info.downloads.singleOrNull()?.let {
+            XgbUpdates.matches(it, includeBeta.value) && it.name == XgbUpdates.name(info.version, info.xgbCode)
+        } == true)
+
+    fun checkUpdate(force: Boolean = false, silent: Boolean = false): Flow<UiState<UpdateInfo>> = flow {
         emit(UiState.Loading)
+        val beta = includeBeta.value
         val info = checkMutex.withLock {
             val cached = lastResult
-            if (!force && cached != null && System.currentTimeMillis() - lastCheckAt < 6 * 60 * 60 * 1000L) {
+            if (!force && cachedBeta == beta && cached != null && System.currentTimeMillis() - lastCheckAt < 6 * 60 * 60 * 1000L) {
                 return@withLock cached
             }
-            val response = client.newCall(
+            val xgb = XgbUpdates.enabled
+            val transport = if (xgb) xgbClient else client
+            val response = transport.newCall(
                 Request.Builder()
-                    .url(ProjectLinks.LATEST_RELEASE_API)
+                    .url(if (xgb) XgbUpdates.API else ProjectLinks.LATEST_RELEASE_API)
                     .get()
-                    .addHeader("User-Agent", "WatermelonChat ${BuildConfig.VERSION_NAME} #${BuildConfig.VERSION_CODE}")
+                    .addHeader("User-Agent", if (xgb) "XGB/${XgbUpdates.currentCode}" else "WatermelonChat ${BuildConfig.VERSION_NAME} #${BuildConfig.VERSION_CODE}")
                     .build()
             ).await()
             response.use {
                 if (!it.isSuccessful) error("检查更新失败（HTTP ${it.code}）")
-                val release = json.decodeFromString<GithubRelease>(it.body.string())
-                selectProjectUpdate(release, BuildConfig.APPLICATION_ID, Build.SUPPORTED_ABIS.toList())
-                    .also { lastResult = it; lastCheckAt = System.currentTimeMillis() }
+                val result = if (xgb) {
+                    check(it.request.url.toString() == XgbUpdates.API && !it.body.source().request(4194305L)) {
+                        "GitHub 版本列表异常"
+                    }
+                    val releases = json.decodeFromString<List<GithubRelease>>(it.body.string())
+                    XgbUpdates.select(releases, beta, Build.SUPPORTED_ABIS.toList())
+                } else {
+                    val release = json.decodeFromString<GithubRelease>(it.body.string())
+                    selectProjectUpdate(release, BuildConfig.APPLICATION_ID, Build.SUPPORTED_ABIS.toList())
+                }
+                cachedBeta = beta
+                lastResult = result
+                lastCheckAt = System.currentTimeMillis()
+                result
             }
         }
-        if (Version(info.version) > Version(BuildConfig.VERSION_NAME) && (force || dismissedVersion != info.version)) {
-            _prompt.value = info
+        synchronized(XgbUpdateWorker.Companion) {
+            if (beta == includeBeta.value && !silent && XgbUpdates.newer(info) && allowed(info) &&
+                (force || dismissedVersion != info.version)) _prompt.value = info
         }
         emit(UiState.Success(info))
     }.catch {
@@ -104,7 +144,7 @@ class UpdateChecker(
         emit(UiState.Error(it))
     }.flowOn(Dispatchers.IO)
 
-    fun presentUpdate(info: UpdateInfo) { _prompt.value = info }
+    fun presentUpdate(info: UpdateInfo) { if (allowed(info)) _prompt.value = info }
 
     fun dismissPrompt() {
         dismissedVersion = _prompt.value?.version
@@ -112,7 +152,9 @@ class UpdateChecker(
     }
 
     private fun acceptsDownload(download: UpdateDownload): Boolean =
-        isTrustedProjectDownload(download.url, download.name) &&
+        if (context.packageName == XgbUpdates.APP) {
+            XgbUpdates.matches(download, includeBeta.value) && "arm64-v8a" in Build.SUPPORTED_ABIS
+        } else isTrustedProjectDownload(download.url, download.name) &&
             projectUpdateAssetMatchesChannel(download.name, context.packageName) &&
             projectUpdateAssetMatchesAbi(download.name, Build.SUPPORTED_ABIS.toList())
 
@@ -142,7 +184,7 @@ class UpdateChecker(
     private fun enqueueDownload(download: UpdateDownload, route: UpdateDownloadRoute, directOnly: Boolean, attempted: Set<String>): Long {
         val target = File(updateDirectory(), "${UUID.randomUUID()}-${download.name}")
         val request = DownloadManager.Request(route.url.toUri()).apply {
-            setTitle(download.name)
+            setTitle(if (XgbUpdates.enabled) "西瓜瓣更新" else download.name)
             setDescription("正在通过${route.label}下载更新包")
             setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             setAllowedNetworkTypes(DownloadManager.Request.NETWORK_WIFI or DownloadManager.Request.NETWORK_MOBILE)
@@ -215,7 +257,9 @@ class UpdateChecker(
                                     return@launch // Keep the persisted ID for recovery and installation.
                                 }
                                 DownloadManager.STATUS_FAILED -> {
-                                    val message = downloadFailureMessage(snapshot.reason)
+                                    val message = downloadFailureMessage(snapshot.reason).let {
+                                        if (XgbUpdates.enabled) it.replace("或切换线路", "") else it
+                                    }
                                     if (snapshot.reason in setOf(DownloadManager.ERROR_INSUFFICIENT_SPACE,
                                             DownloadManager.ERROR_DEVICE_NOT_FOUND, DownloadManager.ERROR_FILE_ERROR)) {
                                         throw DownloadStorageException(message)
@@ -265,6 +309,11 @@ class UpdateChecker(
 
     @Suppress("DEPRECATION")
     private fun verifyDownloadedUpdate(file: File, download: UpdateDownload) {
+        if (XgbUpdates.enabled) {
+            check(acceptsDownload(download) && file.canonicalFile.parentFile == updateDirectory().canonicalFile) {
+                "安装包来源不匹配"
+            }
+        }
         check(file.isFile && file.length() > 0) { "安装包为空或不存在" }
         if (download.sizeBytes > 0) check(file.length() == download.sizeBytes) { "安装包不完整，请重新下载" }
         download.digest?.takeIf { it.startsWith("sha256:") }?.let { digest ->
@@ -285,6 +334,9 @@ class UpdateChecker(
         val candidateCode = if (Build.VERSION.SDK_INT >= 28) candidate.longVersionCode else candidate.versionCode.toLong()
         val installedCode = if (Build.VERSION.SDK_INT >= 28) installed.longVersionCode else installed.versionCode.toLong()
         if (candidateCode <= installedCode) throw ObsoleteUpdateException()
+        if (XgbUpdates.enabled) check(candidateCode in 10011L..2100000000L &&
+            candidate.versionName?.let { download.name == XgbUpdates.name(it, candidateCode.toInt()) &&
+                Version(it) > Version(XgbUpdates.currentLabel) } == true) { "安装包版本与更新清单不符" }
         fun signatures(info: android.content.pm.PackageInfo): Set<String> =
             (if (Build.VERSION.SDK_INT >= 28) info.signingInfo?.apkContentsSigners else info.signatures)
                 .orEmpty().map { signature ->
@@ -301,6 +353,7 @@ class UpdateChecker(
                 val file = File(ready.path)
                 verifyDownloadedUpdate(file, ready.download)
                 withContext(Dispatchers.Main) {
+                    if (XgbUpdates.enabled) check(acceptsDownload(ready.download)) { "更新渠道已改变，请重新检查" }
                     if (!context.packageManager.canRequestPackageInstalls()) {
                         context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                             "package:${context.packageName}".toUri()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -358,7 +411,8 @@ private class ObsoleteUpdateException : IllegalStateException("当前已安装�
 /** An older finished download must never masquerade as the package offered by a newer release. */
 internal fun updateDownloadForPrompt(info: UpdateInfo, state: UpdateDownloadState): UpdateDownloadState =
     if (state is UpdateDownloadState.Ready && info.downloads.none {
-        it.name == state.download.name && it.url == state.download.url
+        it.name == state.download.name && it.url == state.download.url &&
+            (info.xgbCode == null || (it.digest == state.download.digest && it.sizeBytes == state.download.sizeBytes))
     }) UpdateDownloadState.Idle else state
 
 @Serializable
@@ -375,7 +429,8 @@ data class UpdateInfo(
     val version: String,
     val publishedAt: String,
     val changelog: String,
-    val downloads: List<UpdateDownload>
+    val downloads: List<UpdateDownload>,
+    val xgbCode: Int? = null,
 )
 
 /** GitHub Release API 返回结构（仅取需要的字段） */

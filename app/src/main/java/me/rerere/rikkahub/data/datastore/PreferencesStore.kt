@@ -120,6 +120,8 @@ class SettingsStore(
         val SUGGESTION_PROMPT = stringPreferencesKey("suggestion_prompt")
         val OCR_MODEL = stringPreferencesKey("ocr_model")
         val OCR_PROMPT = stringPreferencesKey("ocr_prompt")
+        val IMAGE_HUB_AUTO_NAMING_ENABLED = booleanPreferencesKey("image_hub_auto_naming_enabled")
+        val IMAGE_HUB_VISION_MODEL = stringPreferencesKey("image_hub_vision_model")
         val COMPRESS_MODEL = stringPreferencesKey("compress_model")
         val COMPRESS_PROMPT = stringPreferencesKey("compress_prompt")
 
@@ -148,6 +150,7 @@ class SettingsStore(
         // TTS
         val TTS_PROVIDERS = stringPreferencesKey("tts_providers")
         val SELECTED_TTS_PROVIDER = stringPreferencesKey("selected_tts_provider")
+        val AI_VOICE_SWITCH_SETTING = stringPreferencesKey("ai_voice_switch_setting")
 
         // ASR
         val ASR_PROVIDERS = stringPreferencesKey("asr_providers")
@@ -305,6 +308,8 @@ class SettingsStore(
                 ocrModelId = preferences[OCR_MODEL]?.let { Uuid.parse(it) }
                     ?: DEFAULT_OCR_MODEL_ID,
                 ocrPrompt = preferences[OCR_PROMPT] ?: DEFAULT_OCR_PROMPT,
+                imageHubAutoNamingEnabled = preferences[IMAGE_HUB_AUTO_NAMING_ENABLED] != false,
+                imageHubVisionModelId = preferences[IMAGE_HUB_VISION_MODEL]?.let { runCatching { Uuid.parse(it) }.getOrNull() },
                 compressModelId = preferences[COMPRESS_MODEL]?.let { Uuid.parse(it) },
                 compressPrompt = resolveCompressPrompt(preferences[COMPRESS_PROMPT] ?: DEFAULT_COMPRESS_PROMPT),
                 assistantId = preferences[SELECT_ASSISTANT]?.let { Uuid.parse(it) }
@@ -344,6 +349,9 @@ class SettingsStore(
                 ttsProviders = preferences.readPlaintextOrMigrate(TTS_PROVIDERS, emptyList()) { JsonInstant.decodeFromString(it) },
                 selectedTTSProviderId = preferences[SELECTED_TTS_PROVIDER]?.let { Uuid.parse(it) }
                     ?: DEFAULT_SYSTEM_TTS_ID,
+                aiVoiceSwitchSetting = preferences.readCachedJson(AI_VOICE_SWITCH_SETTING, AiVoiceSwitchSetting()) {
+                    JsonInstant.decodeFromString(it)
+                },
                 asrProviders = preferences.readPlaintextOrMigrate(ASR_PROVIDERS, emptyList()) { JsonInstant.decodeFromString(it) },
                 selectedASRProviderId = preferences[SELECTED_ASR_PROVIDER]?.let { Uuid.parse(it) },
                 voiceCallKeepListeningDuringReply = preferences[VOICE_CALL_KEEP_LISTENING_DURING_REPLY] ?: true,
@@ -380,8 +388,8 @@ class SettingsStore(
                 },
                 launchCount = preferences[LAUNCH_COUNT] ?: 0,
                 systemToolsSetting = preferences.readPlaintextOrMigrate(SYSTEM_TOOLS_SETTING, SystemToolsSetting()) { JsonInstant.decodeFromString(it) },
-                proactiveMessageSetting = preferences.readCachedJson(PROACTIVE_MESSAGE_SETTING, ProactiveMessageSetting()) {
-                    JsonInstant.decodeFromString(it)
+                proactiveMessageSetting = preferences.readCachedJson(PROACTIVE_MESSAGE_SETTING, ProactiveMessageSetting()) { raw ->
+                    migrateLegacyProactiveMessageSetting(raw, JsonInstant.decodeFromString(raw))
                 },
                 keepAliveEnabled = preferences[KEEP_ALIVE_ENABLED] == true,
                 externalMemories = emptyList(),
@@ -701,6 +709,15 @@ class SettingsStore(
             preferences.putIfChanged(SUGGESTION_PROMPT, settings.suggestionPrompt, previous.suggestionPrompt)
             preferences.putIfChanged(OCR_MODEL, settings.ocrModelId.toString(), previous.ocrModelId.toString())
             preferences.putIfChanged(OCR_PROMPT, settings.ocrPrompt, previous.ocrPrompt)
+            preferences.putIfChanged(
+                IMAGE_HUB_AUTO_NAMING_ENABLED,
+                settings.imageHubAutoNamingEnabled,
+                previous.imageHubAutoNamingEnabled,
+            )
+            if (settings.imageHubVisionModelId != previous.imageHubVisionModelId) {
+                settings.imageHubVisionModelId?.let { preferences[IMAGE_HUB_VISION_MODEL] = it.toString() }
+                    ?: preferences.remove(IMAGE_HUB_VISION_MODEL)
+            }
             if (settings.compressModelId != previous.compressModelId) {
                 settings.compressModelId?.let { preferences[COMPRESS_MODEL] = it.toString() }
                     ?: preferences.remove(COMPRESS_MODEL)
@@ -781,6 +798,10 @@ class SettingsStore(
                     preferences[SELECTED_TTS_PROVIDER] = it.toString()
                 } ?: preferences.remove(SELECTED_TTS_PROVIDER)
             }
+            preferences.putJsonIfChanged(
+                AI_VOICE_SWITCH_SETTING,
+                settings.aiVoiceSwitchSetting != previous.aiVoiceSwitchSetting,
+            ) { JsonInstant.encodeToString(settings.aiVoiceSwitchSetting) }
             if (canWriteProtected(ASR_PROVIDERS, settings.asrProviders, loadedSettings.asrProviders)) {
                 preferences.putSecretIfChanged(
                     ASR_PROVIDERS,

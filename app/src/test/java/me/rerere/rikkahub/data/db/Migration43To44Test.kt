@@ -6,6 +6,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import me.rerere.rikkahub.data.db.migrations.Migration_43_44
+import me.rerere.rikkahub.data.db.migrations.Migration_44_45
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -51,11 +52,12 @@ class Migration43To44Test {
                 assertEquals(43, it.writableDatabase.version)
             }
             assertTrue(Migration_43_44 in APP_DATABASE_MIGRATIONS)
+            assertTrue(Migration_44_45 in APP_DATABASE_MIGRATIONS)
             val room = Room.databaseBuilder(context, AppDatabase::class.java, name)
-                .allowMainThreadQueries().addMigrations(Migration_43_44).build()
+                .allowMainThreadQueries().addMigrations(Migration_43_44, Migration_44_45).build()
             try {
                 val db = room.openHelper.writableDatabase
-                assertEquals(44, db.version)
+                assertEquals(45, db.version)
                 db.query("SELECT relative_path, size_bytes FROM managed_files WHERE id = 42").use {
                     assertTrue(it.moveToFirst())
                     assertEquals("upload/a.png", it.getString(0))
@@ -80,6 +82,7 @@ class Migration43To44Test {
                         "index_image_hub_items_managed_file_id",
                         "index_image_hub_items_producer_id",
                         "index_image_hub_items_idempotency_key",
+                        "index_image_hub_items_code",
                         "index_image_hub_provenance_producer_plugin_id",
                         "index_image_hub_provenance_created_at",
                     ), indices,

@@ -83,14 +83,38 @@ fun String.extractThinkingTitle(): String? {
  */
 private val FENCED_CODE_BLOCK_REGEX = Regex("```[\\s\\S]*?```")
 
+private data class TextLineSpan(
+    val start: Int,
+    val endExclusive: Int,
+    val text: String,
+)
+
+private fun scanLineSpans(text: String): List<TextLineSpan> {
+    val spans = mutableListOf<TextLineSpan>()
+    var pos = 0
+    while (pos <= text.length) {
+        val nl = text.indexOf('\n', pos)
+        if (nl < 0) {
+            val lineEnd = if (pos < text.length && text[text.length - 1] == '\r') text.length - 1 else text.length
+            spans.add(TextLineSpan(pos, text.length, text.substring(pos, lineEnd)))
+            break
+        }
+        val contentEnd = if (nl > pos && text[nl - 1] == '\r') nl - 1 else nl
+        spans.add(TextLineSpan(pos, nl, text.substring(pos, contentEnd)))
+        pos = nl + 1
+        if (pos == text.length) {
+            spans.add(TextLineSpan(pos, pos, ""))
+            break
+        }
+    }
+    return spans
+}
+
 /**
  * 找出文本中「不可在其内部拆分气泡」的字符区间：
  * 1. 围栏代码块 (```...```) —— 内部换行是代码的一部分，拆开代码就碎了
  * 2. Markdown 表格 —— 连续 2 行及以上、每行都形如 "|...|" 的区块，拆开表格就散架了
- *
- * 除了这两种情况，其余所有换行完全由模型自己写、自己控制，不做任何额外的"智能分段"。
- *
- * 注意：这里假设换行符为单个 "\n"（LLM 输出的常见情况），不特殊处理 "\r\n"。
+ * 3. Markdown 引用块（> ...）及其紧邻的回复句 —— 保持作者行、多行引文与紧随回复留在同一个气泡内
  */
 private fun findProtectedRanges(text: String): List<IntRange> {
     val ranges = mutableListOf<IntRange>()
@@ -104,29 +128,74 @@ private fun findProtectedRanges(text: String): List<IntRange> {
         return trimmed.length > 1 && trimmed.startsWith("|") && trimmed.endsWith("|")
     }
 
-    val lines = text.lines()
-    var lineStartOffset = 0
+    val spans = scanLineSpans(text)
     var tableStartLineIndex = -1
-    var tableStartOffset = 0
 
-    lines.forEachIndexed { index, line ->
-        if (isTableRow(line)) {
+    spans.forEachIndexed { index, span ->
+        val inCode = ranges.any { span.start in it }
+        if (!inCode && isTableRow(span.text)) {
             if (tableStartLineIndex == -1) {
                 tableStartLineIndex = index
-                tableStartOffset = lineStartOffset
             }
         } else {
             if (tableStartLineIndex != -1 && index - tableStartLineIndex >= 2) {
-                // 表格至少需要 2 行 (表头 + 分隔行)，才当作一张完整表格保护起来
-                ranges.add(tableStartOffset until (lineStartOffset - 1).coerceAtLeast(tableStartOffset))
+                val startOffset = spans[tableStartLineIndex].start
+                val endOffset = spans[index - 1].endExclusive
+                ranges.add(startOffset until endOffset.coerceAtLeast(startOffset))
             }
             tableStartLineIndex = -1
         }
-        lineStartOffset += line.length + 1 // +1 计入被 lines() 消费掉的那个 '\n'
     }
-    // 文本结尾仍处于表格中 (没有后续非表格行来"关闭"它)
-    if (tableStartLineIndex != -1 && lines.size - tableStartLineIndex >= 2) {
-        ranges.add(tableStartOffset until text.length)
+    if (tableStartLineIndex != -1 && spans.size - tableStartLineIndex >= 2) {
+        val startOffset = spans[tableStartLineIndex].start
+        val endOffset = spans.last().endExclusive
+        ranges.add(startOffset until endOffset.coerceAtLeast(startOffset))
+    }
+
+    // 3. Markdown 引用块 + 紧随其后的回复行
+    fun isLineProtected(span: TextLineSpan): Boolean =
+        ranges.any { span.start in it || (span.endExclusive > span.start && (span.endExclusive - 1) in it) }
+
+    var idx = 0
+    while (idx < spans.size) {
+        val span = spans[idx]
+        if (isLineProtected(span) || !span.text.trimStart().startsWith(">")) {
+            idx++
+            continue
+        }
+        var quoteEndIdx = idx + 1
+        while (quoteEndIdx < spans.size &&
+            !isLineProtected(spans[quoteEndIdx]) &&
+            spans[quoteEndIdx].text.trimStart().startsWith(">")
+        ) {
+            quoteEndIdx++
+        }
+        val quoteStartOffset = spans[idx].start
+        val quoteEndOffset = spans[quoteEndIdx - 1].endExclusive
+        val quoteSlice = text.substring(quoteStartOffset, quoteEndOffset)
+        if (quoteSlice.bubbleQuote() != null) {
+            var nextIdx = quoteEndIdx
+            while (nextIdx < spans.size && spans[nextIdx].text.isBlank()) {
+                nextIdx++
+            }
+            val canAttachReply = nextIdx < spans.size &&
+                !isLineProtected(spans[nextIdx]) &&
+                !spans[nextIdx].text.trimStart().startsWith(">") &&
+                !spans[nextIdx].text.trimStart().startsWith("```") &&
+                !isTableRow(spans[nextIdx].text)
+            if (canAttachReply) {
+                val replyEndOffset = spans[nextIdx].endExclusive
+                ranges.add(quoteStartOffset until replyEndOffset.coerceAtLeast(quoteStartOffset))
+                idx = nextIdx + 1
+            } else {
+                if (quoteEndIdx - idx >= 2) {
+                    ranges.add(quoteStartOffset until quoteEndOffset.coerceAtLeast(quoteStartOffset))
+                }
+                idx = quoteEndIdx
+            }
+        } else {
+            idx = quoteEndIdx
+        }
     }
 
     return ranges

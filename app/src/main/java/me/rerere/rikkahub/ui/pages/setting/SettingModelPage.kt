@@ -42,6 +42,7 @@ import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
@@ -66,6 +67,7 @@ import me.rerere.rikkahub.data.ai.prompts.DEFAULT_TITLE_PROMPT
 import me.rerere.rikkahub.data.ai.prompts.DEFAULT_TRANSLATION_PROMPT
 import me.rerere.rikkahub.ui.components.ai.ReasoningButton
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.datastore.resolveImageHubVisionModel
 import me.rerere.rikkahub.ui.components.ai.ModelSelector
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.FormItem
@@ -117,6 +119,10 @@ fun SettingModelPage(vm: SettingVM = koinViewModel()) {
 
             item {
                 DefaultOcrModelSetting(settings = settings, vm = vm)
+            }
+
+            item {
+                DefaultImageHubVisionModelSetting(settings = settings, vm = vm)
             }
 
             item {
@@ -555,6 +561,59 @@ private fun DefaultOcrModelSetting(
             }
         }
     }
+}
+
+@Composable
+private fun DefaultImageHubVisionModelSetting(
+    settings: Settings,
+    vm: SettingVM,
+) {
+    val resolved = remember(settings.imageHubVisionModelId, settings.providers) {
+        settings.resolveImageHubVisionModel()
+    }
+    val statusHint = when {
+        settings.imageHubVisionModelId == null -> "用于共享图池新入库图片自动起名与生成描述，未选择模型即关闭自动识图"
+        resolved == null -> "所选识图模型或服务商不可用，请重新选择模型，或清除选择以关闭自动识图"
+        else -> "用于共享图池新入库图片自动起名与生成描述，清除所选模型即可关闭自动识图"
+    }
+    ModelFeatureCard(
+        title = {
+            Text("共享图池识图模型", maxLines = 1)
+        },
+        description = {
+            Text(statusHint)
+        },
+        icon = {
+            Icon(HugeIcons.View, null)
+        },
+        actions = {
+            Box(modifier = Modifier.weight(1f)) {
+                ModelSelector(
+                    modelId = settings.imageHubVisionModelId,
+                    type = ModelType.CHAT,
+                    allowClear = true,
+                    onClear = {
+                        vm.updateSettings(
+                            settings.copy(
+                                imageHubVisionModelId = null,
+                                imageHubAutoNamingEnabled = false,
+                            )
+                        )
+                    },
+                    onSelect = {
+                        vm.updateSettings(
+                            settings.copy(
+                                imageHubVisionModelId = it.id,
+                                imageHubAutoNamingEnabled = true,
+                            )
+                        )
+                    },
+                    providers = settings.providers,
+                    modifier = Modifier.wrapContentWidth(),
+                )
+            }
+        },
+    )
 }
 
 @Composable

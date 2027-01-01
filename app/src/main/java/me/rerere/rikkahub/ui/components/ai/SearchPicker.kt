@@ -45,6 +45,7 @@ import kotlinx.coroutines.launch
 import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderSetting
+import me.rerere.ai.provider.providers.supportsBuiltInSearch
 import me.rerere.ai.registry.ModelRegistry
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.GlobalSearch
@@ -76,10 +77,11 @@ fun SearchPickerButton(
 ) {
     var showSearchPicker by remember { mutableStateOf(false) }
     val currentService = settings.searchServices.getOrNull(settings.searchServiceSelected)
+    val builtInActive = model?.hasActiveBuiltInSearch(settings.providers) == true
 
     ToggleSurface(
         modifier = modifier,
-        checked = enableSearch || model?.tools?.contains(BuiltInTools.Search) == true,
+        checked = enableSearch || builtInActive,
         onClick = {
             showSearchPicker = true
         }
@@ -94,7 +96,7 @@ fun SearchPickerButton(
                 modifier = Modifier.size(24.dp),
                 contentAlignment = Alignment.Center
             ) {
-                if (model?.tools?.contains(BuiltInTools.Search) == true) {
+                if (builtInActive) {
                     Icon(
                         imageVector = HugeIcons.AiSearch02,
                         contentDescription = stringResource(R.string.use_web_search),
@@ -172,7 +174,7 @@ private fun SearchPicker(
     }
 
     // 如果没有开启内置搜索，显示搜索服务选择
-    if (model?.tools?.contains(BuiltInTools.Search) != true) {
+    if (model?.hasActiveBuiltInSearch(settings.providers) != true) {
         AppSearchSettings(
             enableSearch = enableSearch,
             onDismiss = onDismiss,
@@ -185,13 +187,15 @@ private fun SearchPicker(
     }
 }
 
+private fun Model.hasActiveBuiltInSearch(providers: List<ProviderSetting>) =
+    BuiltInTools.Search in tools && findProvider(providers)?.supportsBuiltInSearch(modelId) == true
+
 private fun Model.supportsBuiltInSearchSetting(providers: List<ProviderSetting>): Boolean {
+    // Keep the off switch for stale configurations, while leaving app search available.
     if (BuiltInTools.Search in tools) return true
-    return when (findProvider(providers)) {
-        is ProviderSetting.Google, is ProviderSetting.OpenAI -> true
-        is ProviderSetting.Codex, is ProviderSetting.Claude -> false
-        null -> ModelRegistry.GEMINI_SERIES.match(modelId.lowercase()) || modelId.contains("gpt-", ignoreCase = true)
-    }
+    val provider = findProvider(providers)
+    if (provider != null) return provider.supportsBuiltInSearch(modelId)
+    return ModelRegistry.GEMINI_SERIES.match(modelId.lowercase()) || modelId.contains("gpt-", ignoreCase = true)
 }
 
 @Composable

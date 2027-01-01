@@ -24,6 +24,11 @@ object LocalMomentsContract {
     const val TOOL_MEDIA_GET = "moments_media_get"
     const val TOOL_CHAT_EXCERPT_GET = "moments_chat_excerpt_get"
     const val TOOL_PUBLISH = "moments_publish"
+
+    val toolNames = setOf(
+        TOOL_LIST, TOOL_GET, TOOL_SEARCH, TOOL_COMMENTS, TOOL_MEDIA_GET,
+        TOOL_CHAT_EXCERPT_GET, TOOL_PUBLISH, LocalMomentsChatDraftContract.TOOL_NAME,
+    )
 }
 
 /** Hard limits. They are deliberately lower than the plugin UI's own page size of 3..20. */

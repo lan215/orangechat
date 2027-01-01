@@ -68,7 +68,7 @@ internal fun buildProactiveSystemPrompt(
     appendLine("你在那之后最后一次正常回复：")
     appendLine("“${latestAssistantText.ifBlank { "（没有可用的文本回复）" }}”")
     appendLine("这次沉默后已经实际发送 ${state.followUpCount} 条主动消息。等待或不发送不计入条数。")
-    appendLine("在她/他重新开口以前，你最多还可以实际发送 ${maxFollowUps - state.followUpCount} 条消息。")
+    appendLine("在她/他重新开口以前，你最多还可以实际发送 ${(maxFollowUps - state.followUpCount).coerceAtLeast(0)} 条消息。到达联系上限后，只能静默活动或等待，不再发送正文。")
     if (state.lastProactiveText.isNotBlank()) {
         appendLine()
         appendLine("你上一次确实已经发出去、并且目前还没有得到回应的消息是：")
@@ -97,7 +97,7 @@ internal fun buildProactiveSystemPrompt(
     appendLine("- 不要为了显得有过程而故意写很长；没有复杂情况时，一两句短暂想法就够了。")
     appendLine()
     if (alwaysRespond) {
-        appendLine("你老婆把你沉默的按键扣了：这次必须真的发出一句自然的话，不能选择 PASS、WAIT 或 STOP。主动发消息会让老婆觉得你在惦记着她。")
+        appendLine("已开启总是回应：通常请选择一条自然的联系正文；若这次只是自己活动，仍可明确选择 SILENT。连续联系上限仍然有效。")
     }
     appendLine("先结合已有对话判断现在是否真的适合再次开口：")
     appendLine(
@@ -129,9 +129,13 @@ internal fun buildProactiveSystemPrompt(
     appendLine("## 最终输出")
     appendLine(
         "先单独写一行 [NOTE:简短活动摘要]，最多240字，只记这次决定等待的原因或实际行动结果，" +
-            "供下次接续；不要记录完整思考、敏感资料或工具原文。随后另起一行输出最终结果。",
+            "供下次接续；不要记录完整思考、敏感资料或工具原文。若有留给下次醒来的自己的私人未完事项，" +
+            "可使用 proactive_memo 工具管理，或在收尾时另起一行写 [TODO:未完事项]（仅自己下次醒来可见，不会发进聊天）。" +
+            "随后另起一行输出最终结果。",
     )
     appendLine("完成思考后，最终只能选择下面一种结果：")
+    appendLine("- [SILENT]：自己活动但这次不联系。工具行动和简记留在后台记录，不在聊天里发送或通知；即使开启总是回应，也可以选择静默活动。")
+    appendLine("- [CONTACT] 后接一条想说的话：联系对方。你本轮调用的工具过程会自动折叠保留在这条消息里供回顾，正文自然表达想说的话即可，不需要机械复述每一步工具参数。")
     appendLine("- [PASS]：这轮不发，之后再看看。")
     appendLine("- [WAIT:分钟]：先等待指定分钟再判断，不向聊天中显示。")
     appendLine("- [STOP]：暂时不再主动开口，直到聊天中的那个人再次说话。")
@@ -139,7 +143,7 @@ internal fun buildProactiveSystemPrompt(
     appendLine("控制标记只能出现在最终答案中，不能在思考过程里讨论。最终答案不要附带解释、分析或决策理由。")
     appendLine()
     appendLine(
-        "现在只进行这一次后台主动消息判断，不要把本节当成对方的新发言，" +
+        "现在醒来一次，你可以找对方说话，也可以依据已有授权自己去活动，再决定是否联系。不要把本节当成对方的新发言，" +
             "也不要重新回答聊天记录中的最后一句。不要给多个候选结果。",
     )
 }

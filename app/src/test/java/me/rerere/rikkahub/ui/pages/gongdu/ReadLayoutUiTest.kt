@@ -20,6 +20,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.Constraints
@@ -485,6 +486,51 @@ class ReadLayoutUiTest {
         compose.onNodeWithTag("read-turn-stage").assert(
             SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "settled:$effect"))
         snapshot("read-turn-$effect-night-settled")
+    }
+
+    @Test fun fittedReadBodyStyleMatchesLeftAndRightMarginsByAdjustingLetterSpacing() {
+        var fittedLineRight = -1f
+        var bodyLineChars = -1
+        var firstLineChars = -1
+        var baseLineCount = -1
+        var fittedLineCount = -1
+        val containerPx = 863
+        val marginPx = 45
+        val contentWidthPx = containerPx - marginPx * 2
+        compose.setContent {
+            val measurer = rememberTextMeasurer()
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            val baseStyle = TextStyle(
+                fontFamily = GongduSans,
+                fontSize = 20.sp,
+                lineHeight = 34.sp,
+                letterSpacing = 0.5.sp,
+                textIndent = TextIndent(firstLine = 40.sp),
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+            )
+            val fittedStyle = fittedReadBodyStyle(measurer, baseStyle, contentWidthPx, density)
+            val bodySample = "国".repeat(40)
+            val baseLayout = measurer.measure(bodySample, baseStyle.copy(textIndent = TextIndent.None), constraints = Constraints(maxWidth = contentWidthPx))
+            val fittedLayout = measurer.measure(bodySample, fittedStyle.copy(textIndent = TextIndent.None), constraints = Constraints(maxWidth = contentWidthPx))
+            val firstLineLayout = measurer.measure(bodySample, fittedStyle, constraints = Constraints(maxWidth = contentWidthPx))
+            baseLineCount = baseLayout.lineCount
+            fittedLineCount = fittedLayout.lineCount
+            bodyLineChars = fittedLayout.getLineEnd(0, visibleEnd = true)
+            firstLineChars = firstLineLayout.getLineEnd(0, visibleEnd = true)
+            fittedLineRight = fittedLayout.getLineRight(0)
+        }
+        compose.waitForIdle()
+        assertEquals("Micro-adjusting letterSpacing must keep the same line wrap count", baseLineCount, fittedLineCount)
+        val rightMargin = containerPx - marginPx - fittedLineRight
+        assertTrue(
+            "Right margin ($rightMargin px) must match left margin ($marginPx px) within 8px",
+            kotlin.math.abs(rightMargin - marginPx) <= 8f,
+        )
+        assertEquals(
+            "Indented first line must fit exactly (bodyLineChars - 2) chars alongside the 2-char fitted indent",
+            bodyLineChars - 2,
+            firstLineChars,
+        )
     }
 
     private fun snapshot(name: String) {

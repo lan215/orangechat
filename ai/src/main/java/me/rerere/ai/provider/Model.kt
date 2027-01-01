@@ -118,3 +118,30 @@ fun Model.supportsDirectAudio(provider: ProviderSetting?): Boolean {
  */
 private val GPT_AUDIO_CHAT_COMPLETIONS_FAMILY =
     Regex("(^|/)(gpt-audio(?:-mini)?|gpt-4o(?:-mini)?-audio-preview)(?:-\\d{4}-\\d{2}-\\d{2})?$")
+
+private val DIRECT_GIF_NATIVE_FAMILIES = listOf(
+    Regex("""(?:^|[^a-z0-9])qwen[a-z0-9._-]*vl(?:$|[^a-z0-9])"""),
+    Regex("""(?:^|[^a-z0-9])qvq(?:$|[^a-z0-9])"""),
+    Regex("""(?:^|[^a-z0-9])qwen[-_.]?3[-_.][56](?:$|[^a-z0-9])"""),
+    Regex("""(?:^|[^a-z0-9])doubao[-_.]?(?:1[-_.][568]|seed|vision)"""),
+    Regex("""(?:^|[^a-z0-9])kimi[-_.]?k(?:2[-_.][56]|3)(?:$|[^a-z0-9])"""),
+    Regex("""^k3$"""),
+)
+
+/**
+ * 判断模型与当前通道是否原生支持直接接收并理解多帧动图 GIF。
+ *
+ * - Google 原生通道与转发的 Gemini 模型不接受 `image/gif` MIME，必须走拼图 PNG。
+ * - Qwen-VL / Qwen 3.5+、Doubao 视觉/多模态、Kimi K2.5+/K3 等具备原生多帧动图解析能力的模型，
+ *   在非 Google 通道下直接透传原始 `image/gif`。
+ * - 其余模型（如仅读首帧或不支持 GIF 的接口）回退为多帧拼图 PNG，确保模型能看清动作变化。
+ */
+fun Model.supportsDirectGif(provider: ProviderSetting?): Boolean {
+    if (type != ModelType.CHAT) return false
+    if (provider is ProviderSetting.Google) return false
+    val normalized = me.rerere.ai.registry.ModelIdNormalizer.stripRelayWrappers(modelId)
+        .substringAfterLast('/')
+        .lowercase()
+    if (normalized.isBlank() || "gemini" in normalized) return false
+    return DIRECT_GIF_NATIVE_FAMILIES.any { it.containsMatchIn(normalized) }
+}

@@ -53,6 +53,7 @@ import me.rerere.rikkahub.data.ai.transformers.collectInjections
 import me.rerere.rikkahub.data.ai.transformers.ExtraInfoInjectionCollector
 import me.rerere.rikkahub.data.ai.transformers.forProactiveExtraInfo
 import me.rerere.rikkahub.data.ai.transformers.transforms
+import me.rerere.tts.model.SpeechMarkup
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.interaction.ChatInteractionRepository
 import me.rerere.rikkahub.data.interaction.ReactionContextTurn
@@ -428,7 +429,6 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
             json = json,
             outputTransformers = outputTransformers,
             maxToolSteps = MAX_TOOL_STEPS,
-            disallowedPaidTools = PROACTIVE_DISALLOWED_PAID_TOOLS,
         )
     }
     private val activeRunCount = AtomicInteger(0)
@@ -440,10 +440,9 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
 
     companion object {
         private const val TAG = "ProactiveMessageTrigger"
-        private const val MAX_TOOL_STEPS = 5 // 主动消息最大工具调用步数
-        private val PROACTIVE_DISALLOWED_PAID_TOOLS = setOf("generate_image")
+        private const val MAX_TOOL_STEPS = PROACTIVE_MAX_TOOL_STEPS
         private const val MAX_PROACTIVE_CONTEXT_MESSAGES = 20
-        private const val GENERATION_WAKE_LOCK_TIMEOUT_MS = 10 * 60 * 1000L
+        private const val GENERATION_WAKE_LOCK_TIMEOUT_MS = 12 * 60 * 1000L
         // 外部触发（网关轮询）时跳过内部 minInterval 去重
         const val EXTRA_FORCE_TRIGGER = "force_trigger"
         // 激进模式设备事件上下文（由 DeviceEventAiTriggerService 传入）
@@ -460,6 +459,8 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
             ThinkTagTransformer,
             Base64ImageToLocalFileTransformer,
             RegexOutputTransformer,
+            me.rerere.rikkahub.data.ai.transformers.InteractionOutputTransformer,
+            me.rerere.rikkahub.data.ai.transformers.SpeechOutputTransformer,
         )
     }
 
@@ -507,11 +508,13 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                         launch {
                             executor.bindJob(task)
                             var conversationId: kotlin.uuid.Uuid? = null
-                            var outcome = "completed"
+                            var outcome = "skipped"
                             var failure: Throwable? = null
                             var selectedAppointment: ProactiveWakeup? = null
                             var appointmentMessageSaved = false
                             var failureStage = "准备会话和请求"
+                            var runActivityNote = ""
+                            val runArchive = ProactiveRunArchive(this@ProactiveMessageTriggerService, task.assistantId, task.conversationId)
                             val runAssistantMessageIds = linkedSetOf<Uuid>()
                             val protectedMessageIds = linkedSetOf<Uuid>()
                             try {
@@ -526,7 +529,10 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
 
                                 val wakeupStore = ProactiveWakeupStore(this@ProactiveMessageTriggerService)
                                 val appointment = task.appointmentToken?.let { token -> wakeupStore.all().singleOrNull { it.token == token } }
-                                if (task.appointmentToken != null && appointment == null) return@launch
+                                if (task.appointmentToken != null && appointment == null) {
+                                    outcome = "appointment_changed"
+                                    return@launch
+                                }
                                 if (!canRunProactiveWakeup(appointment, proactiveSetting, System.currentTimeMillis(),
                                         java.time.ZoneId.systemDefault(), manual = task.trigger == "manual")) {
                                     outcome = "disabled_or_quiet_hours"
@@ -536,10 +542,21 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                                     if (it) selectedAppointment = value
                                 }
                                 val targetAssistant = baseSettings.assistants.singleOrNull { it.id.toString() == task.assistantId }
-                                    ?: return@launch
+                                if (targetAssistant == null) {
+                                    outcome = "appointment_assistant_removed"
+                                    return@launch
+                                }
+                                // Do not route a group card through a single-assistant generator.
+                                if (targetAssistant.groupMembers != null) {
+                                    outcome = "group_background_not_supported"
+                                    return@launch
+                                }
                                 val assistantUuid = targetAssistant.id
                                 val conversation = executor.conversationSnapshot(Uuid.parse(task.conversationId))
-                                if (conversation == null || conversation.assistantId != assistantUuid) return@launch
+                                if (conversation == null || conversation.assistantId != assistantUuid) {
+                                    outcome = "appointment_conversation_removed"
+                                    return@launch
+                                }
 
                                 val latestUserMessage = conversation.currentMessages.lastOrNull { it.role == MessageRole.USER }
                                 if (latestUserMessage == null) {
@@ -550,7 +567,10 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                                         TimeUnit.MINUTES.toMillis(proactiveNoGenerationSlotMinutes().toLong()))
                                     return@launch
                                 }
-                                if (latestUserMessage.id.toString() != task.anchorUserMessageId) return@launch
+                                if (latestUserMessage.id.toString() != task.anchorUserMessageId) {
+                                    outcome = "user_returned"
+                                    return@launch
+                                }
                                 val loadedConversation = conversation
                                 // 跳过的唤醒只做只读检查，不为旧会话无谓冻结默认值。
                                 if (baseSettings.getChatModelOf(loadedConversation) == null) {
@@ -569,21 +589,32 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                                 val activityStore = ProactiveActivityStore(
                                     this@ProactiveMessageTriggerService, targetAssistant.id.toString(), loadedConversation.id.toString(),
                                 )
-                                fun recordActivity(outcome: String, note: String = "", tools: List<String> = emptyList()) {
+                                val memoStore = ProactiveMemoStore(
+                                    this@ProactiveMessageTriggerService, targetAssistant.id.toString(), loadedConversation.id.toString(),
+                                )
+                                val runStartedAtMillis = System.currentTimeMillis()
+                                fun recordActivity(outcome: String, note: String = "", tools: List<String> = emptyList(),
+                                                   details: List<ProactiveToolDetail> = emptyList()) {
                                     runCatching {
                                         activityStore.append(ProactiveActivity(
                                             id = "run:${task.taskId}:${outcome.hashCode()}:${System.currentTimeMillis()}",
                                             timestamp = System.currentTimeMillis(),
                                             outcome = outcome,
                                             note = note.take(240),
-                                            toolNames = tools.take(12),
+                                            toolNames = tools.take(32),
+                                            toolDetails = details.take(PROACTIVE_MAX_ACTIVITY_DETAILS),
+                                            archiveRunId = task.taskId,
                                         ))
-                                    }.onFailure { Log.w(TAG, "Could not persist proactive activity", it) }
+                                    }.onFailure {
+                                        Log.w(TAG, "Could not persist proactive activity", it)
+                                        if (details.isNotEmpty()) throw it
+                                    }
                                 }
                                 val proactiveState = stateStore.synchronizeWithUser(latestUserMessage.id.toString())
                                 val maxFollowUps = proactiveSetting.maxFollowUpMessages.coerceIn(1, 8)
+                                val contactAllowed = triggerSource == "manual" || proactiveState.followUpCount < maxFollowUps
                                 if (triggerSource != "manual" && (proactiveState.stopUntilUserReturns ||
-                                    proactiveState.followUpCount >= maxFollowUps)
+                                    (!contactAllowed && !proactiveSetting.allowSilentActivity))
                                 ) {
                                     outcome = "follow_up_limit"
                                     appointment?.let { consumeAppointment(it) }
@@ -675,9 +706,12 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                                     Log.e(ProactiveMessageService.TAG, "No model found for proactive message")
                                     return@launch
                                 }
-                                val priorActivities = activityStore.snapshot().takeLast(8)
+                                val priorActivities = groupProactiveActivities(activityStore.snapshot()).takeLast(8)
+                                val unfinishedMemos = memoStore.formatForProactivePrompt()
                                 val contextStr = proactiveMessageService.buildProactiveContext(settings, idleMinutes) +
-                                    "\n" + proactiveActivityText(priorActivities)
+                                    "\n" + proactiveActivityText(priorActivities) +
+                                    "\n" + runArchive.recentSummary() +
+                                    if (unfinishedMemos.isNotBlank()) "\n$unfinishedMemos" else ""
                                 val extraContext = extraInfoCollector.collect(
                                     settings = settings.forProactiveExtraInfo(),
                                     assistantId = assistant.id.toString(),
@@ -712,31 +746,96 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                                     return@launch
                                 }
 
-                                // 完整轮次复用聊天工具，轻量轮次只带记忆检索。AppUsage 需要额外授权；
-                                // 未授权时连它的 schema 都不暴露，更不会预先读取或注入任何手机使用数据。
+                                // Keep the existing background authorization boundary in both modes.
+                                // AppUsage 仍需单独开启「允许主动消息查岗」。
                                 val appUsageToolAllowed = proactiveSetting.allowProactiveAppUsage &&
                                     me.rerere.rikkahub.data.ai.tools.SystemToolOption.AppUsage in
                                     settings.systemToolsSetting.getEnabledOptions()
+                                val modelSupportsTools = me.rerere.ai.provider.ModelAbility.TOOL in model.abilities
                                 val fullTools = useFullProactiveTools(proactiveSetting, Random.nextInt(100)) &&
-                                    me.rerere.ai.provider.ModelAbility.TOOL in model.abilities
-                                val candidateTools = if (fullTools) chatService.buildAvailableTools(
-                                    settings = settings,
-                                    assistant = assistant,
-                                    conversationId = conversationId,
-                                    conversation = activeConversation,
-                                    allowAppUsage = appUsageToolAllowed,
-                                    allowImageGeneration = false,
-                                    headless = true,
-                                ) else if (me.rerere.ai.provider.ModelAbility.TOOL in model.abilities) {
-                                    chatService.buildProactiveMemoryTools(assistant) +
-                                        chatService.buildProactiveWakeupTools(settings, assistant, activeConversation)
-                                } else emptyList()
-                                // Plugin/MCP tools may invoke arbitrary paid models or external APIs, which
-                                // cannot participate in this task's network-turn budget. Keep them foreground-only.
-                                val tools = candidateTools.filterNot {
-                                    it.name == "generate_image" || it.name == "text_to_speech" ||
-                                        it.name.startsWith("plg_") || it.name.startsWith("mcp_")
+                                    modelSupportsTools
+                                val turnImageScope = if (modelSupportsTools) {
+                                    me.rerere.rikkahub.plugin.provider.TurnImageScope.create(
+                                        conversationId = conversationId.toString(),
+                                        messages = activeConversation.currentMessages,
+                                        allowedRoots = listOf(
+                                            java.io.File(filesDir, "images"),
+                                            java.io.File(filesDir, "upload"),
+                                        ),
+                                        branchAnchorId = me.rerere.rikkahub.plugin.provider.TurnImageScope
+                                            .computeLogicalTurnAnchor(activeConversation.currentMessages),
+                                    )
+                                } else null
+                                val listenCatalog = me.rerere.rikkahub.data.listen.ListenTurnCatalog(
+                                    assistant.id.toString(), conversationId.toString(),
+                                )
+                                myJob.invokeOnCompletion { listenCatalog.close() }
+                                suspend fun buildCurrentProactiveCandidates(): List<me.rerere.rikkahub.data.ai.tools.loading.ToolCandidate> {
+                                    if (!modelSupportsTools) return emptyList()
+                                    val liveSettings = settingsStore.settingsFlow.first().withConversationConfig(activeConversation)
+                                    val liveAssistant = liveSettings.getAssistantOf(activeConversation)
+                                    val liveAppUsageAllowed = liveSettings.proactiveMessageSetting.allowProactiveAppUsage &&
+                                        me.rerere.rikkahub.data.ai.tools.SystemToolOption.AppUsage in
+                                        liveSettings.systemToolsSetting.getEnabledOptions()
+                                    val baseCandidates = if (fullTools) {
+                                        chatService.assembleChatTurnCandidates(
+                                            assistant = liveAssistant,
+                                            conversationId = conversationId.toString(),
+                                            candidates = chatService.buildAvailableToolCandidates(
+                                                settings = liveSettings,
+                                                assistant = liveAssistant,
+                                                conversationId = conversationId,
+                                                conversation = activeConversation,
+                                                allowAppUsage = liveAppUsageAllowed,
+                                                allowImageGeneration = false,
+                                                headless = true,
+                                                momentsTurnAnchorUserId = latestUserMessage.id,
+                                                turnImageScope = turnImageScope,
+                                                listenCatalog = listenCatalog,
+                                            ),
+                                        )
+                                    } else {
+                                        (chatService.buildProactiveMemoryTools(liveAssistant) +
+                                            chatService.buildProactiveWakeupTools(liveSettings, liveAssistant, activeConversation))
+                                            .map { me.rerere.rikkahub.data.ai.tools.loading.ToolCatalogBuilder.builtinCandidate(it) }
+                                    }
+                                    val proactiveNativeCandidates = (
+                                        chatService.buildProactiveActivityTools(liveAssistant, activeConversation) +
+                                            chatService.buildProactiveMemoTools(liveAssistant, activeConversation)
+                                        ).map {
+                                        me.rerere.rikkahub.data.ai.tools.loading.ToolCatalogBuilder.builtinCandidate(
+                                            it,
+                                            moduleOverride = "proactive",
+                                        )
+                                    }
+                                    return selectProactiveToolCandidates(baseCandidates + proactiveNativeCandidates, emptyList())
+                                        .filter { canExecuteProactiveTool(it.tool.name) }
                                 }
+                                val initialCandidates = buildCurrentProactiveCandidates()
+                                val useProactiveOnDemand = modelSupportsTools &&
+                                    assistant.toolLoading.mode == me.rerere.rikkahub.data.ai.tools.loading.ToolLoadingMode.ON_DEMAND
+                                val proactiveDiscoveryStore = if (useProactiveOnDemand) {
+                                    me.rerere.rikkahub.data.ai.tools.loading.ToolDiscoveryStore(
+                                        context = this@ProactiveMessageTriggerService,
+                                        assistantId = assistant.id.toString(),
+                                        scope = "bg",
+                                    )
+                                } else null
+                                val proactiveToolLoadSession = if (useProactiveOnDemand) {
+                                    me.rerere.rikkahub.data.ai.tools.loading.ToolLoadSession(
+                                        assistantId = assistant.id.toString(),
+                                        conversationId = conversationId.toString(),
+                                        runId = task.taskId,
+                                        scope = me.rerere.rikkahub.data.ai.tools.loading.ToolLoadScope.PROACTIVE,
+                                        config = assistant.toolLoading,
+                                        newGroupsNoticeProvider = { catalog ->
+                                            val pending = proactiveDiscoveryStore?.pendingNewGroups(catalog).orEmpty()
+                                            val notice = proactiveDiscoveryStore?.formatNotice(pending).orEmpty()
+                                            notice to pending.map { it.groupKey }
+                                        },
+                                    )
+                                } else null
+                                val tools = initialCandidates.map { it.tool }
                                 val timeline = if (appUsageToolAllowed && proactiveSetting.includeAppTimeline) {
                                     AppUsageService(this@ProactiveMessageTriggerService).getRecentProactiveTimeline()
                                 } else ""
@@ -769,20 +868,15 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                                     rawHistoryMessages
                                 }
 
-                                // Gemini 的 content 协议要求 functionCall 轮必须紧跟在 user 或
-                                // functionResponse 之后。我们把 tool 调用和结果都存在 assistant
-                                // 消息里，截断窗口又可能只切到一半，所以直接回放历史会让 Gemini
-                                // 返回 400：
-                                //   "Please ensure that function call turn comes immediately after a
-                                //    user turn or after a function response turn."
-                                // 主动消息本来就是"接一轮新话题"，历史里的 tool 协议没有回放价值，
-                                // 这里剥掉它（本轮可用工具不受影响）。
+                                // Gemini 要求 functionCall 必须紧跟在 user 或 functionResponse 之后。
+                                // GoogleProvider 已合并相邻 assistant 消息，因此这里只需剥离截断窗口开头、
+                                // 出现在第一条 user 之前的孤立 assistant 工具记录，其余历史工具完整保留以延续记忆。
                                 val strictToolAlternation = providerSetting is ProviderSetting.Google
                                 if (strictToolAlternation) {
-                                    trace.event("provider_compat", "google_tool_history_stripped=true")
+                                    trace.event("provider_compat", "google_leading_tool_history_sanitized=true")
                                 }
                                 val protocolSafeHistory = if (strictToolAlternation) {
-                                    stripHistoricalToolParts(providerSafeHistory)
+                                    stripLeadingAssistantToolParts(providerSafeHistory)
                                 } else {
                                     providerSafeHistory
                                 }
@@ -825,12 +919,7 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                                             java.time.Instant.ofEpochMilli(it.timeMillis).atZone(java.time.ZoneId.systemDefault()) +
                                             "\n约定缘由：${it.reason}\n请先依据最新聊天判断缘由是否仍适用，再决定如何联系；" +
                                             "这不是用户的新消息，也不是预写的待发送正文。\n"
-                                    } ?: "") + if (fullTools) {
-                                        "\n这次可按需使用已配置的工具。"
-                                    } else {
-                                        "\n这次是轻量判断，可使用列出的记忆搜索与联系时间约定工具；若没有工具，就依据现有上下文判断。" +
-                                            "不能声称完成未实际执行的外部行动。"
-                                    },
+                                    } ?: "") + "\n只使用本轮实际提供的后台工具，不能声称已完成未执行的操作。",
                                     state = proactiveState,
                                     maxFollowUps = maxFollowUps,
                                     allowAppUsage = appUsageToolAllowed && tools.any { it.name == "get_app_usage" },
@@ -905,6 +994,23 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                                     activityStore = activityStore,
                                     reactionTurn = reactionTurn,
                                     task = task,
+                                    startedAtMillis = runStartedAtMillis,
+                                    remainingDailyTurns = {
+                                        executor.store.remainingDailyModelTurns(
+                                            executor.host(listOf(task.conversationId)),
+                                            System.currentTimeMillis(),
+                                        )
+                                    },
+                                    stepSnapshotProvider = proactiveToolLoadSession?.let { loadSession ->
+                                        { step, isFinalTurn ->
+                                            val liveCandidates = if (step == 0) initialCandidates else buildCurrentProactiveCandidates()
+                                            loadSession.resolveStepSnapshot(
+                                                candidates = liveCandidates,
+                                                remainingToolSteps = (MAX_TOOL_STEPS - step).coerceAtLeast(0),
+                                                isFinalTurn = isFinalTurn,
+                                            )
+                                        }
+                                    },
                                 )
 
                                 // 部分 thinking 模型会结束在 Reasoning/Tool 上而没有 Text 正文。
@@ -923,7 +1029,7 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                                     val finalizePrompt = UIMessage(
                                         role = MessageRole.USER,
                                         parts = listOf(UIMessagePart.Text(
-                                            "根据刚才的想法给出最终结果。只输出 [PASS]、[WAIT:分钟]、[STOP]，" +
+                                            "根据刚才的想法给出最终结果。只输出 [SILENT]、[PASS]、[WAIT:分钟]、[STOP]，" +
                                                 "或者真正想说的一句话；不要再次解释过程。"
                                         )),
                                     )
@@ -1019,13 +1125,22 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                                     .joinToString("\n") { it.text }.trim()
                                 val reasoningText = aiMessage.parts.filterIsInstance<UIMessagePart.Reasoning>()
                                     .joinToString("\n") { it.reasoning }
-                                val decision = parseProactiveDecision(
+                                val contact = parseProactiveDecision(
                                     rawText,
                                     reasoningText,
                                     hasJumpFlag,
-                                    alwaysRespond = proactiveSetting.alwaysRespond,
+                                    alwaysRespond = latestProactiveSetting.alwaysRespond,
                                 )
-                                val replyText = decision.message
+                                // Parse contact/notes first. Only the spoken words go to notifications and state.
+                                val replyText = SpeechMarkup.transcript(contact.message).trim()
+                                val mayContact = triggerSource == "manual" ||
+                                    proactiveState.followUpCount < latestProactiveSetting.maxFollowUpMessages.coerceIn(1, 8)
+                                val decision = limitProactiveContact(contact, mayContact && replyText.isNotBlank())
+                                runActivityNote = decision.activityNote
+                                decision.pendingTodos.forEach { todo ->
+                                    runCatching { memoStore.add(title = todo) }
+                                        .onFailure { Log.w(TAG, "Could not persist proactive todo memo", it) }
+                                }
                                 val shouldJump = decision.shouldJump
                                 val decisionSlotMinutes = when {
                                     decision.stopUntilUserReturns -> 240
@@ -1040,24 +1155,6 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                                     stateStore.stopUntilUserReturns(proactiveState)
                                 }
 
-                                // 若移除了标记，同步更新 session 里 aiMessage 的文本 parts
-                                val cleanedAiMessage = if (rawText != replyText) {
-                                    var visibleTextWritten = false
-                                    aiMessage.copy(
-                                        parts = aiMessage.parts.map { part ->
-                                            if (part is UIMessagePart.Text) {
-                                                if (!visibleTextWritten) {
-                                                    visibleTextWritten = true
-                                                    UIMessagePart.Text(replyText)
-                                                } else {
-                                                    UIMessagePart.Text("")
-                                                }
-                                            } else {
-                                                part
-                                            }
-                                        }
-                                    )
-                                } else aiMessage
                                 trace.event(
                                     "decision",
                                     "send=${decision.shouldSend} wait=${decision.waitMinutes ?: 0} " +
@@ -1085,27 +1182,44 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                                     tools = finalMessages.filter { it.id in runAssistantMessageIds }
                                         .flatMap { it.getTools() }.filter { it.isExecuted }
                                         .map { it.toolName.take(80) }.distinct(),
+                                    details = proactiveRunToolDetails(finalMessages, runAssistantMessageIds),
                                 )
 
                                 if (!decision.shouldSend) {
                                     outcome = when {
+                                        decision.silentActivity -> "silent"
                                         decision.stopUntilUserReturns -> "stop"
                                         decision.waitMinutes != null -> "wait"
                                         else -> "pass"
                                     }
+                                    proactiveToolLoadSession?.pendingDiscoveryGroupKeys()?.takeIf { it.isNotEmpty() }?.let { ackKeys ->
+                                        runCatching { proactiveDiscoveryStore?.acknowledge(ackKeys) }
+                                    }
                                     Log.d(ProactiveMessageService.TAG, "AI chose to skip proactive message")
+                                    executor.store.finish(task.taskId, ProactiveTaskStatus.Completed, outcome)
                                 } else {
                                     failureStage = "保存消息"
-                                    val completedMessages = (finalMessages.filter {
-                                        it.id in runAssistantMessageIds && it.id != aiMessage.id
-                                    } + cleanedAiMessage).associateBy { it.id }.values.map { completed ->
-                                        completed.copy(
-                                            parts = completed.parts.map { part ->
-                                                if (part is UIMessagePart.Text) part.copy(text = stripProactiveNotes(part.text)) else part
-                                            },
-                                            finishedAt = kotlin.time.Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()),
-                                        )
-                                    }
+                                    val postcardImages = proactivePostcardImages(
+                                        messages = finalMessages,
+                                        runMessageIds = runAssistantMessageIds,
+                                        decision = decision,
+                                        currentSettings = settingsStore.settingsFlowRaw.first(),
+                                        assistantId = assistant.id,
+                                        manual = task.trigger == "manual",
+                                    )
+                                    val mergedMessage = fitProactiveCommitBudget(
+                                        message = buildProactivePublishedMessage(
+                                            finalMessages = finalMessages,
+                                            runMessageIds = runAssistantMessageIds,
+                                            finalMessage = aiMessage,
+                                            replyText = decision.message,
+                                            postcardImages = postcardImages,
+                                        ),
+                                        archiveRunId = task.taskId,
+                                    )
+                                    val completedMessages = listOf(mergedMessage.copy(
+                                        finishedAt = kotlin.time.Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()),
+                                    ))
                                     currentCoroutineContext().ensureActive()
                                     val published = chatService.publishProactiveMessages(
                                         conversationId, assistant.id, latestUserMessage.id, task, completedMessages, executor,
@@ -1120,6 +1234,9 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                                     }
                                     appointmentMessageSaved = true
                                     outcome = "sent"
+                                    proactiveToolLoadSession?.pendingDiscoveryGroupKeys()?.takeIf { it.isNotEmpty() }?.let { ackKeys ->
+                                        runCatching { proactiveDiscoveryStore?.acknowledge(ackKeys) }
+                                    }
                                     reactionTurn.onGenerationSucceeded(completedMessages.last())
                                     stateStore.recordSent(
                                         state = proactiveState,
@@ -1174,6 +1291,8 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                                 // (settingsFlow.first()) 会立刻抛 CancellationException，导致 scheduleNext 被跳过、
                                 // 定时链断裂。NonCancellable 保证这段收尾逻辑跑完。
                                 withContext(NonCancellable) {
+                                    runCatching { runArchive.finish(task.taskId, outcome, runActivityNote) }
+                                        .onFailure { Log.w(TAG, "Could not finalize proactive run archive", it) }
                                     selectedAppointment?.let { appointment ->
                                         runCatching {
                                             withContext(Dispatchers.IO) {
@@ -1189,8 +1308,9 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                                     ProactiveActivityStore(this@ProactiveMessageTriggerService,
                                         task.assistantId, task.conversationId).append(ProactiveActivity(
                                         id = "outcome:${task.taskId}", timestamp = System.currentTimeMillis(),
-                                        outcome = "主动消息：$outcome",
+                                        outcome = proactiveWakeupOutcome(outcome),
                                         note = failure?.let { "${it::class.simpleName}" }.orEmpty(),
+                                        archiveRunId = task.taskId,
                                     ))
                                 }.onFailure { Log.w(TAG, "Could not persist per-assistant outcome", it) }
                                 conversationId?.let { chatService.removeConversationReference(it) }
@@ -1334,6 +1454,9 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
         activityStore: ProactiveActivityStore,
         reactionTurn: ReactionContextTurn,
         task: ProactiveTask,
+        startedAtMillis: Long = System.currentTimeMillis(),
+        remainingDailyTurns: suspend () -> Int = { Int.MAX_VALUE },
+        stepSnapshotProvider: (suspend (step: Int, isFinalTurn: Boolean) -> me.rerere.rikkahub.data.ai.tools.loading.ToolStepSnapshot)? = null,
     ): Triple<List<UIMessage>, Boolean, Boolean> = toolGenerationRunner.generateWithTools(
         conversationId = conversationId,
         providerImpl = providerImpl,
@@ -1350,6 +1473,9 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
         activityStore = activityStore,
         reactionTurn = reactionTurn,
         task = task,
+        startedAtMillis = startedAtMillis,
+        remainingDailyTurns = remainingDailyTurns,
+        stepSnapshotProvider = stepSnapshotProvider,
     )
 
     override fun onBind(intent: Intent?): android.os.IBinder? = null

@@ -12,6 +12,19 @@ import org.junit.Test
 
 class ImageGenerationSchemaTest {
     @Test
+    fun losingEveryRequestedReferenceStopsImageGeneration() {
+        val missing = emptyList<String>()
+        assertTrue(runCatching {
+            requireUsableImageReferences(missing, listOf("missing-attachment"), emptyList(), emptyList())
+        }.isFailure)
+        assertTrue(runCatching {
+            requireUsableImageReferences(missing, emptyList(), listOf("missing-hub-id"), emptyList())
+        }.isFailure)
+        requireUsableImageReferences(missing, emptyList(), emptyList(), emptyList())
+        requireUsableImageReferences(listOf("resolved"), listOf("missing"), listOf("valid"), emptyList())
+    }
+
+    @Test
     fun `prompt is a JSON schema object rather than a string`() {
         val schema = imageGenerationInputSchema()
         assertEquals(listOf("prompt"), schema.required)

@@ -8,6 +8,7 @@ package me.rerere.ai.provider.providers
 
 import android.content.Context
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
@@ -209,7 +210,12 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
             methods.any { it.contains("embed") } -> ModelType.EMBEDDING
             else -> ModelType.CHAT
         }
-        return Model(modelId = id, displayName = stringField("displayName") ?: id, type = type)
+        return Model(
+            modelId = id,
+            displayName = stringField("displayName") ?: id,
+            type = type,
+            outputModalities = ModelRegistry.MODEL_OUTPUT_MODALITIES.getData(id),
+        )
     }
 
     override suspend fun generateText(
@@ -703,9 +709,9 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
         supportsAudio: Boolean,
     ): JsonArray {
         return buildJsonArray {
-            messages
-                .filter { it.role != MessageRole.SYSTEM && it.isValidToUpload() }
-                .forEachIndexed { messageIndex, original ->
+            mergeConsecutiveAssistantMessages(
+                messages.filter { it.role != MessageRole.SYSTEM && it.isValidToUpload() }
+            ).forEachIndexed { messageIndex, original ->
                     // Old/imported records may lack IDs. Give each occurrence a stable,
                     // request-only identity shared by its call and result; never match by name.
                     val message = original.copy(parts = original.parts.mapIndexed { partIndex, part ->
@@ -1108,32 +1114,37 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
 
         val targetCount = numOfImages.coerceIn(1, 4)
         val collected = mutableListOf<ImageGenerationItem>()
-        var attempts = 0
-        while (collected.size < targetCount && attempts < targetCount) {
-            attempts++
-            val request = transformRequest(
-                providerSetting = providerSetting,
-                request = Request.Builder()
-                    .url(url)
-                    .headers(customHeaders.toHeaders())
-                    .post(requestBody.toJsonRequestBody())
-                    .configureReferHeaders(providerSetting.baseUrl)
-                    .build()
-            )
-            val bodyStr = client.newCall(request).await().use { response ->
-                if (!response.isSuccessful) {
-                    error("Failed to generate image: ${response.code} ${response.body.string()}")
+        // Each successful request contributes at least one image. Never repeat a failed paid call.
+        try {
+            while (collected.size < targetCount) {
+                val request = transformRequest(
+                    providerSetting = providerSetting,
+                    request = Request.Builder()
+                        .url(url)
+                        .headers(customHeaders.toHeaders())
+                        .post(requestBody.toJsonRequestBody())
+                        .configureReferHeaders(providerSetting.baseUrl)
+                        .build()
+                )
+                val bodyStr = client.newCall(request).await().use { response ->
+                    if (!response.isSuccessful) {
+                        error("Failed to generate image: ${response.code} ${response.body.string()}")
+                    }
+                    response.body.string()
                 }
-                response.body.string()
+                val parsed = parseGeminiImageResponse(bodyStr)
+                if (parsed.isEmpty()) {
+                    val fallbackMessage = extractGeminiImageFailureDetail(bodyStr)
+                    error("Google image model returned no images${fallbackMessage?.let { ": $it" } ?: ""}")
+                }
+                collected.addAll(parsed)
             }
-            val parsed = parseGeminiImageResponse(bodyStr)
-            if (parsed.isEmpty()) {
-                val fallbackMessage = extractGeminiImageFailureDetail(bodyStr)
-                error("Google image model returned no images${fallbackMessage?.let { ": $it" } ?: ""}")
-            }
-            collected.addAll(parsed)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            if (collected.isEmpty()) throw failure
+            return ImageGenerationResult(collected, partialFailure = failure.message ?: "Image generation failed")
         }
-
         return ImageGenerationResult(items = collected.take(targetCount))
     }
 

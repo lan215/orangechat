@@ -779,6 +779,30 @@ class GoogleProviderMessageTest {
         assertTrue(first.toolCallId != second.toolCallId)
     }
 
+    @Test
+    fun `consecutive assistant messages with proactive tool cards merge cleanly without consecutive model turns`() {
+        val messages = listOf(
+            UIMessage.user("我去睡了"),
+            UIMessage.assistant("晚安"),
+            UIMessage(
+                role = MessageRole.ASSISTANT,
+                parts = listOf(
+                    createExecutedTool("game-1", "play_game", """{"move":"A1"}""", "你赢了"),
+                    UIMessagePart.Text("刚刚玩了一把游戏！"),
+                ),
+            ),
+            UIMessage.user("好玩吗"),
+        )
+        val contents = invokeBuildContents(messages)
+        val roles = contents.map { it.jsonObject["role"]!!.jsonPrimitive.content }
+        assertEquals(listOf("user", "model", "user", "model", "user"), roles)
+        val firstModelParts = contents[1].jsonObject["parts"]!!.jsonArray
+        assertTrue(firstModelParts.any { it.jsonObject["text"]?.jsonPrimitive?.content == "晚安" })
+        assertTrue(firstModelParts.any { it.jsonObject.containsKey("functionCall") })
+        val responseParts = contents[2].jsonObject["parts"]!!.jsonArray
+        assertTrue(responseParts.any { it.jsonObject.containsKey("functionResponse") })
+    }
+
     private fun createExecutedTool(
         callId: String,
         name: String,
