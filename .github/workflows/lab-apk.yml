@@ -67,6 +67,22 @@ jobs:
           --no-daemon --max-workers=2
           -Pkotlin.compiler.execution.strategy=in-process
           '-Dorg.gradle.jvmargs=-Xmx5g -Dfile.encoding=UTF-8'
+      - name: Report failed unit tests without uploading logs or test inputs
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, xml.etree.ElementTree as ET
+          def safe(value):
+              return re.sub(r'[^A-Za-z0-9._$ -]', '_', value)[:120]
+          for xml in pathlib.Path('app/build/test-results/testDebugUnitTest').glob('TEST-*.xml'):
+              for case in ET.parse(xml).iter('testcase'):
+                  for failure in case.findall('failure') + case.findall('error'):
+                      name = safe(case.get('name', ''))
+                      kind = safe(failure.get('type', ''))
+                      frames = re.findall(r'\(([a-zA-Z0-9_]+[.]kt:[0-9]+)\)', failure.text or '')
+                      locations = ', '.join(dict.fromkeys(frames))[:350]
+                      print(f"::error title=Unit test::{safe(case.get('classname', ''))}.{name} - {kind} {locations}")
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: Lab-UNSIGNED-for-signing

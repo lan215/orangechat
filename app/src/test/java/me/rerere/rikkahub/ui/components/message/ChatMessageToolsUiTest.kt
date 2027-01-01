@@ -12,6 +12,10 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.performClick
 import androidx.compose.material3.Text
 import me.rerere.ai.ui.GroupReceipt
+import me.rerere.highlight.HighlightToken
+import me.rerere.highlight.Highlighter
+import me.rerere.highlight.LocalHighlighter
+import org.mockito.Mockito
 import me.rerere.rikkahub.service.GROUP_PAT
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
@@ -38,6 +42,13 @@ class ChatMessageToolsUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test fun groupReceiptsUseOneQuietSummaryAndKeepImagesAndPatsSeparate() {
+        // RouteActivity supplies this in the app. Render real JSON UI without starting the
+        // Android-only QuickJS runtime inside the host JVM. Preserve the text verbatim.
+        val highlighter = Mockito.mock(Highlighter::class.java, org.mockito.stubbing.Answer<Any?> { call ->
+            if (call.method.name == "highlight") {
+                arrayListOf<HighlightToken>(HighlightToken.Plain(call.arguments[0] as String))
+            } else Mockito.RETURNS_DEFAULTS.answer(call)
+        })
         val search = GroupReceipt("mcp", "action", "source_message_search", "ARG",
             listOf(UIMessagePart.Text("RESULT"), UIMessagePart.Image("hidden")), "done")
         val photo = GroupReceipt("gallery", "public", "查看照片", "{}", listOf(UIMessagePart.Image("shown")), "done")
@@ -48,6 +59,7 @@ class ChatMessageToolsUiTest {
                 val settings = Settings.dummy()
                 CompositionLocalProvider(LocalSettings provides settings,
                     LocalDisplaySettings provides settings.displaySetting,
+                    LocalHighlighter provides highlighter,
                     LocalNavController provides Navigator(mutableListOf())) {
                     androidx.compose.foundation.layout.Column {
                         GroupToolRecords("A", listOf(search, pat, photo, denied)) { images, _ ->
@@ -79,6 +91,7 @@ class ChatMessageToolsUiTest {
         compose.onNodeWithText("RESULT").assertDoesNotExist()
         compose.onNodeWithText("查看照片").performClick()
         compose.onNodeWithText("查看照片 · 公开").assertExists()
+        compose.onNodeWithText("json", useUnmergedTree = true).assertExists()
         compose.onAllNodesWithText("shown").assertCountEquals(1)
         compose.onNodeWithText("关闭").performClick()
         compose.onNodeWithText("读取邮件 · 未执行").performClick()

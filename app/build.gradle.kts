@@ -415,6 +415,7 @@ dependencies {
     testImplementation(testFixtures(project(":plugin-localdata")))
     testImplementation(testFixtures(project(":plugin-localtasks")))
     testImplementation(libs.junit)
+    testImplementation("org.mockito:mockito-core:5.14.2")
     testImplementation(libs.androidx.ui.test.junit4)
     testImplementation("androidx.test:core:1.7.0")
     testImplementation("androidx.test.espresso:espresso-core:3.7.0")
