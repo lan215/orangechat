@@ -12,7 +12,7 @@ plugins {
 }
 
 // Public app version is independent from the upstream engine/theme compatibility version.
-val xgbVersion = "1.0.0-beta.1"
+val xgbVersion = "1.0.0-beta.2"
 
 android {
     namespace = "me.rerere.rikkahub"

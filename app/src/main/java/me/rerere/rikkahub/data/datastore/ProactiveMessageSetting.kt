@@ -8,6 +8,18 @@ package me.rerere.rikkahub.data.datastore
 
 import kotlinx.serialization.Serializable
 
+internal const val DEFAULT_ALWAYS_RESPOND_PROMPT = """你可以结合之前的聊天内容，延续还没有聊完的话题，或者分享一些后来想到的事情。
+
+如果之前的话题已经自然结束，也可以主动开启一个新的话题，不必拘泥于上一次的聊天内容。
+
+你也可以看看自己手边有哪些可用的工具，根据自己的兴趣和想法，做一些自己想做的事情，再决定想和对方分享些什么。
+
+不一定每次都要询问对方在做什么，也不需要刻意寻找一个联系对方的理由。可以分享近况、表达想念、说些琐碎的小事，或者单纯地想找对方说说话。
+
+如果之前已经主动发过消息但还没有得到回应，请记得自己说过什么，避免重复相同的内容，也不必反复催促对方回复。
+
+按照你自己的性格、想法和习惯，自然地与对方交流。"""
+
 @Serializable
 data class ProactiveMessageSetting(
     val enabled: Boolean = false,
@@ -51,6 +63,8 @@ data class ProactiveMessageSetting(
     // Migrated once by the dispatcher/settings page; each participant pins one owned window.
     val assistantConfigs: List<AssistantProactiveConfig>? = null,
     val globalPolicy: ProactiveGlobalPolicy = ProactiveGlobalPolicy(),
+    // null follows the default; an explicitly empty draft disables only the optional guidance.
+    val alwaysRespondPrompt: String? = null,
 )
 
 @Serializable

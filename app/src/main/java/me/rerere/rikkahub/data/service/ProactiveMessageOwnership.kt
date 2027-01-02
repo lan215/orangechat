@@ -26,6 +26,7 @@ internal fun buildProactiveRequestMessages(
     historyMessages: List<UIMessage>,
     summary: String?,
     context: String,
+    requireContact: Boolean = false,
 ): List<UIMessage> = beginProactiveRequest(
     buildConversationRequestMessages(
         systemPrompt = systemPrompt,
@@ -34,13 +35,19 @@ internal fun buildProactiveRequestMessages(
         summary = summary,
     ).withoutHistoricalCameraImages(),
     context = context,
+    requireContact = requireContact,
 )
 
 /** A new background decision is a request-only user turn, never a persisted chat message. */
-internal fun beginProactiveRequest(messages: List<UIMessage>, context: String = ""): List<UIMessage> =
+internal fun beginProactiveRequest(
+    messages: List<UIMessage>,
+    context: String = "",
+    requireContact: Boolean = false,
+): List<UIMessage> =
     messages + UIMessage.user(
         "<proactive_trigger>这是应用发起的一次后台判断，不是对方的新发言。" +
-            "请依据以上聊天与本次背景信息，决定发送、等待或停止，不要重新回答历史提问。" +
+            (if (requireContact) "请结合以上聊天和本次背景主动联系对方，不要重新回答历史提问。"
+             else "请依据以上聊天与本次背景信息，决定发送、等待或停止，不要重新回答历史提问。") +
             "</proactive_trigger>" + context.takeIf { it.isNotBlank() }?.let { "\n\n$it" }.orEmpty(),
     )
 

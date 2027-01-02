@@ -613,7 +613,7 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                                 val proactiveState = stateStore.synchronizeWithUser(latestUserMessage.id.toString())
                                 val maxFollowUps = proactiveSetting.maxFollowUpMessages.coerceIn(1, 8)
                                 val contactAllowed = triggerSource == "manual" || proactiveState.followUpCount < maxFollowUps
-                                if (triggerSource != "manual" && (proactiveState.stopUntilUserReturns ||
+                                if (triggerSource != "manual" && ((!proactiveSetting.alwaysRespond && proactiveState.stopUntilUserReturns) ||
                                     (!contactAllowed && !proactiveSetting.allowSilentActivity))
                                 ) {
                                     outcome = "follow_up_limit"
@@ -912,6 +912,7 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                                 trace.event("background_injections", "count=${proactiveInjections.size}")
 
                                 // 构建系统提示词（包含记忆 + 上下文，都放在最后面避免被网关淹没）
+                                val requireContact = contactAllowed && proactiveSetting.alwaysRespond
                                 val systemPrompt = buildSystemPrompt(
                                     assistant = assistant,
                                     context = contextStr + "\n" + task.admittedConfig?.effectivePromptOverride.orEmpty() + "\n" + timeline + (appointment?.let {
@@ -926,7 +927,8 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                                     proactiveInjections = proactiveInjections,
                                     latestUserText = latestUserText,
                                     latestAssistantText = latestRegularAssistantText,
-                                    alwaysRespond = proactiveSetting.alwaysRespond,
+                                    alwaysRespond = requireContact,
+                                    alwaysRespondPrompt = proactiveSetting.alwaysRespondPrompt,
                                 )
 
                                 // Keep the wake-up user turn request-only. Claude/Gemini cannot start from
@@ -939,6 +941,7 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                                         historyMessages = historyMessages,
                                         summary = activeConversation.summaryForGeneration(),
                                         context = extraContext.orEmpty(),
+                                        requireContact = requireContact,
                                     ),
                                     forSending = true,
                                 ).transforms(
@@ -994,6 +997,7 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                                     activityStore = activityStore,
                                     reactionTurn = reactionTurn,
                                     task = task,
+                                    requireContact = requireContact,
                                     startedAtMillis = runStartedAtMillis,
                                     remainingDailyTurns = {
                                         executor.store.remainingDailyModelTurns(
@@ -1017,6 +1021,10 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                                 // 追加一次禁用工具和推理的收尾生成，确保得到真正可发送的最终消息，
                                 // 同时不把内部思考内容直接暴露给用户。
                                 val generatedAssistant = finalMessages.lastOrNull { it.role == MessageRole.ASSISTANT }
+                                if (requireContact && (generatedAssistant == null || generatedAssistant.id !in runAssistantMessageIds)) {
+                                    outcome = "empty_response"
+                                    return@launch
+                                }
                                 val generatedText = generatedAssistant?.parts
                                     ?.filterIsInstance<UIMessagePart.Text>()
                                     ?.joinToString("\n") { it.text }
@@ -1024,14 +1032,31 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                                 val hasReasoning = generatedAssistant?.parts
                                     ?.filterIsInstance<UIMessagePart.Reasoning>()
                                     ?.any { it.reasoning.isNotBlank() } == true
-                                if (generatedText.isBlank() && hasReasoning) {
-                                    Log.w(TAG, "Thinking response has no final text; requesting a final user-visible message")
-                                    val finalizePrompt = UIMessage(
-                                        role = MessageRole.USER,
-                                        parts = listOf(UIMessagePart.Text(
-                                            "根据刚才的想法给出最终结果。只输出 [SILENT]、[PASS]、[WAIT:分钟]、[STOP]，" +
-                                                "或者真正想说的一句话；不要再次解释过程。"
-                                        )),
+                                val firstDecision = if (requireContact) {
+                                    parseProactiveDecision(generatedText, "", false, alwaysRespond = true)
+                                } else null
+                                val needsFinalText = if (firstDecision != null) {
+                                    !firstDecision.shouldSend || SpeechMarkup.transcript(firstDecision.message).isBlank()
+                                } else generatedText.isBlank() && hasReasoning
+                                if (needsFinalText) {
+                                    if (requireContact) {
+                                        val current = settingsStore.settingsFlow.first().proactiveMessageSetting
+                                        val anchor = executor.conversationSnapshot(conversationId)?.currentMessages
+                                            ?.lastOrNull { it.role == MessageRole.USER }?.id
+                                        if (anchor != latestUserMessage.id || !current.alwaysRespond ||
+                                            !canRunProactiveWakeup(appointment, current, System.currentTimeMillis(),
+                                                java.time.ZoneId.systemDefault(), manual = task.trigger == "manual") ||
+                                            (triggerSource != "manual" && proactiveState.followUpCount >= current.maxFollowUpMessages.coerceIn(1, 8))
+                                        ) {
+                                            outcome = "cancelled"
+                                            return@launch
+                                        }
+                                        hasJumpFlag = false
+                                    }
+                                    val finalizePrompt = UIMessage.user(
+                                        if (requireContact) "请直接输出 [CONTACT] 和想对对方说的正文，不要解释或再调用工具。"
+                                        else "根据刚才的想法给出最终结果。只输出 [SILENT]、[PASS]、[WAIT:分钟]、[STOP]，" +
+                                            "或者真正想说的一句话；不要再次解释过程。",
                                     )
                                     failureStage = "生成最终正文"
                                     val finalRequest = filesManager.validAttachments(
@@ -1042,7 +1067,8 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                                             providerImpl = providerImpl,
                                             providerSetting = providerSetting,
                                             requestMessages = finalRequest,
-                                            initialMessages = finalRequest,
+                                            initialMessages = if (requireContact) beginProactiveAssistantTurn(finalRequest, model.id)
+                                                else finalRequest,
                                             params = params.copy(tools = emptyList(), reasoningLevel = ReasoningLevel.OFF),
                                             model = model,
                                             stream = assistant.streamOutput,
@@ -1050,7 +1076,10 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                                             onUpdateMessages = {},
                                         )
                                     }
-                                    finalized.lastOrNull { it.role == MessageRole.ASSISTANT }?.let { message ->
+                                    val finalAnswer = if (requireContact) finalized.lastOrNull()?.takeIf {
+                                        it.role == MessageRole.ASSISTANT && it.id !in protectedMessageIds
+                                    } else finalized.lastOrNull { it.role == MessageRole.ASSISTANT }
+                                    finalAnswer?.let { message ->
                                         val now = kotlin.time.Clock.System.now()
                                         // Keep the complete visible thinking chain. The old finalizer retained only
                                         // Reasoning and silently dropped Tool parts, so proactive tool calls were
@@ -1065,7 +1094,8 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                                                 }
                                             }
                                             .orEmpty()
-                                        val finalVisibleParts = message.parts.filterNot { it is UIMessagePart.Reasoning }
+                                        val finalVisibleParts = if (requireContact) message.parts.filterIsInstance<UIMessagePart.Text>()
+                                            else message.parts.filterNot { it is UIMessagePart.Reasoning }
                                         // 沿用原 thinking 消息的 id，把思考链与最终正文合在同一条气泡中。
                                         val completed = message.copy(
                                             id = generatedAssistant?.id ?: message.id,
@@ -1082,7 +1112,9 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                                             runAssistantMessageIds,
                                             protectedMessageIds,
                                         )
-                                        finalMessages = finalized.dropLast(1) + completed
+                                        finalMessages = if (requireContact) {
+                                            finalMessages.filterNot { it.id == completed.id } + completed
+                                        } else finalized.dropLast(1) + completed
                                     }
                                 }
 
@@ -1125,17 +1157,27 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                                     .joinToString("\n") { it.text }.trim()
                                 val reasoningText = aiMessage.parts.filterIsInstance<UIMessagePart.Reasoning>()
                                     .joinToString("\n") { it.reasoning }
-                                val contact = parseProactiveDecision(
+                                if (latestProactiveSetting.alwaysRespond != proactiveSetting.alwaysRespond) {
+                                    outcome = "cancelled"
+                                    return@launch
+                                }
+                                val parsed = parseProactiveDecision(
                                     rawText,
                                     reasoningText,
                                     hasJumpFlag,
-                                    alwaysRespond = latestProactiveSetting.alwaysRespond,
+                                    alwaysRespond = requireContact,
                                 )
+                                val contact = if (firstDecision != null && needsFinalText) parsed.copy(
+                                    activityNote = parsed.activityNote.ifBlank { firstDecision.activityNote },
+                                    pendingTodos = (firstDecision.pendingTodos + parsed.pendingTodos).distinct().take(5),
+                                ) else parsed
                                 // Parse contact/notes first. Only the spoken words go to notifications and state.
                                 val replyText = SpeechMarkup.transcript(contact.message).trim()
                                 val mayContact = triggerSource == "manual" ||
                                     proactiveState.followUpCount < latestProactiveSetting.maxFollowUpMessages.coerceIn(1, 8)
-                                val decision = limitProactiveContact(contact, mayContact && replyText.isNotBlank())
+                                val missingBody = requireContact && (!contact.shouldSend || replyText.isBlank())
+                                val decision = limitProactiveContact(contact, mayContact && replyText.isNotBlank() &&
+                                    (!proactiveSetting.alwaysRespond || contactAllowed))
                                 runActivityNote = decision.activityNote
                                 decision.pendingTodos.forEach { todo ->
                                     runCatching { memoStore.add(title = todo) }
@@ -1173,6 +1215,7 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
                                 // revoked publication invisible in the background activity list.
                                 recordActivity(
                                     outcome = when {
+                                        missingBody -> "补写后仍无有效正文，未发送"
                                         decision.shouldSend -> "决定发送主动消息"
                                         decision.stopUntilUserReturns -> "等待对方再次开口"
                                         decision.waitMinutes != null -> "决定再等${decision.waitMinutes}分钟"
@@ -1187,6 +1230,7 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
 
                                 if (!decision.shouldSend) {
                                     outcome = when {
+                                        missingBody -> "empty_response"
                                         decision.silentActivity -> "silent"
                                         decision.stopUntilUserReturns -> "stop"
                                         decision.waitMinutes != null -> "wait"
@@ -1402,6 +1446,7 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
         latestUserText: String,
         latestAssistantText: String,
         alwaysRespond: Boolean,
+        alwaysRespondPrompt: String?,
     ): String {
         val memories = if (assistant.enableMemory) {
             val loaded = if (assistant.useGlobalMemory) {
@@ -1424,6 +1469,7 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
             latestUserText = latestUserText,
             latestAssistantText = latestAssistantText,
             alwaysRespond = alwaysRespond,
+            alwaysRespondPrompt = alwaysRespondPrompt,
         )
     }
 
@@ -1454,6 +1500,7 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
         activityStore: ProactiveActivityStore,
         reactionTurn: ReactionContextTurn,
         task: ProactiveTask,
+        requireContact: Boolean,
         startedAtMillis: Long = System.currentTimeMillis(),
         remainingDailyTurns: suspend () -> Int = { Int.MAX_VALUE },
         stepSnapshotProvider: (suspend (step: Int, isFinalTurn: Boolean) -> me.rerere.rikkahub.data.ai.tools.loading.ToolStepSnapshot)? = null,
@@ -1473,6 +1520,7 @@ class ProactiveMessageTriggerService : android.app.Service(), KoinComponent {
         activityStore = activityStore,
         reactionTurn = reactionTurn,
         task = task,
+        requireContact = requireContact,
         startedAtMillis = startedAtMillis,
         remainingDailyTurns = remainingDailyTurns,
         stepSnapshotProvider = stepSnapshotProvider,

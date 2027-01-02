@@ -23,6 +23,9 @@ internal data class ProactiveDecision(
 internal fun limitProactiveContact(decision: ProactiveDecision, allowed: Boolean): ProactiveDecision =
     if (allowed) decision else decision.copy(message = "", shouldSend = false, shouldJump = false, sharePostcard = false)
 
+private val blockedContactMarker = Regex(
+    """(?i)\[\s*(?:PASS|STOP|SILENT|WAIT(?:\s*[:：]?\s*\d+)?)\s*]|(?m)^\s*(?:PASS|STOP|SILENT|WAIT(?:\s*[:：]?\s*\d+)?)\s*[。.!！]?\s*$""",
+)
 private val proactiveNoteRegex = Regex("(?m)^\\s*\\[NOTE[:：]([^\\r\\n]*?)]\\s*$")
 private val proactiveTodoRegex = Regex("(?m)^\\s*\\[TODO[:：]([^\\r\\n]*?)]\\s*$")
 private val proactivePostcardRegex = Regex("(?im)^[\\t ]*\\[POSTCARD][\\t ]*\\r?$")
@@ -57,7 +60,6 @@ internal fun parseProactiveDecision(
         return ProactiveDecision(message = "", shouldSend = false, shouldJump = false, pendingTodos = pendingTodos)
     }
     val finalLine = decisionText.lineSequence().lastOrNull { it.isNotBlank() }.orEmpty()
-    // SILENT is an activity outcome, independent of the legacy "always reply" preference.
     val silent = Regex("^\\s*\\[SILENT]\\s*[。.!！]?\\s*$", RegexOption.IGNORE_CASE).matches(finalLine)
     val bracketWaitRegex = Regex("^\\s*\\[WAIT(?:\\s*[:：]\\s*(\\d+))?]\\s*[。.!！]?\\s*$", RegexOption.IGNORE_CASE)
     val bareWaitRegex = Regex("^\\s*WAIT(?:\\s*[:：]?\\s*(\\d+))?\\s*[。.!！]?\\s*$", RegexOption.IGNORE_CASE)
@@ -88,10 +90,13 @@ internal fun parseProactiveDecision(
         .replace(Regex("^\\s*\\[CONTACT]\\s*", RegexOption.IGNORE_CASE), "")
         .trim()
 
-    val forcedMessage = if (alwaysRespond && !silent && cleaned.isBlank()) "我来找你啦，刚刚一直在惦记你。" else cleaned
+    // A failed required contact may be retried, but must never change scheduling or invent text.
+    if (alwaysRespond && (cleaned.isBlank() || blockedContactMarker.containsMatchIn(cleaned))) {
+        return ProactiveDecision("", false, false, activityNote = note, pendingTodos = pendingTodos)
+    }
     return ProactiveDecision(
-        message = forcedMessage,
-        shouldSend = !silent && forcedMessage.isNotBlank() && (alwaysRespond || (!pass && !stop && waitMatch == null)),
+        message = cleaned,
+        shouldSend = cleaned.isNotBlank(),
         shouldJump = !silent && jump,
         waitMinutes = waitMinutes,
         stopUntilUserReturns = stop,

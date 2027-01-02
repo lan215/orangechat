@@ -393,10 +393,45 @@ class ProactiveMessageServiceIntegrationTest {
         assertTrue(fullDetail.contains("load_tools"))
     }
 
-    @Test fun silentToolActivityPersistsDetailsWithoutChatMessageOrFollowupIncrement() = runBlocking {
+    @Test fun requiredContactRepairsWaitOnceWithoutTools() = runBlocking {
+        val target = installTargets(1).single()
+        enableWakeupTools(target)
+        settings.update { it.copy(proactiveMessageSetting = it.proactiveMessageSetting.copy(
+            alwaysRespond = true, alwaysRespondPrompt = "分享一本书",
+        )) }
+        provider.respond = { messages, params ->
+            if (provider.requests.size == 1) {
+                check(messages.any { it.role == MessageRole.SYSTEM && it.toText().contains("分享一本书") })
+                UIMessage.assistant("[NOTE:打算晚点聊]\n[WAIT:30]")
+            } else {
+                check(params.tools.isEmpty())
+                UIMessage.assistant("[CONTACT] 今晚读书吗？")
+            }
+        }
+        trigger()
+        awaitBody(target, "今晚读书吗？")
+        assertEquals(2, provider.requests.size)
+        assertEquals(target.conversation.currentMessages.size + 1,
+            repository.getConversationById(target.conversation.id)!!.currentMessages.size)
+    }
+
+    @Test fun requiredContactNeverPublishesRepeatedControlMarkers() = runBlocking {
         val target = installTargets(1).single()
         enableWakeupTools(target)
         settings.update { it.copy(proactiveMessageSetting = it.proactiveMessageSetting.copy(alwaysRespond = true)) }
+        provider.respond = { _, _ -> UIMessage.assistant(if (provider.requests.size == 1) "[SILENT]" else "[STOP]") }
+        trigger()
+        awaitCondition("missing response") {
+            ProactiveTaskStore(app).snapshot().tasks.any { it.outcome == "empty_response" }
+        }
+        assertEquals(2, provider.requests.size)
+        assertEquals(target.conversation.currentMessages, repository.getConversationById(target.conversation.id)!!.currentMessages)
+    }
+
+    @Test fun silentToolActivityPersistsDetailsWithoutChatMessageOrFollowupIncrement() = runBlocking {
+        val target = installTargets(1).single()
+        enableWakeupTools(target)
+        settings.update { it.copy(proactiveMessageSetting = it.proactiveMessageSetting.copy(alwaysRespond = false)) }
         provider.respond = { _, _ ->
             if (provider.requests.size == 1) UIMessage(role = MessageRole.ASSISTANT, parts = listOf(
                 UIMessagePart.Tool("silent-call", "schedule_proactive_wakeup", """{"action":"cancel"}"""),

@@ -54,6 +54,8 @@ jobs:
         run: >-
           bash gradlew -I .github/gradle/robolectric-ci.gradle :app:testDebugUnitTest
           --tests '*ConversationMetadataDaoTest' --tests '*DrawerSelectionUiTest'
+          --tests '*ProactiveMessageStateTest' --tests '*ProactiveRefactorTest.requiredContact*'
+          --tests '*ProactiveMessageServiceIntegrationTest.requiredContact*'
           --tests '*ProactivePolicyTest' --tests '*Migration44To45Test' --tests '*ToolLoadSessionTest'
           --tests '*StickerAndGifBehaviorTest' --tests '*XgbUpdatesTest' --tests '*ProjectLinksTest' --tests '*UpdateDownloadRoutesTest'
           --tests '*UpdateCheckerTest' --tests '*UpdateDownloadRecoveryTest'

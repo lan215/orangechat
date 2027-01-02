@@ -57,10 +57,19 @@ class ProactiveMessageStateTest {
     }
 
     @Test
-    fun `always respond turns control decision into a message`() {
-        val decision = parseProactiveDecision("[WAIT:30]", "", false, alwaysRespond = true)
-        assertTrue(decision.shouldSend)
-        assertTrue(decision.message.isNotBlank())
+    fun `required contact rejects controls without generating canned text or changing schedule`() {
+        listOf("[WAIT:30]", "STOP。", "[STOP]", "[pass]", "WAIT ： 90", "[SILENT]", "[CONTACT]",
+            "[CONTACT] [WAIT:5]", "[NOTE:晚点看看]", "", "前文\n[STOP]", "[JUMP]").forEach { raw ->
+            val result = parseProactiveDecision(raw, "", true, alwaysRespond = true)
+            assertFalse(raw, result.shouldSend || result.shouldJump || result.stopUntilUserReturns)
+            assertEquals("", result.message)
+            assertEquals(null, result.waitMinutes)
+        }
+        val contact = parseProactiveDecision("[NOTE:天气]\n[CONTACT] 要下雨啦。", "", false, true)
+        assertTrue(contact.shouldSend)
+        assertEquals("要下雨啦。", contact.message)
+        assertEquals("天气", contact.activityNote)
+        assertTrue(parseProactiveDecision("[SILENT]", false).silentActivity)
     }
 
     @Test

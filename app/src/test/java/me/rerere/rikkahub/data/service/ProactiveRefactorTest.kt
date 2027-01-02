@@ -253,6 +253,22 @@ class ProactiveRefactorTest {
     }
 
     @Test
+    fun requiredContactOverridesOnlyTheGuidance() {
+        fun prompt(on: Boolean, custom: String?) = buildProactiveSystemPrompt(
+            "", emptyList(), "", ProactiveSessionState(), 3, false, emptyList(), "", "", on, custom,
+        )
+        val edited = prompt(true, "分享一本书")
+        assertTrue(edited.contains("分享一本书"))
+        assertTrue(edited.contains("必须主动向对方发送消息"))
+        assertFalse(edited.contains("延续还没有聊完的话题"))
+        assertFalse(prompt(true, "").contains("这次想做些什么"))
+        assertEquals(prompt(false, null), prompt(false, "分享一本书"))
+        assertTrue(prompt(false, null).contains("也可以不联系对方"))
+        val trigger = beginProactiveRequest(emptyList(), requireContact = true).last()
+        assertFalse(trigger.parts.filterIsInstance<UIMessagePart.Text>().single().text.contains("等待或停止"))
+    }
+
+    @Test
     fun `buildProactiveSystemPrompt renders optional sections and limits accurately`() {
         val state = ProactiveSessionState(
             followUpCount = 1,
@@ -278,8 +294,9 @@ class ProactiveRefactorTest {
         assertTrue(fullPrompt.contains("最多还可以实际发送 2 条消息"))
         assertTrue(fullPrompt.contains("“记得喝水”"))
         assertTrue(fullPrompt.contains("## 查看近况"))
-        assertTrue(fullPrompt.contains("仍可明确选择 SILENT"))
-        assertTrue(fullPrompt.contains("连续联系上限仍然有效"))
+        assertTrue(fullPrompt.contains("必须主动向对方发送消息"))
+        assertTrue(fullPrompt.contains("延续还没有聊完的话题"))
+        assertFalse(fullPrompt.contains("也可以不联系对方"))
 
         val minimalPrompt = buildProactiveSystemPrompt(
             effectiveSystemPrompt = "",

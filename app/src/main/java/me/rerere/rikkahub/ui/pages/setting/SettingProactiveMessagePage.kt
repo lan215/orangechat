@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.Lifecycle
+import me.rerere.rikkahub.data.datastore.DEFAULT_ALWAYS_RESPOND_PROMPT
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.context.LocalToaster
@@ -72,6 +73,7 @@ fun SettingProactiveMessagePage(vm: SettingVM = koinInject()) {
     var ignoresBatteryOptimization by remember {
         mutableStateOf(ProactiveMessageWorker.isIgnoringBatteryOptimizations(context))
     }
+    var showContactPrompt by remember { mutableStateOf(false) }
     var showBackgroundHelp by remember { mutableStateOf(false) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         hasExactAlarm = ProactiveMessageWorker.canScheduleExactAlarms(context)
@@ -514,17 +516,54 @@ fun SettingProactiveMessagePage(vm: SettingVM = koinInject()) {
                     )
                     item(
                         headlineContent = { Text("不许沉默") },
-                        supportingContent = { Text("优先发一句想对你说的话。AI 仍可明确选择自己活动而不联系；遵守连续联系上限，没有约定时只在活跃时段发送。") },
+                        supportingContent = { Text("允许联系时，要求 AI 每次都亲自写消息。仍遵守活跃时段、约定和连续联系上限。") },
                         trailingContent = {
                             Switch(
                                 checked = settings.proactiveMessageSetting.alwaysRespond,
                                 enabled = !settings.init,
                                 onCheckedChange = { enabled ->
+                                    showContactPrompt = false
                                     vm.updateProactiveSetting { it.copy(alwaysRespond = enabled) }
                                 },
                             )
                         },
                     )
+                    if (settings.proactiveMessageSetting.alwaysRespond) {
+                        item(
+                            headlineContent = { Text("提示词") },
+                            trailingContent = { Text(if (showContactPrompt) "收起" else "展开",
+                                style = MaterialTheme.typography.labelMedium) },
+                            onClick = { showContactPrompt = !showContactPrompt },
+                        )
+                        if (showContactPrompt) {
+                            item(headlineContent = {
+                                var draft by remember {
+                                    mutableStateOf(settings.proactiveMessageSetting.alwaysRespondPrompt
+                                        ?: DEFAULT_ALWAYS_RESPOND_PROMPT)
+                                }
+                                Column(Modifier.fillMaxWidth()) {
+                                    OutlinedTextField(
+                                        value = draft,
+                                        onValueChange = { value ->
+                                            if (value.length <= 4000) {
+                                                draft = value
+                                                vm.updateProactiveSetting { it.copy(alwaysRespondPrompt = value) }
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        minLines = 4,
+                                        maxLines = 10,
+                                        label = { Text("这次想做些什么") },
+                                        supportingText = { Text("自动保存 · 留空只保留联系要求　${draft.length}/4000") },
+                                    )
+                                    TextButton(onClick = {
+                                        draft = DEFAULT_ALWAYS_RESPOND_PROMPT
+                                        vm.updateProactiveSetting { it.copy(alwaysRespondPrompt = null) }
+                                    }) { Text("恢复默认") }
+                                }
+                            })
+                        }
+                    }
                 }
             }
             item {

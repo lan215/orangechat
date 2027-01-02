@@ -167,6 +167,7 @@ internal class ProactiveToolGenerationRunner(
         activityStore: ProactiveActivityStore,
         reactionTurn: ReactionContextTurn,
         task: ProactiveTask,
+        requireContact: Boolean = false,
         startedAtMillis: Long = System.currentTimeMillis(),
         softWrapUpMillis: Long = PROACTIVE_SOFT_WRAP_UP_MILLIS,
         remainingDailyTurns: suspend () -> Int = { Int.MAX_VALUE },
@@ -292,7 +293,10 @@ internal class ProactiveToolGenerationRunner(
                     .map { it.systemPrompt(model, baseRequestMessages).trim() }
                     .filter { it.isNotBlank() }
                     .joinToString("\n\n")
-                val combinedDynamicNotice = listOf(mountedToolPrompts, currentStepCatalogPrompt, pendingNotice.orEmpty())
+                val contactNotice = if (requireContact && step > 0 && turnTools.isEmpty()) {
+                    "请结合已有结果输出 [CONTACT] 和消息正文，不要重复执行工具。"
+                } else ""
+                val combinedDynamicNotice = listOf(mountedToolPrompts, currentStepCatalogPrompt, pendingNotice.orEmpty(), contactNotice)
                     .filter { it.isNotBlank() }
                     .joinToString("\n\n")
                     .ifBlank { null }
